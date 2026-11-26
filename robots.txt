@@ -1,8 +1,18 @@
+# robots.txt untuk Syaiful Mukmin Portfolio & SaipulAI
+# https://syaiful-mukmin.netlify.app/
+
 User-agent: *
-Disallow: /uji-brute
-Disallow: /admin
+Allow: /
+
+# Cegah bot merayapi rute privat/autentikasi/internal
+Disallow: /login
+Disallow: /register
+Disallow: /discord/profile
+Disallow: /live/dash
+Disallow: /live/users
 Disallow: /internal
 Disallow: /private
+Disallow: /admin
 Disallow: /blog-admin
 Disallow: /blog/admin
 Disallow: /blog/secret-login
@@ -10,4 +20,5 @@ Disallow: /Live-Discussion/dashboard
 Disallow: /Live-Discussion/login
 Disallow: /503
 
-Allow: /
+# Lokasi Peta Situs (Sitemap)
+Sitemap: https://syaiful-mukmin.netlify.app/sitemap.xml

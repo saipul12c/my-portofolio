@@ -16,6 +16,7 @@ import BlogControls from "./components/BlogControls";
 import BlogGrid from "./components/BlogGrid";
 import BlogPagination from "./components/BlogPagination";
 import BlogPopup from "./components/BlogPopup";
+import SEO from "../../components/SEO";
 
 export default function Blog() {
   const [blogList, setBlogList] = useState([]);
@@ -222,6 +223,11 @@ export default function Blog() {
 
   return (
     <div className="min-h-screen bg-[#0f172a]">
+      <SEO
+        title="Blog & Artikel"
+        description="Artikel teknologi, pemrograman web, AI, pendidikan, dan catatan perjalanan oleh Syaiful Mukmin."
+        canonicalPath="/blog"
+      />
       <section className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 lg:py-20 text-gray-50 relative" style={{ zIndex: 1 }}>
         <BlogHeader />
 

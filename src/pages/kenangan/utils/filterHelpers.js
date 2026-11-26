@@ -1,44 +1,45 @@
 /**
  * Shared filter utilities for gallery media
- * Reduces code duplication across components
+ * Uses precomputed _searchText and _tagSet when available for O(N) zero-allocation filtering.
  */
 
-/**
- * Filter media items by search term and tags
- * @param {Array} items - Array of media items
- * @param {string} searchTerm - Search query
- * @param {Array} selectedTags - Array of selected tags
- * @returns {Array} - Filtered items
- */
-export function filterMediaItems(items, searchTerm = '', selectedTags = []) {
-  let filtered = items;
+export function filterMediaItems(items, searchTerm = "", selectedTags = []) {
+  if (!Array.isArray(items) || items.length === 0) return [];
 
-  // Filter by search term
-  if (searchTerm) {
-    const term = searchTerm.toLowerCase();
-    filtered = filtered.filter(item =>
-      item.title?.toLowerCase().includes(term) ||
-      item.desc?.toLowerCase().includes(term) ||
-      item.category?.toLowerCase().includes(term) ||
-      item.tags?.some(tag => tag.toLowerCase().includes(term))
-    );
+  const term = (searchTerm || "").toLowerCase().trim();
+  const hasTags = Array.isArray(selectedTags) && selectedTags.length > 0;
+  if (!term && !hasTags) return items;
+
+  const result = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+
+    if (term) {
+      if (item._searchText !== undefined) {
+        if (!item._searchText.includes(term)) continue;
+      } else {
+        const matched =
+          item.title?.toLowerCase().includes(term) ||
+          item.desc?.toLowerCase().includes(term) ||
+          item.category?.toLowerCase().includes(term) ||
+          item.tags?.some((tag) => tag.toLowerCase().includes(term));
+        if (!matched) continue;
+      }
+    }
+
+    if (hasTags) {
+      const tagMatch = item._tagSet
+        ? selectedTags.some((tag) => item._tagSet.has(tag))
+        : selectedTags.some((tag) => item.tags?.includes(tag));
+      if (!tagMatch) continue;
+    }
+
+    result.push(item);
   }
 
-  // Filter by tags
-  if (selectedTags.length > 0) {
-    filtered = filtered.filter(item =>
-      selectedTags.some(tag => item.tags?.includes(tag))
-    );
-  }
-
-  return filtered;
+  return result;
 }
 
-/**
- * Fisher-Yates shuffle algorithm
- * @param {Array} array - Array to shuffle
- * @returns {Array} - Shuffled array
- */
 export function shuffleArray(array) {
   const shuffled = [...array];
   for (let i = shuffled.length - 1; i > 0; i--) {

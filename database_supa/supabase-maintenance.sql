@@ -61,8 +61,50 @@ VALUES (
     "pageNotes": {},
     "pageConfigs": {},
     "customPaths": [],
+    "bypassPaths": [],
+    "customPlaybooks": [],
+    "showCustomPathsOnStatus": true,
+    "currentIncidentReason": "",
+    "incidentHistory": [],
     "helpButtonMaintenance": false,
+    "chatbotEnabled": true,
+    "roomDiscussionEnabled": true,
     "allowAdminBypass": true,
+    "bypassRoles": ["ADMIN", "SUPER_ADMIN"],
+    "bypassTokens": [],
+    "readOnlyControls": {
+      "contactFormDisabled": false,
+      "blogCommentsDisabled": false,
+      "authRegistrationDisabled": false,
+      "authLoginDisabled": false
+    },
+    "launchGuardConfig": {
+      "enabled": false,
+      "launchDate": "",
+      "allowBypassForAdmin": true
+    },
+    "autoSchedule": {
+      "autoActivate": false,
+      "autoExpire": false,
+      "preWarningMinutes": 30
+    },
+    "scheduledWindows": [],
+    "announcement": {
+      "enabled": false,
+      "type": "info",
+      "title": "",
+      "message": "",
+      "targetTime": ""
+    },
+    "recoveryMessage": "Semua halaman dan layanan telah selesai perawatan dan kembali normal.",
+    "statusPageEnabled": true,
+    "theme": "teal",
+    "iconName": "Wrench",
+    "showBadge": true,
+    "showAnimatedBg": true,
+    "progressSteps": [],
+    "ctaLinks": [],
+    "configVersion": 1,
     "title": "Situs Sedang Dalam Perawatan",
     "description": "Kami sedang memperbarui sistem agar lebih cepat, aman, dan nyaman untuk semua pengunjung 🌍 Terima kasih sudah menunggu dengan sabar 🙏",
     "startedAt": "",
@@ -92,7 +134,7 @@ INSERT INTO public.system_config (key, value)
 VALUES ('maintenance_mode', 'false'::jsonb)
 ON CONFLICT (key) DO NOTHING;
 
--- 3. Tabel Log Aktivitas Maintenance (Audit Trail khusus Dashboard Maintenance)
+-- 3. Tabel Log Aktivitas Maintenance (Audit Trail & Snapshot Rollback khusus Dashboard Maintenance)
 CREATE TABLE IF NOT EXISTS public.maintenance_logs (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   admin_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
@@ -136,8 +178,58 @@ CREATE POLICY "Admins can insert maintenance logs"
     )
   );
 
-GRANT SELECT, INSERT ON public.maintenance_logs TO authenticated;
+DROP POLICY IF EXISTS "Admins can delete maintenance logs" ON public.maintenance_logs;
+CREATE POLICY "Admins can delete maintenance logs"
+  ON public.maintenance_logs
+  FOR DELETE
+  TO authenticated
+  USING (
+    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
+    OR EXISTS (
+      SELECT 1 FROM public.users me
+      WHERE me.id = (select auth.uid())
+        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
+    )
+  );
+
+GRANT SELECT, INSERT, DELETE ON public.maintenance_logs TO authenticated;
 GRANT ALL ON public.maintenance_logs TO service_role;
+
+-- 3b. Tabel Konfigurasi Privat Admin (Webhook URL & pengaturan sensitif — TIDAK dapat dibaca anon/publik)
+CREATE TABLE IF NOT EXISTS public.maintenance_private_config (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_by TEXT DEFAULT '',
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+ALTER TABLE public.maintenance_private_config ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins can manage private maintenance config" ON public.maintenance_private_config;
+CREATE POLICY "Admins can manage private maintenance config"
+  ON public.maintenance_private_config
+  FOR ALL
+  TO authenticated
+  USING (
+    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
+    OR EXISTS (
+      SELECT 1 FROM public.users me
+      WHERE me.id = (select auth.uid())
+        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
+    )
+  )
+  WITH CHECK (
+    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
+    OR EXISTS (
+      SELECT 1 FROM public.users me
+      WHERE me.id = (select auth.uid())
+        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
+    )
+  );
+
+REVOKE ALL ON public.maintenance_private_config FROM anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.maintenance_private_config TO authenticated;
+GRANT ALL ON public.maintenance_private_config TO service_role;
 
 -- 4. Aktifkan Supabase Realtime pada public.system_config
 --    Agar perubahan status di Dashboard Maintenance langsung sinkron otomatis ke semua halaman pengunjung!

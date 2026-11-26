@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Wrench,
@@ -10,8 +11,13 @@ import {
   MessageSquare,
   HelpCircle,
   Clock,
+  Megaphone,
+  CalendarClock,
+  Activity,
+  Bot,
 } from 'lucide-react';
 import { useMaintenanceCheck } from '../hooks/useMaintenanceCheck';
+import { SYSTEM_STATUS_PATH } from '../config/maintenanceRoutes';
 
 export default function MaintenanceNotification() {
   const {
@@ -21,9 +27,14 @@ export default function MaintenanceNotification() {
     activeMaintenancePages,
     liveChatMaintenance,
     helpButtonMaintenance,
+    chatbotDisabled,
+    upcomingWindow,
+    announcement,
     shouldShowNotification,
+    shouldShowAnnouncement,
     recoveredInfo,
     dismissNotice,
+    dismissAnnouncement,
     dismissRecovered,
     checkMaintenanceNow,
   } = useMaintenanceCheck();
@@ -54,10 +65,75 @@ export default function MaintenanceNotification() {
         ? `${activeMaintenancePages.length} Halaman Sedang Maintenance`
         : liveChatMaintenance
           ? 'Live Discussion Terkunci Sementara'
-          : 'Tombol Bantuan Dalam Perawatan';
+          : chatbotDisabled
+            ? 'Asisten SaipulAI Dinonaktifkan Sementara'
+            : 'Tombol Bantuan Dalam Perawatan';
+
+  const annTypeStyles = {
+    info: 'bg-cyan-950/95 border-cyan-500/40 text-cyan-100',
+    warning: 'bg-amber-950/95 border-amber-500/40 text-amber-100',
+    success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100',
+  };
 
   return (
     <div className="fixed top-20 right-4 sm:right-6 z-[9997] flex flex-col gap-3 max-w-sm w-[calc(100%-2rem)] sm:w-[375px] pointer-events-none">
+      {/* Pengumuman Pra-Maintenance / Banner Global */}
+      <AnimatePresence>
+        {shouldShowAnnouncement && (
+          <motion.aside
+            role="status"
+            aria-live="polite"
+            initial={{ opacity: 0, y: -14, scale: 0.96 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.96 }}
+            transition={{ duration: 0.25 }}
+            className={`pointer-events-auto relative rounded-2xl border p-3.5 shadow-xl backdrop-blur-xl ${
+              announcement
+                ? annTypeStyles[announcement.type] || annTypeStyles.info
+                : 'bg-indigo-950/95 border-indigo-400/40 text-indigo-100'
+            }`}
+          >
+            <div className="flex items-start gap-3 pr-6">
+              <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                {upcomingWindow && !announcement ? (
+                  <CalendarClock className="w-4 h-4 text-indigo-300" />
+                ) : (
+                  <Megaphone className="w-4 h-4 text-cyan-300" />
+                )}
+              </div>
+              <div className="flex-1 text-xs space-y-1">
+                <p className="font-bold leading-snug">
+                  {announcement?.title ||
+                    `Jadwal Maintenance: ${upcomingWindow?.title || 'Pemeliharaan Sistem'}`}
+                </p>
+                <p className="opacity-90 leading-relaxed">
+                  {announcement?.message ||
+                    `Pemeliharaan terjadwal akan dimulai pada ${formatTargetTime(upcomingWindow?.startAt) || 'sebentar lagi'}.`}
+                </p>
+                {(announcement?.targetTime || upcomingWindow?.startAt) && (
+                  <p className="text-[11px] font-mono opacity-80 flex items-center gap-1 pt-0.5">
+                    <Clock className="w-3 h-3" />
+                    <span>
+                      {announcement?.targetTime
+                        ? `Target: ${formatTargetTime(announcement.targetTime)}`
+                        : `Mulai: ${formatTargetTime(upcomingWindow?.startAt)}`}
+                    </span>
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissAnnouncement}
+              aria-label="Tutup pengumuman"
+              className="absolute top-3 right-3 opacity-70 hover:opacity-100 p-1 rounded-lg cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
       {/* Notifikasi saat ada halaman / layanan sedang dalam Maintenance */}
       <AnimatePresence>
         {shouldShowNotification && (
@@ -90,7 +166,7 @@ export default function MaintenanceNotification() {
 
                 <p className="mt-1 text-xs text-zinc-300 leading-relaxed">
                   {isGlobalMaintenance
-                    ? 'Seluruh situs sedang dalam perawatan terjadwal (Anda melihat ini karena mode bypass admin).'
+                    ? 'Seluruh situs sedang dalam perawatan terjadwal (Anda melihat ini karena mode bypass).'
                     : singlePage
                       ? singlePage.description
                       : activeMaintenancePages.length > 1
@@ -142,7 +218,7 @@ export default function MaintenanceNotification() {
                 )}
 
                 {/* Indikator layanan global pendukung */}
-                {(liveChatMaintenance || helpButtonMaintenance) && (
+                {(liveChatMaintenance || helpButtonMaintenance || chatbotDisabled) && (
                   <div className="mt-2 flex flex-wrap gap-1.5 text-[10px]">
                     {liveChatMaintenance && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-400/25 text-rose-200">
@@ -154,6 +230,12 @@ export default function MaintenanceNotification() {
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/15 border border-blue-400/25 text-blue-200">
                         <HelpCircle className="w-3 h-3" />
                         Menu Bantuan Perbaikan
+                      </span>
+                    )}
+                    {chatbotDisabled && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-400/25 text-purple-200">
+                        <Bot className="w-3 h-3" />
+                        SaipulAI Perawatan
                       </span>
                     )}
                   </div>
@@ -177,6 +259,16 @@ export default function MaintenanceNotification() {
                     <RefreshCw className={`w-3 h-3 ${isChecking ? 'animate-spin' : ''}`} />
                     <span>{isChecking ? 'Memeriksa...' : 'Cek Ulang'}</span>
                   </button>
+
+                  {config?.statusPageEnabled !== false && (
+                    <Link
+                      to={SYSTEM_STATUS_PATH}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs text-teal-300 hover:text-teal-200 hover:bg-zinc-800/70 transition-colors"
+                    >
+                      <Activity className="w-3 h-3" />
+                      <span>Status</span>
+                    </Link>
+                  )}
 
                   {activeMaintenancePages.length > 3 && (
                     <button

@@ -33,32 +33,17 @@ import {
 } from "lucide-react";
 import { useState, useEffect, useCallback } from "react";
 import data from "../../../data/projects.json";
-import Forbidden from "../../errors/Forbidden";
 import { getTechLanguageInfo } from "../../../utils/techRouteHelper";
+import SEO from "../../../components/SEO";
 
 export default function ProjectDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [isPlayingGallery, setIsPlayingGallery] = useState(false);
   const [recommendedProjects, setRecommendedProjects] = useState([]);
 
   const project = data.projects.find((p) => p.id === Number(id));
-
-  // 🛡️ Proteksi akses langsung - periksa apakah akses valid
-  const isValidAccess = 
-    location.state?.fromProjects || 
-    location.state?.fromCertificates ||
-    document.referrer.includes(window.location.origin) ||
-    sessionStorage.getItem(`project_${id}_accessed`) === 'true';
-
-  // Set session storage untuk akses yang valid
-  useEffect(() => {
-    if (isValidAccess && project) {
-      sessionStorage.setItem(`project_${id}_accessed`, 'true');
-    }
-  }, [isValidAccess, id, project]);
 
   // Auto-play gallery images
   useEffect(() => {
@@ -153,38 +138,36 @@ export default function ProjectDetail() {
   // Navigate to recommended project
   const handleRecommendedProjectClick = (projectId) => {
     sessionStorage.setItem(`project_${projectId}_accessed`, 'true');
-    navigate(`/project/${projectId}`, {
+    navigate(`/project-detail/${projectId}`, {
       state: { fromProjectDetail: true }
     });
   };
 
-  // ❌ Jika akses tidak valid
-  if (!isValidAccess) {
-    return <Forbidden />;
-  }
-
   // ❌ Jika project tidak ditemukan
   if (!project) {
     return (
-      <main className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-[var(--color-gray-900)] via-[#111827] to-[var(--color-gray-800)] text-white px-6">
-        <motion.h1
-          initial={{ opacity: 0, y: 40 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.7 }}
-          className="text-6xl font-extrabold bg-gradient-to-r from-cyan-400 to-pink-400 bg-clip-text text-transparent mb-4"
-        >
-          404
-        </motion.h1>
-        <p className="text-gray-300 text-lg mb-8 text-center">
-          Proyek tidak ditemukan 😢
-        </p>
-        <Link
-          to="/projects"
-          className="px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 transition-all duration-300 shadow-lg font-semibold"
-        >
-          Kembali ke Daftar Proyek
-        </Link>
-      </main>
+      <>
+        <SEO title="Proyek Tidak Ditemukan" noindex={true} />
+        <main className="min-h-screen flex flex-col items-center justify-center bg-gradient-to-br from-[var(--color-gray-900)] via-[#111827] to-[var(--color-gray-800)] text-white px-6">
+          <motion.h1
+            initial={{ opacity: 0, y: 40 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.7 }}
+            className="text-6xl font-extrabold bg-gradient-to-r from-cyan-400 to-pink-400 bg-clip-text text-transparent mb-4"
+          >
+            404
+          </motion.h1>
+          <p className="text-gray-300 text-lg mb-8 text-center">
+            Proyek tidak ditemukan 😢
+          </p>
+          <Link
+            to="/projects"
+            className="px-6 py-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-400 hover:to-blue-400 transition-all duration-300 shadow-lg font-semibold"
+          >
+            Kembali ke Daftar Proyek
+          </Link>
+        </main>
+      </>
     );
   }
 
@@ -217,6 +200,12 @@ export default function ProjectDetail() {
 
   return (
     <main className="min-h-screen bg-gradient-to-b from-[var(--color-gray-900)] via-[#1a1b2e] to-[var(--color-gray-900)] text-white px-4 sm:px-6 lg:px-8 py-8 sm:py-12 lg:py-16 relative overflow-hidden">
+      <SEO
+        title={project.title}
+        description={project.description || project.shortDesc}
+        image={project.image}
+        canonicalPath={`/project-detail/${project.id}`}
+      />
       {/* 🌈 Background Gradient Glow */}
       <div className="absolute inset-0 -z-10">
         <div className="absolute top-[-10%] left-[-10%] w-[30rem] h-[30rem] bg-pink-500/20 blur-[120px] rounded-full animate-pulse" />

@@ -9,16 +9,18 @@ import {
 } from '../config/maintenanceRoutes';
 
 const DISMISS_STORAGE_KEY = 'saipul_maintenance_notice_dismissed_sig';
-const ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN']);
+const ANNOUNCEMENT_DISMISS_KEY = 'saipul_maintenance_announcement_dismissed_sig';
 
 /**
- * Hook untuk mendeteksi status Maintenance di seluruh halaman website secara otomatis
- * (serupa dengan useVersionCheck untuk deteksi pembaruan versi).
+ * Hook untuk mendeteksi status Maintenance, jadwal mendatang, dan pengumuman global
+ * di seluruh halaman website secara otomatis.
  */
 export function useMaintenanceCheck() {
   const location = useLocation();
   const {
     config,
+    scheduleState,
+    nowMs,
     liveChatMaintenance,
     loading,
     syncSource,
@@ -26,6 +28,7 @@ export function useMaintenanceCheck() {
     lastSyncedAt,
     refreshMaintenance,
     isPreviewMode,
+    bypassTokenInfo,
   } = useMaintenance();
   const { user } = useAuth();
 
@@ -36,16 +39,28 @@ export function useMaintenanceCheck() {
       return '';
     }
   });
+  const [dismissedAnnouncementSig, setDismissedAnnouncementSig] = useState(() => {
+    try {
+      return sessionStorage.getItem(ANNOUNCEMENT_DISMISS_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [recoveredInfo, setRecoveredInfo] = useState(null);
   const [isChecking, setIsChecking] = useState(false);
 
-  const isAdminUser = Boolean(
-    user && ADMIN_ROLES.has(String(user.role || '').toUpperCase())
+  const allowedBypassRoles = useMemo(() => {
+    const list = Array.isArray(config?.bypassRoles) ? config.bypassRoles : ['ADMIN', 'SUPER_ADMIN'];
+    return new Set(list.map((r) => String(r || '').toUpperCase()));
+  }, [config?.bypassRoles]);
+
+  const isBypassUser = Boolean(
+    user && allowedBypassRoles.has(String(user.role || '').toUpperCase())
   );
 
-  // Kumpulkan seluruh halaman yang sedang berstatus Maintenance saat ini
+  // Kumpulkan seluruh halaman yang sedang berstatus Maintenance saat ini (termasuk jadwal aktif)
   const activeMaintenancePages = useMemo(() => {
-    const pageOverrides = config?.pageOverrides || {};
+    const pageOverrides = scheduleState?.effectivePageOverrides || config?.pageOverrides || {};
     const pageConfigs = config?.pageConfigs || {};
     const pageNotes = config?.pageNotes || {};
     const customPaths = Array.isArray(config?.customPaths) ? config.customPaths : [];
@@ -63,7 +78,8 @@ export function useMaintenanceCheck() {
         title: custom.title || def.title || `${entry.label} Sedang Dalam Perawatan`,
         description:
           custom.description || pageNotes[entry.key] || def.description || config.description,
-        targetTime: custom.targetTime || config.targetTime || '',
+        targetTime:
+          custom.targetTime || scheduleState?.activeWindow?.endAt || config.targetTime || '',
       };
     });
 
@@ -78,51 +94,78 @@ export function useMaintenanceCheck() {
           badge: custom.badge || 'Dalam Perawatan',
           title: custom.title || `Halaman ${p} Sedang Dalam Perawatan`,
           description: custom.description || pageNotes[p] || config.description,
-          targetTime: custom.targetTime || config.targetTime || '',
+          targetTime:
+            custom.targetTime || scheduleState?.activeWindow?.endAt || config.targetTime || '',
         };
       });
 
     return [...catalogItems, ...customItems];
-  }, [config]);
+  }, [config, scheduleState]);
 
   const currentResolution = useMemo(
-    () => resolveRouteMaintenance(location.pathname, config),
-    [location.pathname, config]
+    () => resolveRouteMaintenance(location.pathname, config, nowMs),
+    [location.pathname, config, nowMs]
   );
 
   const isBypassPath = isBypassMaintenancePath(location.pathname);
 
-  // Apakah layar saat ini sudah digantikan penuh oleh Maintenance.jsx
-  const isCurrentScreenBlocked = Boolean(
-    currentResolution.isUnderMaintenance &&
-      !(config?.allowAdminBypass !== false && isAdminUser && !isPreviewMode)
+  const hasValidBypass = Boolean(
+    !isPreviewMode &&
+      ((config?.allowAdminBypass !== false && isBypassUser) || bypassTokenInfo)
   );
 
+  // Apakah layar saat ini sudah digantikan penuh oleh Maintenance.jsx
+  const isCurrentScreenBlocked = Boolean(
+    currentResolution.isUnderMaintenance && !hasValidBypass
+  );
+
+  const isGlobalMaintenance = Boolean(scheduleState?.effectiveGlobalEnabled);
+
   const hasAnyMaintenance = Boolean(
-    config?.globalEnabled ||
+    isGlobalMaintenance ||
       activeMaintenancePages.length > 0 ||
       liveChatMaintenance ||
-      config?.helpButtonMaintenance
+      config?.helpButtonMaintenance ||
+      config?.chatbotEnabled === false
   );
+
+  const upcomingWindow = scheduleState?.upcomingWindow || null;
+  const announcement = config?.announcement?.enabled ? config.announcement : null;
 
   // Tanda tangan unik status maintenance saat ini; bila berubah, notifikasi muncul ulang
   const statusSignature = useMemo(() => {
     if (!hasAnyMaintenance) return '';
     return JSON.stringify({
-      g: Boolean(config?.globalEnabled),
+      v: config?.configVersion || 1,
+      g: isGlobalMaintenance,
       p: activeMaintenancePages.map((p) => p.key).sort(),
       l: Boolean(liveChatMaintenance),
       h: Boolean(config?.helpButtonMaintenance),
-      t: config?.targetTime || '',
+      cb: config?.chatbotEnabled !== false,
+      t: scheduleState?.activeWindow?.endAt || config?.targetTime || '',
     });
   }, [
     hasAnyMaintenance,
-    config?.globalEnabled,
+    config?.configVersion,
     config?.helpButtonMaintenance,
+    config?.chatbotEnabled,
     config?.targetTime,
+    scheduleState?.activeWindow?.endAt,
+    isGlobalMaintenance,
     activeMaintenancePages,
     liveChatMaintenance,
   ]);
+
+  const announcementSignature = useMemo(() => {
+    if (!announcement && !upcomingWindow) return '';
+    return JSON.stringify({
+      v: config?.configVersion || 1,
+      ann: announcement
+        ? `${announcement.type}|${announcement.title}|${announcement.message}|${announcement.targetTime}`
+        : null,
+      up: upcomingWindow ? `${upcomingWindow.id}|${upcomingWindow.startAt}` : null,
+    });
+  }, [announcement, upcomingWindow, config?.configVersion]);
 
   // Deteksi pemulihan otomatis (ketika sebelumnya ada maintenance lalu kembali online)
   const prevHasMaintenanceRef = useRef(false);
@@ -133,7 +176,9 @@ export function useMaintenanceCheck() {
 
     if (prevHasMaintenanceRef.current && !hasAnyMaintenance) {
       setRecoveredInfo({
-        message: 'Semua halaman dan layanan telah selesai perawatan dan kembali normal.',
+        message:
+          config?.recoveryMessage ||
+          'Semua halaman dan layanan telah selesai perawatan dan kembali normal.',
         recoveredAt: new Date().toISOString(),
       });
     } else if (
@@ -149,11 +194,11 @@ export function useMaintenanceCheck() {
 
     prevHasMaintenanceRef.current = hasAnyMaintenance;
     prevPageCountRef.current = activeMaintenancePages.length;
-  }, [loading, hasAnyMaintenance, activeMaintenancePages.length]);
+  }, [loading, hasAnyMaintenance, activeMaintenancePages.length, config?.recoveryMessage]);
 
   useEffect(() => {
-    if (!recoveredInfo) return;
-    const timer = setTimeout(() => setRecoveredInfo(null), 6000);
+    if (!recoveredInfo) return undefined;
+    const timer = setTimeout(() => setRecoveredInfo(null), 7000);
     return () => clearTimeout(timer);
   }, [recoveredInfo]);
 
@@ -166,6 +211,16 @@ export function useMaintenanceCheck() {
     }
     setDismissedSignature(statusSignature);
   }, [statusSignature]);
+
+  const dismissAnnouncement = useCallback(() => {
+    if (!announcementSignature) return;
+    try {
+      sessionStorage.setItem(ANNOUNCEMENT_DISMISS_KEY, announcementSignature);
+    } catch {
+      // Abaikan error storage
+    }
+    setDismissedAnnouncementSig(announcementSignature);
+  }, [announcementSignature]);
 
   const dismissRecovered = useCallback(() => {
     setRecoveredInfo(null);
@@ -187,22 +242,35 @@ export function useMaintenanceCheck() {
       statusSignature !== dismissedSignature
   );
 
+  const shouldShowAnnouncement = Boolean(
+    (announcement || upcomingWindow) &&
+      !isBypassPath &&
+      !isCurrentScreenBlocked &&
+      announcementSignature !== dismissedAnnouncementSig
+  );
+
   return {
     loading,
     isChecking,
     config,
+    scheduleState,
     syncSource,
     realtimeStatus,
     lastSyncedAt,
-    isGlobalMaintenance: Boolean(config?.globalEnabled),
+    isGlobalMaintenance,
     activeMaintenancePages,
     liveChatMaintenance: Boolean(liveChatMaintenance),
     helpButtonMaintenance: Boolean(config?.helpButtonMaintenance),
+    chatbotDisabled: config?.chatbotEnabled === false,
+    upcomingWindow,
+    announcement,
     hasAnyMaintenance,
     shouldShowNotification,
+    shouldShowAnnouncement,
     recoveredInfo,
     currentResolution,
     dismissNotice,
+    dismissAnnouncement,
     dismissRecovered,
     checkMaintenanceNow,
   };

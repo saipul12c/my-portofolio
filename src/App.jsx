@@ -9,23 +9,23 @@ import ProtectedErrorPage from "./components/ProtectedErrorPage";
 import { ErrorProvider } from "./context/ErrorContext";
 import UpdateNotification from "./components/UpdateNotification";
 import MaintenanceNotification from "./components/MaintenanceNotification";
-import GlobalErrorBoundary from "./components/GlobalErrorBoundary";
+
 
 // 🎬 Loader animasi
 import Loader from "./pages/loader/loader";
 
 // tombol bantuan
 import HelpButton from "./components/HelpButton";
-import Doct from "./components/helpbutton/docs/HelpDocsItem";
-import FAQ from "./components/helpbutton/faq/HelpFAQItem";
-import Info from "./components/helpbutton/versiWeb/HelpVersionInfo";
-import InfoDetail from "./components/helpbutton/versiWeb/detail/HelpVersionDetail";
-import Komit from "./components/helpbutton/komit/HelpCommitmentItem";
-import DetailCommitment from "./components/helpbutton/komit/detail/DetailCommitment";
+const Doct = lazy(() => import("./components/helpbutton/docs/HelpDocsItem"));
+const FAQ = lazy(() => import("./components/helpbutton/faq/HelpFAQItem"));
+const Info = lazy(() => import("./components/helpbutton/versiWeb/HelpVersionInfo"));
+const InfoDetail = lazy(() => import("./components/helpbutton/versiWeb/detail/HelpVersionDetail"));
+const Komit = lazy(() => import("./components/helpbutton/komit/HelpCommitmentItem"));
+const DetailCommitment = lazy(() => import("./components/helpbutton/komit/detail/DetailCommitment"));
 
 // 🛡️ Tambahan: Launch guard dan halaman launching
 import LaunchGuard from "./components/LaunchGuard";
-import LaunchingPage from "./pages/LaunchingPage";
+const LaunchingPage = lazy(() => import("./pages/LaunchingPage"));
 import { MaintenanceProvider } from "./context/MaintenanceContext";
 import MaintenanceGuard from "./components/MaintenanceGuard";
 import MaintenanceAdminProtectedRoute from "./pages/admin/maintenance/MaintenanceAdminProtectedRoute";
@@ -35,6 +35,7 @@ import {
 } from "./config/maintenanceRoutes";
 const MaintenanceAdminLogin = lazy(() => import("./pages/admin/maintenance/MaintenanceAdminLogin"));
 const MaintenanceDashboard = lazy(() => import("./pages/admin/maintenance/MaintenanceDashboard"));
+const SystemStatus = lazy(() => import("./pages/status/SystemStatus"));
 
 // website tambahan
 const Qodam = lazy(() => import("./pages/website/qodam/Qodam.jsx"));
@@ -103,9 +104,7 @@ const Komunitas = lazy(() => import("./pages/Komunitas/Komo"));
 const Comingsoon = lazy(() => import("./pages/Fitur/comingsoon"));
 
 // halaman komunitias - IMPLEMENTASI BARU
-const Discond = lazy(() => import("./pages/discond/Komoniti"));
-import { AuthProvider } from "./pages/discond/contexts/AuthContext";
-import { ChatProvider } from "./pages/discond/contexts/ChatContext";
+const KomonitiWrapper = lazy(() => import("./pages/discond/KomonitiWrapper"));
 import { CommunityProvider } from './context/CommunityContext';
 import { AuthProvider as AppAuthProvider } from './context/AuthContext';
 const Login = lazy(() => import('./pages/auth/Login'));
@@ -127,15 +126,6 @@ import { useRecaptchaVisibility } from './hooks/useRecaptchaVisibility';
 
 // ✅ NEW: Import RecaptchaProvider
 import { RecaptchaProvider } from './context/RecaptchaContext';
-
-// ✅ NEW: Komponen wrapper untuk Komoniti
-const KomonitiWrapper = () => (
-  <AuthProvider>
-    <ChatProvider>
-      <Discond />
-    </ChatProvider>
-  </AuthProvider>
-);
 
 // ✅ Layout dengan Navbar & Footer (untuk halaman biasa)
 const DefaultLayout = ({ children }) => {
@@ -226,26 +216,27 @@ export default function App() {
   // State untuk mengontrol tampilan loader
   const [isLoading, setIsLoading] = useState(true);
 
-  // Efek transisi cerdas (True Hydration Curtain)
-  // Menjaga animasi loader tetap tampil elegan dan mulus tanpa menahan paksa pengguna selama 3 detik
+  // Efek transisi cerdas (Non-blocking Hydration Curtain)
+  // Konten utama langsung di-render di DOM agar tidak memblokir crawler/FCP, sementara loader tampil sebagai overlay singkat
   useEffect(() => {
     let timer;
+    let fallbackTimer;
     const hideLoader = () => {
       timer = setTimeout(() => {
         setIsLoading(false);
-      }, 3000); // Memberikan waktu transisi masuk selesai dengan anggun
+      }, 350);
     };
 
     if (document.readyState === 'complete') {
       hideLoader();
     } else {
       window.addEventListener('load', hideLoader, { once: true });
-      // Fallback batas waktu maksimal 750ms jika aset lambat
-      timer = setTimeout(() => setIsLoading(false), 3000);
+      fallbackTimer = setTimeout(() => setIsLoading(false), 1000);
     }
 
     return () => {
       if (timer) clearTimeout(timer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
       window.removeEventListener('load', hideLoader);
     };
   }, []);
@@ -258,18 +249,17 @@ export default function App() {
             <RecaptchaProvider>
             <CommunityProvider>
               <div className="flex flex-col min-h-screen bg-[var(--color-gray-900)] text-white selection:bg-cyan-400/30 selection:text-cyan-200">
-                {/* Animasi Loader */}
+                {/* Animasi Loader (Overlay non-blocking) */}
                 <AnimatePresence mode="wait">
                   {isLoading && <Loader key="loader" />}
                 </AnimatePresence>
 
-                {/* Konten utama aplikasi */}
-                {!isLoading && (
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ duration: 0.6, ease: "easeOut" }}
-                  >
+                {/* Konten utama aplikasi langsung di-render agar siap untuk crawler & FCP */}
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.4, ease: "easeOut" }}
+                >
                     {/* Pindahkan usePageTracker ke dalam Router */}
                     <PageTracker />
                     {/* Notifikasi pembaruan versi website */}
@@ -280,13 +270,12 @@ export default function App() {
                     <Suspense fallback={null}>
                       <TahunBaru isGlobal={true} />
                     </Suspense>
-                    <GlobalErrorBoundary>
+                    <MaintenanceGuard>
                       <Suspense fallback={
                         <div className="min-h-screen flex items-center justify-center bg-[var(--color-gray-900)]">
                           <div className="w-10 h-10 border-4 border-cyan-500/30 border-t-cyan-500 rounded-full animate-spin"></div>
                         </div>
                       }>
-                        <MaintenanceGuard>
                         <Routes>
                           {/* Redirects: direct certain paths to /coming-soon
                   Disabled temporarily to re-enable development for these routes.
@@ -450,6 +439,7 @@ export default function App() {
                                     <Route path="/register" element={<Register />} />
                                     <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
                                     <Route path="/portal" element={<Portal />} />
+                                    <Route path="/status" element={<SystemStatus />} />
 
                                     {/* ⚠️ Halaman error */}
                                     <Route
@@ -514,11 +504,9 @@ export default function App() {
                             }
                           />
                         </Routes>
-                        </MaintenanceGuard>
                       </Suspense>
-                    </GlobalErrorBoundary>
+                    </MaintenanceGuard>
                   </motion.div>
-                )}
               </div>
             </CommunityProvider>
           </RecaptchaProvider>

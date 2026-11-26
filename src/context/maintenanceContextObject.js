@@ -11,4 +11,11 @@ export const MaintenanceContext = createContext({
   refreshMaintenance: async () => {},
   setPreviewMode: () => {},
   isPreviewMode: false,
+  liveVisitors: {
+    totalCount: 0,
+    publicCount: 0,
+    adminCount: 0,
+    routeCounts: [],
+    updatedAt: null,
+  },
 });

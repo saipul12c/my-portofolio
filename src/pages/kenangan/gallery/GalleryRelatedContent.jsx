@@ -1,25 +1,24 @@
-import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
+import { useState, useEffect, memo } from "react";
 import { Link } from "react-router-dom";
 import { BookOpen, Briefcase, ArrowRight } from "lucide-react";
 
-export default function GalleryRelatedContent() {
+function GalleryRelatedContent() {
   const [projectsData, setProjectsData] = useState([]);
   const [blogData, setBlogData] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let mounted = true;
     const fetchData = async () => {
       try {
-        // Load projects data
         const projectsRes = await import("../../../data/projects.json");
+        if (!mounted) return;
         setProjectsData(projectsRes.default?.projects?.slice(0, 3) || []);
 
-        // Load blog data from Supabase
         try {
           const { fetchAllPosts } = await import("../../../pages/blog/services/blogSupabase");
           const posts = await fetchAllPosts();
-          if (Array.isArray(posts) && posts.length > 0) {
+          if (mounted && Array.isArray(posts) && posts.length > 0) {
             setBlogData(posts.slice(0, 3));
           }
         } catch {
@@ -28,28 +27,26 @@ export default function GalleryRelatedContent() {
       } catch (err) {
         console.log("Data tidak tersedia:", err);
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     };
 
     fetchData();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   if (loading) {
     return (
-      <motion.section className="w-full max-w-7xl mx-auto mb-24">
-        <div className="h-32 bg-gradient-to-r from-cyan-500/10 to-purple-500/10 rounded-2xl animate-pulse" />
-      </motion.section>
+      <section className="w-full max-w-7xl mx-auto mb-24">
+        <div className="h-32 bg-gradient-to-r from-cyan-500/10 to-purple-500/10 rounded-2xl" />
+      </section>
     );
   }
 
   return (
-    <motion.section
-      className="w-full max-w-7xl mx-auto mb-24"
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-    >
-      {/* Projects Section */}
+    <section className="w-full max-w-7xl mx-auto mb-24">
       {projectsData.length > 0 && (
         <div className="mb-16">
           <h2 className="text-2xl font-semibold mb-6 text-white flex items-center gap-2">
@@ -57,19 +54,16 @@ export default function GalleryRelatedContent() {
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {projectsData.map((project) => (
-              <motion.div
+              <div
                 key={project.id}
-                whileHover={{ y: -5 }}
-                className="bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border border-blue-400/20 rounded-xl p-5 hover:border-blue-400/50 transition group"
+                className="bg-gradient-to-br from-blue-500/10 to-cyan-500/10 border border-blue-400/20 rounded-xl p-5 hover:border-blue-400/50 hover:-translate-y-1 transition-[transform,border-color] duration-200 group"
               >
                 <div className="flex items-start justify-between mb-3">
                   <div>
-                    <h3 className="font-semibold text-white group-hover:text-blue-300 transition line-clamp-2">
+                    <h3 className="font-semibold text-white group-hover:text-blue-300 transition-colors line-clamp-2">
                       {project.name}
                     </h3>
-                    <p className="text-xs text-blue-300/70 mt-1">
-                      {project.category}
-                    </p>
+                    <p className="text-xs text-blue-300/70 mt-1">{project.category}</p>
                   </div>
                   {project.featured && (
                     <span className="text-xs bg-blue-500/30 text-blue-200 px-2 py-1 rounded-full">
@@ -77,22 +71,19 @@ export default function GalleryRelatedContent() {
                     </span>
                   )}
                 </div>
-                <p className="text-sm text-gray-400 line-clamp-2 mb-4">
-                  {project.description}
-                </p>
+                <p className="text-sm text-gray-400 line-clamp-2 mb-4">{project.description}</p>
                 <Link
                   to={`/projects/${project.id}`}
-                  className="text-sm text-blue-400 hover:text-blue-300 flex items-center gap-1 transition"
+                  className="text-sm text-blue-400 hover:text-blue-300 flex items-center gap-1 transition-colors"
                 >
                   Lihat Detail <ArrowRight size={14} />
                 </Link>
-              </motion.div>
+              </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* Blog Section */}
       {blogData.length > 0 && (
         <div>
           <h2 className="text-2xl font-semibold mb-6 text-white flex items-center gap-2">
@@ -100,26 +91,25 @@ export default function GalleryRelatedContent() {
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {blogData.map((blog) => (
-              <motion.div
+              <div
                 key={blog.id}
-                whileHover={{ y: -5 }}
-                className="bg-gradient-to-br from-purple-500/10 to-pink-500/10 border border-purple-400/20 rounded-xl p-5 hover:border-purple-400/50 transition group"
+                className="bg-gradient-to-br from-purple-500/10 to-pink-500/10 border border-purple-400/20 rounded-xl p-5 hover:border-purple-400/50 hover:-translate-y-1 transition-[transform,border-color] duration-200 group"
               >
                 {blog.thumbnail && (
                   <img
                     src={blog.thumbnail}
                     alt={blog.title}
-                    className="w-full h-32 object-cover rounded-lg mb-3 opacity-80 group-hover:opacity-100 transition"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-32 object-cover rounded-lg mb-3 opacity-85 group-hover:opacity-100 transition-opacity"
                   />
                 )}
                 <div className="flex items-start justify-between mb-3">
                   <div>
-                    <h3 className="font-semibold text-white group-hover:text-purple-300 transition line-clamp-2">
+                    <h3 className="font-semibold text-white group-hover:text-purple-300 transition-colors line-clamp-2">
                       {blog.title}
                     </h3>
-                    <p className="text-xs text-purple-300/70 mt-1">
-                      {blog.category || "Blog"}
-                    </p>
+                    <p className="text-xs text-purple-300/70 mt-1">{blog.category || "Blog"}</p>
                   </div>
                 </div>
                 <p className="text-sm text-gray-400 line-clamp-2 mb-4">
@@ -127,15 +117,17 @@ export default function GalleryRelatedContent() {
                 </p>
                 <Link
                   to={`/blog/${blog.slug || blog.id}`}
-                  className="text-sm text-purple-400 hover:text-purple-300 flex items-center gap-1 transition"
+                  className="text-sm text-purple-400 hover:text-purple-300 flex items-center gap-1 transition-colors"
                 >
                   Baca Selengkapnya <ArrowRight size={14} />
                 </Link>
-              </motion.div>
+              </div>
             ))}
           </div>
         </div>
       )}
-    </motion.section>
+    </section>
   );
 }
+
+export default memo(GalleryRelatedContent);

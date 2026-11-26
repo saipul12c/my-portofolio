@@ -19,6 +19,8 @@ import {
   subscribeToComments
 } from "../services/blogSupabase";
 import { normalizeAuthorSlug } from "../services/authorProfileService";
+import { useMaintenance } from "../../../context/useMaintenance";
+import SEO from "../../../components/SEO";
 import {
   FiArrowLeft,
   FiCalendar,
@@ -290,6 +292,8 @@ export default function BlogDetail() {
   const [commentMessage, setCommentMessage] = useState("");
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [commentSuccess, setCommentSuccess] = useState(false);
+  const { config: maintenanceConfig } = useMaintenance();
+  const isCommentsDisabled = Boolean(maintenanceConfig?.readOnlyControls?.blogCommentsDisabled);
 
   // 1. Dynamic SEO & Meta tags
   useEffect(() => {
@@ -460,6 +464,7 @@ export default function BlogDetail() {
 
   const handleCommentSubmit = async (e) => {
     e.preventDefault();
+    if (isCommentsDisabled) return;
     if (!commentName.trim() || !commentMessage.trim()) return;
 
     setIsSubmittingComment(true);
@@ -673,6 +678,15 @@ export default function BlogDetail() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 relative">
+      {post && (
+        <SEO
+          title={post.title}
+          description={post.excerpt || post.summary || post.description}
+          image={post.imageFull || post.thumbnail}
+          type="article"
+          canonicalPath={`/blog/${post.slug}`}
+        />
+      )}
       {/* 🚀 Reading Progress Bar */}
       <div className="fixed top-0 left-0 w-full h-1.5 z-50 bg-gray-900/60 backdrop-blur-md">
         <div
@@ -1074,17 +1088,25 @@ export default function BlogDetail() {
               </div>
               Komentar ({comments.length})
             </h3>
-            <button
-              onClick={() => setShowCommentForm(prev => !prev)}
-              className="flex items-center gap-2 text-cyan-400 hover:text-cyan-300 text-sm font-medium transition-all bg-cyan-500/10 hover:bg-cyan-500/20 px-4 py-2 rounded-lg border border-cyan-500/20"
-            >
-              <FiMessageSquare className="w-4 h-4" />
-              {showCommentForm ? 'Tutup Form Komentar' : 'Tulis Komentar'}
-            </button>
+            {!isCommentsDisabled && (
+              <button
+                onClick={() => setShowCommentForm(prev => !prev)}
+                className="flex items-center gap-2 text-cyan-400 hover:text-cyan-300 text-sm font-medium transition-all bg-cyan-500/10 hover:bg-cyan-500/20 px-4 py-2 rounded-lg border border-cyan-500/20"
+              >
+                <FiMessageSquare className="w-4 h-4" />
+                {showCommentForm ? 'Tutup Form Komentar' : 'Tulis Komentar'}
+              </button>
+            )}
           </div>
 
+          {isCommentsDisabled && (
+            <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-sm">
+              Kolom komentar baru sedang dalam mode baca-saja selama pemeliharaan sistem. Komentar yang sudah ada tetap dapat dibaca.
+            </div>
+          )}
+
           {/* Form Tambah Komentar */}
-          {showCommentForm && (
+          {showCommentForm && !isCommentsDisabled && (
             <form onSubmit={handleCommentSubmit} className="bg-gray-800/60 rounded-2xl p-6 border border-gray-700/60 mb-8 backdrop-blur-md shadow-xl animate-fadeIn">
               <h4 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
                 <span>💬</span> Berikan Tanggapan atau Pertanyaan
@@ -1193,13 +1215,15 @@ export default function BlogDetail() {
             <div className="text-center py-8 bg-gray-800/30 rounded-2xl border border-gray-700/50 backdrop-blur-sm">
               <div className="text-4xl mb-3">💬</div>
               <p className="text-gray-400 mb-4">Belum ada komentar untuk artikel ini.</p>
-              <button
-                onClick={() => setShowCommentForm(true)}
-                className="text-cyan-400 hover:text-cyan-300 font-medium transition-all group flex items-center gap-2 justify-center mx-auto"
-              >
-                Jadilah yang pertama berkomentar
-                <FiChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-              </button>
+              {!isCommentsDisabled && (
+                <button
+                  onClick={() => setShowCommentForm(true)}
+                  className="text-cyan-400 hover:text-cyan-300 font-medium transition-all group flex items-center gap-2 justify-center mx-auto"
+                >
+                  Jadilah yang pertama berkomentar
+                  <FiChevronRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+                </button>
+              )}
             </div>
           )}
         </div>

@@ -13,7 +13,6 @@ import faqsData from "../../../../../data/helpbutton/faq/faqs.json";
 import commitmentsData from "../../../../../data/helpbutton/komit/commitments.json";
 
 // AI CORE UTILITIES
-import { findRelatedEntities } from "../../../../../utils/ai/knowledgeBase";
 import { recordAITopic, getCrossAgentGreeting } from "../../../../../utils/ai/sessionMemory";
 
 // ============================================================================
@@ -495,12 +494,18 @@ export const useProjectAI = (searchTerm, debounceDelay = 300) => {
     return () => clearTimeout(debounceRef.current);
   }, [searchTerm, debounceDelay]);
 
-  const generateResponse = useCallback((term, state) => {
+  const generateResponse = useCallback(async (term, state) => {
     if (!term || term.trim().length < 2) return null;
 
     recordAITopic(term, 'ProjectAI');
     const crossGreeting = getCrossAgentGreeting('ProjectAI');
-    const relatedEntities = findRelatedEntities(term);
+    let relatedEntities = { keyword: term, hasMatches: false, projects: [], blogs: [], skills: [], certificates: [], testimonials: [], education: [], faq: [] };
+    try {
+      const { findRelatedEntities } = await import("../../../../../utils/ai/knowledgeBase");
+      relatedEntities = findRelatedEntities(term);
+    } catch {
+      // Ignore dynamic import errors and continue
+    }
 
     const analysis = analyzeQueryAdvanced(term, state, knowledgeGraph);
     const { intent, resolvedEntities, sentiment, isFollowUp, needsClarification, preferences } = analysis;
@@ -632,17 +637,21 @@ export const useProjectAI = (searchTerm, debounceDelay = 300) => {
   useEffect(() => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
     if (!debouncedTerm || debouncedTerm.trim().length < 2) { setAiResponse(null); setIsThinking(false); setThinkingStep(0); return; }
+    let cancelled = false;
     setIsThinking(true); setThinkingStep(1);
     timeoutRef.current = setTimeout(() => {
+      if (cancelled) return;
       setThinkingStep(2);
       timeoutRef.current = setTimeout(() => {
+        if (cancelled) return;
         setThinkingStep(3);
-        timeoutRef.current = setTimeout(() => {
-          try { generateResponse(debouncedTerm, dialogStateRef.current); } catch (e) { console.error(e); } finally { setIsThinking(false); setThinkingStep(0); }
+        timeoutRef.current = setTimeout(async () => {
+          if (cancelled) return;
+          try { await generateResponse(debouncedTerm, dialogStateRef.current); } catch (e) { console.error(e); } finally { if (!cancelled) { setIsThinking(false); setThinkingStep(0); } }
         }, 800);
       }, 700);
     }, 600);
-    return () => { if (timeoutRef.current) clearTimeout(timeoutRef.current); };
+    return () => { cancelled = true; if (timeoutRef.current) clearTimeout(timeoutRef.current); };
   }, [debouncedTerm, generateResponse]);
 
   return { isThinking, thinkingStep, aiResponse, resetContext: () => dispatch({ type: 'RESET' }), dialogState };

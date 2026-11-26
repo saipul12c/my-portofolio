@@ -28,7 +28,7 @@ import {
 } from './utils/soundEffects';
 import { compressImageToWebP } from './utils/imageCompressor';
 import { getCachedMessages, setCachedMessages } from './utils/cacheManager';
-import { setDiscussionRoomData } from '../../utils/ai/knowledgeBase';
+import { setDiscussionRoomData } from '../../utils/ai/kbRuntimeState';
 import { containsProfanity } from './utils/profanityFilter';
 import { useMaintenance } from '../../context/useMaintenance';
 

@@ -2,6 +2,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { Search, Compass, Home, RefreshCw, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect, useMemo } from "react";
+import SEO from "../../components/SEO";
 
 // 📍 Daftar lengkap semua rute yang tersedia
 const AVAILABLE_ROUTES = [
@@ -136,6 +137,7 @@ export default function NotFound() {
 
   return (
     <div className="relative flex flex-col items-center justify-center min-h-screen overflow-hidden text-center text-white bg-gradient-to-br from-slate-950 via-slate-900 to-gray-900">
+      <SEO title="404 - Halaman Tidak Ditemukan" noindex={true} />
       {/* 🌌 Efek Bintang (non-interactive so it doesn't block clicks) */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
         {stars.map((star) => (

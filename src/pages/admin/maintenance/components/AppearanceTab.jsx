@@ -8,8 +8,22 @@ import {
   MessageSquare,
   Type,
   Sparkles,
+  Palette,
+  ListChecks,
+  Link2,
+  CheckCircle2,
+  CircleDot,
+  Circle,
+  Wand2,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import maintenanceData from '../../../../data/maintenance/maintenanceData.json';
+import {
+  MAINTENANCE_ICON_OPTIONS,
+  MAINTENANCE_MESSAGE_TEMPLATES,
+  MAINTENANCE_THEMES,
+} from '../../../../config/maintenancePresets';
 
 function toLocalDateTimeInput(isoValue) {
   if (!isoValue) return '';
@@ -28,13 +42,30 @@ function fromLocalDateTimeInput(localVal) {
 export default function AppearanceTab({
   draftConfig,
   setDraftConfig,
+  isDirty,
   saving,
   onSaveTextSettings,
+  onDiscardDraft,
 }) {
   const [newMessage, setNewMessage] = useState('');
+  const [newStepLabel, setNewStepLabel] = useState('');
+  const [newCta, setNewCta] = useState({ label: '', url: '', style: 'secondary' });
 
   const updateField = (field, value) => {
     setDraftConfig((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const applyTemplate = (tpl) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      theme: tpl.theme,
+      iconName: tpl.iconName,
+      title: tpl.title,
+      description: tpl.description,
+      footerNote: tpl.footerNote,
+      messages: [...tpl.messages],
+      progressSteps: tpl.progressSteps.map((s) => ({ ...s })),
+    }));
   };
 
   const applyDurationPreset = (minutes) => {
@@ -85,6 +116,70 @@ export default function AppearanceTab({
     updateField('messages', [...defaults]);
   };
 
+  const handleAddStep = () => {
+    const cleaned = newStepLabel.trim();
+    if (!cleaned) return;
+    setDraftConfig((prev) => ({
+      ...prev,
+      progressSteps: [
+        ...(prev.progressSteps || []),
+        { id: `step-${Date.now()}`, label: cleaned, status: 'pending' },
+      ],
+    }));
+    setNewStepLabel('');
+  };
+
+  const handleCycleStepStatus = (index) => {
+    const order = ['pending', 'active', 'done'];
+    setDraftConfig((prev) => ({
+      ...prev,
+      progressSteps: (prev.progressSteps || []).map((step, i) =>
+        i === index
+          ? { ...step, status: order[(order.indexOf(step.status) + 1) % order.length] }
+          : step
+      ),
+    }));
+  };
+
+  const handleDeleteStep = (index) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      progressSteps: (prev.progressSteps || []).filter((_, i) => i !== index),
+    }));
+  };
+
+  const handleAddCta = () => {
+    const label = newCta.label.trim();
+    const url = newCta.url.trim();
+    if (!label || !url) return;
+    setDraftConfig((prev) => ({
+      ...prev,
+      ctaLinks: [
+        ...(prev.ctaLinks || []),
+        { id: `cta-${Date.now()}`, label, url, style: newCta.style },
+      ],
+    }));
+    setNewCta({ label: '', url: '', style: 'secondary' });
+  };
+
+  const handleDeleteCta = (index) => {
+    setDraftConfig((prev) => ({
+      ...prev,
+      ctaLinks: (prev.ctaLinks || []).filter((_, i) => i !== index),
+    }));
+  };
+
+  const moveDraftArrayItem = (field, index, direction) => {
+    setDraftConfig((prev) => {
+      const list = Array.isArray(prev[field]) ? [...prev[field]] : [];
+      const targetIdx = index + direction;
+      if (targetIdx < 0 || targetIdx >= list.length) return prev;
+      const [moved] = list.splice(index, 1);
+      list.splice(targetIdx, 0, moved);
+      return { ...prev, [field]: list };
+    });
+  };
+
   return (
     <form
       onSubmit={(e) => {
@@ -93,6 +188,141 @@ export default function AppearanceTab({
       }}
       className="space-y-6"
     >
+      {isDirty && (
+        <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+          <span>
+            Ada perubahan tampilan/teks yang belum disimpan. Perubahan realtime tidak akan menimpa draft Anda selama belum disimpan.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onDiscardDraft}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Draft
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Simpan Perubahan
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Template Cepat */}
+      <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-indigo-500/15 text-indigo-300">
+            <Wand2 className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">Template Cepat Berdasarkan Skenario</h3>
+            <p className="text-xs text-gray-400">
+              Terapkan judul, deskripsi, tema warna, ikon, pesan berputar, dan checklist langkah sekaligus.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {MAINTENANCE_MESSAGE_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => applyTemplate(tpl)}
+              className="p-3.5 rounded-2xl bg-slate-950/70 hover:bg-slate-950 border border-white/10 hover:border-teal-400/40 text-left transition-all cursor-pointer space-y-1"
+            >
+              <p className="text-xs font-bold text-white">{tpl.label}</p>
+              <p className="text-[11px] text-gray-400 line-clamp-2">{tpl.description}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Tema & Ikon Visual */}
+      <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-cyan-500/15 text-cyan-300">
+            <Palette className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">Tema Visual & Ikon Layar Maintenance</h3>
+            <p className="text-xs text-gray-400">
+              Sesuaikan palet warna aksen dan ikon utama pada halaman Maintenance.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {MAINTENANCE_THEMES.map((t) => {
+            const active = (draftConfig.theme || 'teal') === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => updateField('theme', t.id)}
+                className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                  active
+                    ? 'bg-white/10 border-teal-400 shadow-md'
+                    : 'bg-slate-950/70 border-white/10 hover:border-white/25'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full shrink-0"
+                    style={{ backgroundColor: t.accentColor }}
+                  />
+                  <span className="text-xs font-bold text-white">{t.label}</span>
+                </div>
+                <p className="text-[11px] text-gray-400 mt-1">{t.description}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-gray-300 mb-1.5">Ikon Utama Halaman</label>
+            <select
+              value={draftConfig.iconName || 'Wrench'}
+              onChange={(e) => updateField('iconName', e.target.value)}
+              className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-sm text-white focus:outline-none focus:border-teal-400"
+            >
+              {MAINTENANCE_ICON_OPTIONS.map((ic) => (
+                <option key={ic.id} value={ic.id}>
+                  {ic.label} ({ic.id})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/70 border border-white/10 cursor-pointer">
+              <span className="text-xs text-gray-200 font-medium">Tampilkan Badge</span>
+              <input
+                type="checkbox"
+                checked={draftConfig.showBadge !== false}
+                onChange={(e) => updateField('showBadge', e.target.checked)}
+                className="w-4 h-4 accent-teal-400"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/70 border border-white/10 cursor-pointer">
+              <span className="text-xs text-gray-200 font-medium">Efek Latar Berdenyut</span>
+              <input
+                type="checkbox"
+                checked={draftConfig.showAnimatedBg !== false}
+                onChange={(e) => updateField('showAnimatedBg', e.target.checked)}
+                className="w-4 h-4 accent-teal-400"
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
       {/* Konten Utama */}
       <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-5">
         <div className="flex items-center gap-3">
@@ -175,6 +405,186 @@ export default function AppearanceTab({
             </label>
           ))}
         </div>
+      </div>
+
+      {/* Checklist Tahapan Pengerjaan */}
+      <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-300">
+            <ListChecks className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">
+              Checklist Tahapan Pengerjaan ({(draftConfig.progressSteps || []).length})
+            </h3>
+            <p className="text-xs text-gray-400">
+              Klik ikon status di kiri tiap langkah untuk mengganti antara Menunggu, Sedang Proses, dan Selesai.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={newStepLabel}
+            onChange={(e) => setNewStepLabel(e.target.value)}
+            placeholder="Tambah tahapan (misal: Migrasi indeks tabel blog_posts)..."
+            className="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-sm text-white placeholder-gray-500"
+          />
+          <button
+            type="button"
+            onClick={handleAddStep}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Step</span>
+          </button>
+        </div>
+
+        {(draftConfig.progressSteps || []).length > 0 && (
+          <div className="space-y-2">
+            {(draftConfig.progressSteps || []).map((step, idx) => (
+              <div key={step.id || idx} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCycleStepStatus(idx)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-[11px] font-medium cursor-pointer shrink-0"
+                  title="Klik untuk ubah status"
+                >
+                  {step.status === 'done' ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="text-emerald-300">Selesai</span>
+                    </>
+                  ) : step.status === 'active' ? (
+                    <>
+                      <CircleDot className="w-3.5 h-3.5 text-amber-300" />
+                      <span className="text-amber-200">Proses</span>
+                    </>
+                  ) : (
+                    <>
+                      <Circle className="w-3.5 h-3.5 text-gray-400" />
+                      <span className="text-gray-400">Antre</span>
+                    </>
+                  )}
+                </button>
+                <input
+                  type="text"
+                  value={step.label}
+                  onChange={(e) =>
+                    setDraftConfig((prev) => ({
+                      ...prev,
+                      progressSteps: (prev.progressSteps || []).map((s, i) =>
+                        i === idx ? { ...s, label: e.target.value } : s
+                      ),
+                    }))
+                  }
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  disabled={idx === 0}
+                  onClick={() => moveDraftArrayItem('progressSteps', idx, -1)}
+                  className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 disabled:opacity-30 cursor-pointer"
+                  aria-label="Naikkan langkah"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === (draftConfig.progressSteps || []).length - 1}
+                  onClick={() => moveDraftArrayItem('progressSteps', idx, 1)}
+                  className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 disabled:opacity-30 cursor-pointer"
+                  aria-label="Turunkan langkah"
+                >
+                  <ArrowDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteStep(idx)}
+                  className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Tombol CTA Alternatif */}
+      <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-blue-500/10 text-blue-300">
+            <Link2 className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">
+              Tombol Tautan Alternatif / CTA ({(draftConfig.ctaLinks || []).length})
+            </h3>
+            <p className="text-xs text-gray-400">
+              Tambahkan tombol link eksternal atau rute yang masih aktif (mis. GitHub, WhatsApp, atau /projects).
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <input
+            type="text"
+            value={newCta.label}
+            onChange={(e) => setNewCta((p) => ({ ...p, label: e.target.value }))}
+            placeholder="Label Tombol (mis: GitHub)"
+            className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+          />
+          <input
+            type="text"
+            value={newCta.url}
+            onChange={(e) => setNewCta((p) => ({ ...p, url: e.target.value }))}
+            placeholder="URL (https://... atau /about)"
+            className="sm:col-span-2 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white font-mono"
+          />
+          <div className="flex gap-2">
+            <select
+              value={newCta.style}
+              onChange={(e) => setNewCta((p) => ({ ...p, style: e.target.value }))}
+              className="flex-1 px-2.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+            >
+              <option value="secondary">Sekunder</option>
+              <option value="accent">Aksen Cyan</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleAddCta}
+              className="px-3 py-2 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/30 text-blue-200 text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {(draftConfig.ctaLinks || []).length > 0 && (
+          <div className="space-y-2">
+            {(draftConfig.ctaLinks || []).map((cta, idx) => (
+              <div
+                key={cta.id || idx}
+                className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950/70 border border-white/10 text-xs"
+              >
+                <div className="min-w-0">
+                  <span className="font-bold text-white">{cta.label}</span>
+                  <span className="mx-2 text-gray-500">→</span>
+                  <span className="font-mono text-cyan-300 break-all">{cta.url}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCta(idx)}
+                  className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Jadwal & Countdown */}
@@ -297,6 +707,24 @@ export default function AppearanceTab({
                 onChange={(e) => handleUpdateMessage(idx, e.target.value)}
                 className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
               />
+              <button
+                type="button"
+                disabled={idx === 0}
+                onClick={() => moveDraftArrayItem('messages', idx, -1)}
+                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 disabled:opacity-30 cursor-pointer"
+                aria-label="Naikkan pesan"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={idx === (draftConfig.messages || []).length - 1}
+                onClick={() => moveDraftArrayItem('messages', idx, 1)}
+                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 disabled:opacity-30 cursor-pointer"
+                aria-label="Turunkan pesan"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => handleDeleteMessage(idx)}

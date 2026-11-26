@@ -116,6 +116,7 @@ export default defineConfig({
     exclude: ['@xenova/transformers']
   },
   build: {
+    outDir: path.resolve(process.cwd(), 'dist'),
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       external: ['@xenova/transformers'],

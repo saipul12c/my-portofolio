@@ -7,6 +7,7 @@
 
 export const MAINTENANCE_ADMIN_LOGIN_PATH = '/internal/ctrl-m9x/login';
 export const MAINTENANCE_ADMIN_DASHBOARD_PATH = '/internal/ctrl-m9x/dashboard';
+export const SYSTEM_STATUS_PATH = '/status';
 
 export const MAINTENANCE_BYPASS_PREFIXES = [
   '/internal/ctrl-m9x',
@@ -725,12 +726,74 @@ export function normalizeRoutePath(pathname = '/') {
   return cleaned || '/';
 }
 
-export function isBypassMaintenancePath(pathname = '/') {
+export function isStaticBypassPath(pathname = '/') {
   const normalized = normalizeRoutePath(pathname);
   return MAINTENANCE_BYPASS_PREFIXES.some((prefix) => {
     const p = prefix.toLowerCase();
     return normalized === p || normalized.startsWith(`${p}/`);
   });
+}
+
+export function isDynamicBypassPath(pathname = '/', config = null) {
+  const normalized = normalizeRoutePath(pathname);
+  const dynamicPaths = Array.isArray(config?.bypassPaths) ? config.bypassPaths : [];
+  return dynamicPaths.some((raw) => {
+    const p = normalizeRoutePath(raw);
+    if (!p) return false;
+    if (p === '/') return normalized === '/';
+    return normalized === p || normalized.startsWith(`${p}/`);
+  });
+}
+
+export function isBypassMaintenancePath(pathname = '/', config = null) {
+  return isStaticBypassPath(pathname) || isDynamicBypassPath(pathname, config);
+}
+
+export function detectScheduleWindowConflicts(windows = []) {
+  const list = Array.isArray(windows) ? windows : [];
+  const activeOnes = list.filter(
+    (w) => w && w.status !== 'cancelled' && w.status !== 'completed'
+  );
+  const conflictsByWindowId = {};
+  const pairs = [];
+
+  for (let i = 0; i < activeOnes.length; i += 1) {
+    const a = activeOnes[i];
+    const aStart = parseTimestampMs(a.startAt);
+    const aEnd = parseTimestampMs(a.endAt);
+    if (aStart === null || aEnd === null || aEnd <= aStart) continue;
+
+    for (let j = i + 1; j < activeOnes.length; j += 1) {
+      const b = activeOnes[j];
+      const bStart = parseTimestampMs(b.startAt);
+      const bEnd = parseTimestampMs(b.endAt);
+      if (bStart === null || bEnd === null || bEnd <= bStart) continue;
+
+      if (aStart < bEnd && bStart < aEnd) {
+        let overlapKeys = [];
+        if (a.scope === 'global' || b.scope === 'global') {
+          overlapKeys = ['global'];
+        } else {
+          const setB = new Set(Array.isArray(b.pageKeys) ? b.pageKeys : []);
+          overlapKeys = (Array.isArray(a.pageKeys) ? a.pageKeys : []).filter((k) => setB.has(k));
+        }
+
+        if (overlapKeys.length > 0) {
+          pairs.push({ aId: a.id, bId: b.id, overlapKeys });
+          if (!conflictsByWindowId[a.id]) conflictsByWindowId[a.id] = [];
+          if (!conflictsByWindowId[b.id]) conflictsByWindowId[b.id] = [];
+          conflictsByWindowId[a.id].push({ withId: b.id, withTitle: b.title, overlapKeys });
+          conflictsByWindowId[b.id].push({ withId: a.id, withTitle: a.title, overlapKeys });
+        }
+      }
+    }
+  }
+
+  return {
+    conflictsByWindowId,
+    pairs,
+    totalConflicts: pairs.length,
+  };
 }
 
 function matchesEntry(normalizedPath, entry) {
@@ -744,13 +807,111 @@ function matchesEntry(normalizedPath, entry) {
   });
 }
 
+function parseTimestampMs(val) {
+  if (!val) return null;
+  const t = new Date(val).getTime();
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * Menghitung status efektif jadwal otomatis (autoActivate, autoExpire, dan scheduledWindows)
+ * pada waktu tertentu.
+ */
+export function computeEffectiveScheduleState(config, nowMs = Date.now()) {
+  const safeConfig = config && typeof config === 'object' ? config : {};
+  const autoSchedule = safeConfig.autoSchedule || {};
+  const windows = Array.isArray(safeConfig.scheduledWindows) ? safeConfig.scheduledWindows : [];
+
+  const startedMs = parseTimestampMs(safeConfig.startedAt);
+  const targetMs = parseTimestampMs(safeConfig.targetTime);
+  const preWarningMs = Math.max(5, Number(autoSchedule.preWarningMinutes) || 30) * 60 * 1000;
+
+  let effectiveGlobalEnabled = Boolean(safeConfig.globalEnabled);
+  let isAutoActivated = false;
+  let isAutoExpired = false;
+
+  if (autoSchedule.autoActivate && startedMs !== null && nowMs >= startedMs) {
+    if (!(autoSchedule.autoExpire && targetMs !== null && nowMs >= targetMs)) {
+      if (!effectiveGlobalEnabled) isAutoActivated = true;
+      effectiveGlobalEnabled = true;
+    }
+  }
+
+  if (autoSchedule.autoExpire && targetMs !== null && nowMs >= targetMs && effectiveGlobalEnabled) {
+    effectiveGlobalEnabled = false;
+    isAutoExpired = true;
+  }
+
+  const effectivePageOverrides = { ...(safeConfig.pageOverrides || {}) };
+  let activeWindow = null;
+  const activeWindows = [];
+  let upcomingWindow = null;
+
+  for (const win of windows) {
+    if (!win || win.status === 'cancelled' || win.status === 'completed') continue;
+    const wStart = parseTimestampMs(win.startAt);
+    const wEnd = parseTimestampMs(win.endAt);
+    if (wStart === null || wEnd === null || wEnd <= wStart) continue;
+
+    if (nowMs >= wStart && nowMs < wEnd) {
+      if (!activeWindow) activeWindow = win;
+      activeWindows.push(win);
+      if (win.scope === 'global') {
+        effectiveGlobalEnabled = true;
+        isAutoActivated = true;
+      } else if (win.scope === 'pages' && Array.isArray(win.pageKeys)) {
+        win.pageKeys.forEach((k) => {
+          if (k) effectivePageOverrides[k] = true;
+        });
+      }
+    } else if (nowMs < wStart) {
+      const winWarnMs = Math.max(5, Number(win.notifyBeforeMinutes) || Number(autoSchedule.preWarningMinutes) || 30) * 60 * 1000;
+      if (wStart - nowMs <= winWarnMs) {
+        if (!upcomingWindow || wStart < parseTimestampMs(upcomingWindow.startAt)) {
+          upcomingWindow = win;
+        }
+      }
+    }
+  }
+
+  let upcomingGlobal = null;
+  if (
+    !effectiveGlobalEnabled &&
+    autoSchedule.autoActivate &&
+    startedMs !== null &&
+    nowMs < startedMs &&
+    startedMs - nowMs <= preWarningMs
+  ) {
+    upcomingGlobal = {
+      id: '__global_schedule__',
+      title: safeConfig.title || 'Pemeliharaan Sistem Terjadwal',
+      scope: 'global',
+      startAt: safeConfig.startedAt,
+      endAt: safeConfig.targetTime || '',
+    };
+  }
+
+  return {
+    effectiveGlobalEnabled,
+    effectivePageOverrides,
+    activeWindow,
+    activeWindows,
+    upcomingWindow: upcomingWindow || upcomingGlobal,
+    isAutoActivated,
+    isAutoExpired,
+  };
+}
+
 /**
  * Mencocokkan pathname saat ini dengan konfigurasi Maintenance.
  */
-export function resolveRouteMaintenance(pathname, config) {
+export function resolveRouteMaintenance(pathname, config, nowMs = Date.now()) {
   const normalizedPath = normalizeRoutePath(pathname);
 
-  if (isBypassMaintenancePath(normalizedPath)) {
+  if (
+    isBypassMaintenancePath(normalizedPath, config) ||
+    (normalizedPath === SYSTEM_STATUS_PATH && config?.statusPageEnabled !== false)
+  ) {
     return {
       isUnderMaintenance: false,
       isBypassRoute: true,
@@ -758,17 +919,37 @@ export function resolveRouteMaintenance(pathname, config) {
       matchedPage: null,
       pageNote: '',
       pageConfig: null,
+      activeWindow: null,
     };
   }
 
   const matchedCatalog = MAINTENANCE_PAGE_CATALOG.find((entry) =>
     matchesEntry(normalizedPath, entry)
   );
-  const pageOverrides = config?.pageOverrides || {};
+  const scheduleState = computeEffectiveScheduleState(config, nowMs);
+  const pageOverrides = scheduleState.effectivePageOverrides;
   const pageNotes = config?.pageNotes || {};
   const pageConfigs = config?.pageConfigs || {};
+  const activeWindows = Array.isArray(scheduleState.activeWindows) ? scheduleState.activeWindows : [];
+  const resolveActiveWindowForKey = (routeKey) =>
+    activeWindows.find((w) => w.scope === 'pages' && Array.isArray(w.pageKeys) && w.pageKeys.includes(routeKey)) ||
+    activeWindows.find((w) => w.scope === 'global') ||
+    scheduleState.activeWindow;
+  const activeWindow = resolveActiveWindowForKey(matchedCatalog?.key || normalizedPath);
 
-  if (config?.globalEnabled) {
+  const buildWindowOverrideConfig = (baseCfg, targetWin = activeWindow) => {
+    if (!targetWin) return baseCfg || null;
+    return {
+      badge: targetWin.badge || '',
+      title: targetWin.title || '',
+      description: targetWin.description || '',
+      startedAt: targetWin.startAt || '',
+      targetTime: targetWin.endAt || '',
+      ...(baseCfg || {}),
+    };
+  };
+
+  if (scheduleState.effectiveGlobalEnabled) {
     const key = matchedCatalog?.key || normalizedPath;
     return {
       isUnderMaintenance: true,
@@ -779,18 +960,21 @@ export function resolveRouteMaintenance(pathname, config) {
         label: normalizedPath === '/' ? 'Beranda' : normalizedPath,
       },
       pageNote: pageNotes[key] || '',
-      pageConfig: pageConfigs[key] || null,
+      pageConfig: buildWindowOverrideConfig(pageConfigs[key] || null, activeWindow),
+      activeWindow,
     };
   }
 
   if (matchedCatalog && pageOverrides[matchedCatalog.key] === true) {
+    const matchedWin = resolveActiveWindowForKey(matchedCatalog.key);
     return {
       isUnderMaintenance: true,
       isBypassRoute: false,
       scope: 'page',
       matchedPage: matchedCatalog,
       pageNote: pageNotes[matchedCatalog.key] || '',
-      pageConfig: pageConfigs[matchedCatalog.key] || null,
+      pageConfig: buildWindowOverrideConfig(pageConfigs[matchedCatalog.key] || null, matchedWin),
+      activeWindow: matchedWin,
     };
   }
 
@@ -802,6 +986,7 @@ export function resolveRouteMaintenance(pathname, config) {
     const isMatch =
       normalizedPath === customKey || normalizedPath.startsWith(`${customKey}/`);
     if (isMatch && pageOverrides[rawCustom] === true) {
+      const matchedWin = resolveActiveWindowForKey(rawCustom);
       return {
         isUnderMaintenance: true,
         isBypassRoute: false,
@@ -822,7 +1007,8 @@ export function resolveRouteMaintenance(pathname, config) {
           },
         },
         pageNote: pageNotes[rawCustom] || '',
-        pageConfig: pageConfigs[rawCustom] || null,
+        pageConfig: buildWindowOverrideConfig(pageConfigs[rawCustom] || null, matchedWin),
+        activeWindow: matchedWin,
       };
     }
   }
@@ -834,5 +1020,98 @@ export function resolveRouteMaintenance(pathname, config) {
     matchedPage: matchedCatalog || null,
     pageNote: '',
     pageConfig: null,
+    activeWindow: null,
+  };
+}
+
+/**
+ * Daftar rute publik/utama yang terdaftar pada src/App.jsx untuk fitur Auto-Audit Katalog.
+ */
+export const KNOWN_APP_ROUTES = [
+  '/',
+  '/about',
+  '/contact',
+  '/owner',
+  '/portal',
+  '/visi',
+  '/cv-saya',
+  '/projects',
+  '/project-detail/sample',
+  '/certificates',
+  '/softskills',
+  '/education',
+  '/bahasa',
+  '/hobbies',
+  '/photography',
+  '/gallery',
+  '/blog',
+  '/testimoni',
+  '/S1-PGMI',
+  '/kkn',
+  '/sempro-skripsi',
+  '/sidang-skripsi',
+  '/wisuda',
+  '/Live-Discussion',
+  '/streming',
+  '/discord',
+  '/komunitas',
+  '/help/version',
+  '/help/docs',
+  '/help/faq',
+  '/help/commitment',
+  '/live-cs/security',
+  '/live-cs/privacy',
+  '/apps',
+  '/qodam',
+  '/zodiak',
+  '/buat-kamu',
+  '/year-end',
+  '/coming-soon',
+  '/login',
+  '/register',
+  '/profile',
+  '/status',
+];
+
+export function auditMaintenanceRouteCatalog(customPaths = []) {
+  const customSet = new Set(
+    (Array.isArray(customPaths) ? customPaths : []).map((p) => normalizeRoutePath(p))
+  );
+
+  const covered = [];
+  const uncovered = [];
+
+  for (const route of KNOWN_APP_ROUTES) {
+    const norm = normalizeRoutePath(route);
+    if (norm === SYSTEM_STATUS_PATH || isBypassMaintenancePath(norm)) {
+      covered.push({ path: route, matchedBy: 'bypass/status' });
+      continue;
+    }
+    const catalogMatch = MAINTENANCE_PAGE_CATALOG.find((entry) => matchesEntry(norm, entry));
+    if (catalogMatch) {
+      covered.push({ path: route, matchedBy: catalogMatch.key });
+      continue;
+    }
+    let matchedCustom = null;
+    for (const c of customSet) {
+      if (c && c !== '/' && (norm === c || norm.startsWith(`${c}/`))) {
+        matchedCustom = c;
+        break;
+      }
+    }
+    if (matchedCustom) {
+      covered.push({ path: route, matchedBy: `custom:${matchedCustom}` });
+    } else {
+      uncovered.push(route);
+    }
+  }
+
+  return {
+    totalKnownRoutes: KNOWN_APP_ROUTES.length,
+    catalogCount: MAINTENANCE_PAGE_CATALOG.length,
+    customCount: customSet.size,
+    coveredCount: covered.length,
+    uncoveredRoutes: uncovered,
+    coveredRoutes: covered,
   };
 }

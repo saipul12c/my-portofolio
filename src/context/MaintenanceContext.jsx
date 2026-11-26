@@ -1,17 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import { MaintenanceContext } from './maintenanceContextObject';
 import {
+  BYPASS_SESSION_KEY,
+  CACHE_STORAGE_KEY,
   DEFAULT_MAINTENANCE_CONFIG,
   LIVE_MAINTENANCE_KEY,
   SITE_MAINTENANCE_KEY,
   fetchMaintenanceState,
   normalizeMaintenanceConfig,
   readCachedMaintenanceState,
+  verifyBypassTokenAgainstConfig,
   writeCachedMaintenanceState,
 } from '../services/maintenanceService';
-import { MAINTENANCE_PAGE_CATALOG } from '../config/maintenanceRoutes';
-import { setMaintenanceStatusData } from '../utils/ai/knowledgeBase';
+import {
+  MAINTENANCE_PAGE_CATALOG,
+  computeEffectiveScheduleState,
+} from '../config/maintenanceRoutes';
+import { setMaintenanceStatusData } from '../utils/ai/kbRuntimeState';
 
 export function MaintenanceProvider({ children }) {
   const initialCache = useRef(readCachedMaintenanceState());
@@ -22,13 +29,116 @@ export function MaintenanceProvider({ children }) {
   const [realtimeStatus, setRealtimeStatus] = useState('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [bypassTokenInfo, setBypassTokenInfo] = useState(null);
+  const [liveVisitors, setLiveVisitors] = useState({
+    totalCount: 0,
+    publicCount: 0,
+    adminCount: 0,
+    routeCounts: [],
+    updatedAt: null,
+  });
 
+  const location = useLocation();
   const configRef = useRef(config);
   const liveRef = useRef(liveChatMaintenance);
+  const presenceChannelRef = useRef(null);
+  const visitorIdRef = useRef('');
+
+  if (typeof window !== 'undefined' && !visitorIdRef.current) {
+    try {
+      const existing = sessionStorage.getItem('saipul_visitor_presence_id_v1');
+      if (existing) {
+        visitorIdRef.current = existing;
+      } else {
+        const gen =
+          window.crypto?.randomUUID?.() ||
+          `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem('saipul_visitor_presence_id_v1', gen);
+        visitorIdRef.current = gen;
+      }
+    } catch {
+      visitorIdRef.current = `v-${Date.now().toString(36)}`;
+    }
+  }
+
+  const scheduleState = useMemo(
+    () => computeEffectiveScheduleState(config, nowMs),
+    [config, nowMs]
+  );
+
+  // Perbarui jam internal tiap 10 detik saat ada jadwal/window aktif atau mendatang
+  useEffect(() => {
+    const hasPendingSchedule = Boolean(
+      config?.autoSchedule?.autoActivate ||
+        config?.autoSchedule?.autoExpire ||
+        (Array.isArray(config?.scheduledWindows) && config.scheduledWindows.length > 0)
+    );
+    if (!hasPendingSchedule) return undefined;
+
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [config?.autoSchedule?.autoActivate, config?.autoSchedule?.autoExpire, config?.scheduledWindows]);
+
+  // Verifikasi secret bypass token dari URL (?bypass=... / ?preview_token=...) atau sessionStorage
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let active = true;
+
+    const checkToken = async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const urlToken = params.get('bypass') || params.get('preview_token') || '';
+        const storedToken = sessionStorage.getItem(BYPASS_SESSION_KEY) || '';
+        const candidate = urlToken || storedToken;
+
+        if (!candidate) {
+          if (active) setBypassTokenInfo(null);
+          return;
+        }
+
+        const res = await verifyBypassTokenAgainstConfig(candidate, config);
+        if (!active) return;
+
+        if (res.valid) {
+          sessionStorage.setItem(BYPASS_SESSION_KEY, candidate);
+          setBypassTokenInfo(res.tokenEntry);
+          if (urlToken) {
+            params.delete('bypass');
+            params.delete('preview_token');
+            const qs = params.toString();
+            const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+            window.history.replaceState({}, '', cleanUrl);
+          }
+        } else {
+          sessionStorage.removeItem(BYPASS_SESSION_KEY);
+          setBypassTokenInfo(null);
+        }
+      } catch {
+        if (active) setBypassTokenInfo(null);
+      }
+    };
+
+    checkToken();
+    return () => {
+      active = false;
+    };
+  }, [config]);
+
+  const clearBypassToken = useCallback(() => {
+    try {
+      sessionStorage.removeItem(BYPASS_SESSION_KEY);
+    } catch {
+      // Abaikan error storage
+    }
+    setBypassTokenInfo(null);
+  }, []);
 
   useEffect(() => {
     configRef.current = config;
-    const overrides = config?.pageOverrides || {};
+    const overrides = scheduleState.effectivePageOverrides || {};
     const activePages = [
       ...MAINTENANCE_PAGE_CATALOG.filter((p) => overrides[p.key] === true).map((p) => ({
         key: p.key,
@@ -44,19 +154,24 @@ export function MaintenanceProvider({ children }) {
         })),
     ];
     const isUnderMaintenance = Boolean(
-      config?.globalEnabled || activePages.length > 0 || liveChatMaintenance || config?.helpButtonMaintenance
+      scheduleState.effectiveGlobalEnabled ||
+        activePages.length > 0 ||
+        liveChatMaintenance ||
+        config?.helpButtonMaintenance
     );
     setMaintenanceStatusData({
       isUnderMaintenance,
-      globalEnabled: Boolean(config?.globalEnabled),
+      globalEnabled: Boolean(scheduleState.effectiveGlobalEnabled),
       activePages,
       liveChatMaintenance: Boolean(liveChatMaintenance),
       helpButtonMaintenance: Boolean(config?.helpButtonMaintenance),
+      chatbotEnabled: config?.chatbotEnabled !== false,
+      readOnlyControls: config?.readOnlyControls || {},
       title: config?.title || '',
       description: config?.description || '',
-      targetTime: config?.targetTime || '',
+      targetTime: scheduleState.activeWindow?.endAt || config?.targetTime || '',
     });
-  }, [config, liveChatMaintenance]);
+  }, [config, liveChatMaintenance, scheduleState]);
 
   useEffect(() => {
     liveRef.current = liveChatMaintenance;
@@ -68,6 +183,7 @@ export function MaintenanceProvider({ children }) {
     setLiveChatMaintenance(result.liveChatMaintenance);
     setSyncSource(result.source);
     setLastSyncedAt(new Date().toISOString());
+    setNowMs(Date.now());
     setLoading(false);
     return result;
   }, []);
@@ -75,7 +191,6 @@ export function MaintenanceProvider({ children }) {
   useEffect(() => {
     refreshMaintenance();
 
-    // Sinkronisasi via custom event di tab yang sama
     const handleLocalUpdate = (event) => {
       const detail = event?.detail;
       if (detail?.config) {
@@ -87,21 +202,22 @@ export function MaintenanceProvider({ children }) {
         setLiveChatMaintenance(detail.liveChatMaintenance);
         writeCachedMaintenanceState(configRef.current, detail.liveChatMaintenance);
       }
+      setNowMs(Date.now());
       setLastSyncedAt(new Date().toISOString());
     };
 
-    // Sinkronisasi lintas tab lewat localStorage event
     const handleStorage = (event) => {
-      if (event.key === 'saipul_site_maintenance_cache_v1' && event.newValue) {
+      if (event.key === CACHE_STORAGE_KEY && event.newValue) {
         const next = readCachedMaintenanceState();
         setConfig(next.config);
         setLiveChatMaintenance(next.liveChatMaintenance);
+        setNowMs(Date.now());
       }
     };
 
-    // Refresh saat tab kembali aktif
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
+        setNowMs(Date.now());
         refreshMaintenance();
       }
     };
@@ -110,7 +226,6 @@ export function MaintenanceProvider({ children }) {
     window.addEventListener('storage', handleStorage);
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Fallback polling setiap 60 detik bila Realtime belum diaktifkan pada public.system_config
     const pollTimer = setInterval(() => {
       if (document.visibilityState === 'visible') {
         refreshMaintenance();
@@ -135,6 +250,7 @@ export function MaintenanceProvider({ children }) {
                   : normalizeMaintenanceConfig(row.value);
               setConfig(nextCfg);
               setSyncSource('supabase');
+              setNowMs(Date.now());
               setLastSyncedAt(new Date().toISOString());
               writeCachedMaintenanceState(nextCfg, liveRef.current);
             }
@@ -143,6 +259,7 @@ export function MaintenanceProvider({ children }) {
               const nextLive = payload.eventType === 'DELETE' ? false : Boolean(row.value);
               setLiveChatMaintenance(nextLive);
               setSyncSource('supabase');
+              setNowMs(Date.now());
               setLastSyncedAt(new Date().toISOString());
               writeCachedMaintenanceState(configRef.current, nextLive);
             }
@@ -164,10 +281,98 @@ export function MaintenanceProvider({ children }) {
     };
   }, [refreshMaintenance]);
 
+  // Pelacakan pengunjung aktif real-time via Supabase Presence (untuk pantauan admin)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || typeof window === 'undefined') return undefined;
+
+    const visitorId = visitorIdRef.current || `v-${Date.now().toString(36)}`;
+    const presenceChannel = supabase.channel('site:visitors:presence', {
+      config: {
+        presence: { key: visitorId },
+      },
+    });
+    presenceChannelRef.current = presenceChannel;
+
+    const buildPayload = (pathname) => ({
+      path: pathname || '/',
+      isAdminArea: String(pathname || '').toLowerCase().startsWith('/internal/ctrl-m9x'),
+      device: window.innerWidth < 768 ? 'mobile' : 'desktop',
+      updatedAt: new Date().toISOString(),
+    });
+
+    const syncPresence = () => {
+      try {
+        const state = presenceChannel.presenceState() || {};
+        const routeMap = new Map();
+        let totalCount = 0;
+        let publicCount = 0;
+        let adminCount = 0;
+
+        Object.values(state).forEach((entries) => {
+          if (!Array.isArray(entries) || entries.length === 0) return;
+          const latest = entries[entries.length - 1] || {};
+          totalCount += 1;
+          if (latest.isAdminArea) {
+            adminCount += 1;
+          } else {
+            publicCount += 1;
+            const p = latest.path || '/';
+            routeMap.set(p, (routeMap.get(p) || 0) + 1);
+          }
+        });
+
+        const routeCounts = Array.from(routeMap.entries())
+          .map(([path, count]) => ({ path, count }))
+          .sort((a, b) => b.count - a.count);
+
+        setLiveVisitors({
+          totalCount,
+          publicCount,
+          adminCount,
+          routeCounts,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch {
+        // Abaikan error sync presence
+      }
+    };
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, syncPresence)
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          try {
+            await presenceChannel.track(buildPayload(window.location.pathname));
+          } catch {
+            // Abaikan error track awal
+          }
+        }
+      });
+
+    return () => {
+      presenceChannelRef.current = null;
+      presenceChannel.untrack().catch(() => {});
+      supabase.removeChannel(presenceChannel);
+    };
+  }, []);
+
+  useEffect(() => {
+    const ch = presenceChannelRef.current;
+    if (!ch || ch.state !== 'joined' || typeof window === 'undefined') return;
+    ch.track({
+      path: location.pathname || '/',
+      isAdminArea: String(location.pathname || '').toLowerCase().startsWith('/internal/ctrl-m9x'),
+      device: window.innerWidth < 768 ? 'mobile' : 'desktop',
+      updatedAt: new Date().toISOString(),
+    }).catch(() => {});
+  }, [location.pathname]);
+
   return (
     <MaintenanceContext.Provider
       value={{
         config,
+        scheduleState,
+        nowMs,
         liveChatMaintenance,
         loading,
         syncSource,
@@ -176,6 +381,9 @@ export function MaintenanceProvider({ children }) {
         refreshMaintenance,
         isPreviewMode,
         setPreviewMode: setIsPreviewMode,
+        bypassTokenInfo,
+        clearBypassToken,
+        liveVisitors,
       }}
     >
       {children}

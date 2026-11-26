@@ -15,7 +15,10 @@ import {
   Database,
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
-import { verifyMaintenanceAdminAccess } from '../../../services/maintenanceService';
+import {
+  recordAdminGateLogin,
+  verifyMaintenanceAdminAccess,
+} from '../../../services/maintenanceService';
 import { MAINTENANCE_ADMIN_DASHBOARD_PATH } from '../../../config/maintenanceRoutes';
 
 const ATTEMPTS_KEY = 'saipul_m_gate_attempts';
@@ -149,6 +152,7 @@ export default function MaintenanceAdminLogin() {
       }
 
       clearFailedAttempts();
+      await recordAdminGateLogin(access.user).catch(() => {});
       navigate(from, { replace: true });
     } catch (err) {
       const updatedLimit = recordFailedAttempt();

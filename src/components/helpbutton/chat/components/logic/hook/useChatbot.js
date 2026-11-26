@@ -16,14 +16,27 @@ import { storageService } from '../utils/storageService';
 import { logResponseQuality, saipulAnalytics } from '../utils/analytics';
 import { isSupabaseConfigured, subscribeOnlinePresence } from '../../../../../../lib/supabaseClient';
 import { recordAITopic } from '../../../../../../utils/ai/sessionMemory';
-import { getUnifiedKnowledgeBase } from '../../../../../../utils/ai/knowledgeBase';
 import { scheduleSilentBenchmarkLearning } from '../../../../../../utils/ai/benchmarkLearner.js';
 import { streamTextGenerator } from '../utils/streamGenerator.js';
 
-const DEFAULT_KB = {
-  ...getUnifiedKnowledgeBase(),
-  uploadedData: [],
-  fileMetadata: []
+let cachedFallbackKB = null;
+let fallbackKBPromise = null;
+
+const loadFallbackKnowledgeBase = () => {
+  if (cachedFallbackKB) return Promise.resolve(cachedFallbackKB);
+  if (fallbackKBPromise) return fallbackKBPromise;
+
+  fallbackKBPromise = import('../../../../../../utils/ai/knowledgeBase')
+    .then(({ getUnifiedKnowledgeBase }) => {
+      cachedFallbackKB = getUnifiedKnowledgeBase() || {};
+      return cachedFallbackKB;
+    })
+    .catch(() => {
+      fallbackKBPromise = null;
+      return {};
+    });
+
+  return fallbackKBPromise;
 };
 
 // Human-friendly messages used across the chatbot for failures and greetings
@@ -83,12 +96,29 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
   const [kbState, setKbState] = useState(() => {
     const stored = readStoredUploadedData();
     return {
-      ...DEFAULT_KB,
+      ...(cachedFallbackKB || {}),
       ...(knowledgeBase || {}),
       uploadedData: (knowledgeBase?.uploadedData?.length ? knowledgeBase.uploadedData : stored.uploadedData),
       fileMetadata: (knowledgeBase?.fileMetadata?.length ? knowledgeBase.fileMetadata : stored.fileMetadata)
     };
   });
+
+  useEffect(() => {
+    if (knowledgeBase && Object.keys(knowledgeBase).length > 0) return;
+    let active = true;
+    loadFallbackKnowledgeBase().then((fallbackKB) => {
+      if (!active || !fallbackKB || Object.keys(fallbackKB).length === 0) return;
+      setKbState((prev) => ({
+        ...fallbackKB,
+        ...prev,
+        uploadedData: prev?.uploadedData || [],
+        fileMetadata: prev?.fileMetadata || [],
+      }));
+    });
+    return () => {
+      active = false;
+    };
+  }, [knowledgeBase]);
   const [isAgentOnline, setIsAgentOnline] = useState(false);
 
   // Evaluasi mandiri & pembelajaran otomatis berkala di latar belakang (1 bulan sekali secara senyap)
@@ -541,7 +571,8 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     try {
       const stored = readStoredUploadedData();
       setKbState((prev) => ({
-        ...DEFAULT_KB,
+        ...(cachedFallbackKB || {}),
+        ...prev,
         ...(knowledgeBase || {}),
         uploadedData: knowledgeBase?.uploadedData?.length ? knowledgeBase.uploadedData : (prev?.uploadedData?.length ? prev.uploadedData : stored.uploadedData),
         fileMetadata: knowledgeBase?.fileMetadata?.length ? knowledgeBase.fileMetadata : (prev?.fileMetadata?.length ? prev.fileMetadata : stored.fileMetadata)
@@ -575,7 +606,7 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
         const uploaded = Array.isArray(e?.detail?.uploadedData) ? e.detail.uploadedData : stored.uploadedData;
         const metadata = Array.isArray(e?.detail?.fileMetadata) ? e.detail.fileMetadata : stored.fileMetadata;
         if (payload) {
-          setKbState(() => ({ ...DEFAULT_KB, ...payload, uploadedData: uploaded, fileMetadata: metadata }));
+          setKbState((prev) => ({ ...(cachedFallbackKB || {}), ...prev, ...payload, uploadedData: uploaded, fileMetadata: metadata }));
         } else {
           setKbState(prev => ({ ...prev, uploadedData: uploaded, fileMetadata: metadata }));
         }

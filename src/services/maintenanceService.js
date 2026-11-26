@@ -1,9 +1,13 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import maintenanceData from '../data/maintenance/maintenanceData.json';
+import { auditMaintenanceRouteCatalog } from '../config/maintenanceRoutes';
 
 export const SITE_MAINTENANCE_KEY = 'site_maintenance';
 export const LIVE_MAINTENANCE_KEY = 'maintenance_mode';
-const CACHE_STORAGE_KEY = 'saipul_site_maintenance_cache_v1';
+export const CACHE_STORAGE_KEY = 'saipul_site_maintenance_cache_v1';
+export const BYPASS_SESSION_KEY = 'saipul_maintenance_bypass_token_v1';
+export const PRIVATE_WEBHOOK_KEY = 'webhook_config';
+const LOCAL_WEBHOOK_STORAGE_KEY = 'saipul_m_private_webhook_v1';
 const ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN']);
 
 const FALLBACK_MESSAGES = Array.isArray(maintenanceData?.messages) && maintenanceData.messages.length > 0
@@ -21,8 +25,50 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
   pageNotes: {},
   pageConfigs: {},
   customPaths: [],
+  bypassPaths: [],
+  customPlaybooks: [],
+  showCustomPathsOnStatus: true,
+  currentIncidentReason: '',
+  incidentHistory: [],
   helpButtonMaintenance: false,
+  chatbotEnabled: true,
+  roomDiscussionEnabled: true,
   allowAdminBypass: true,
+  bypassRoles: ['ADMIN', 'SUPER_ADMIN'],
+  bypassTokens: [],
+  readOnlyControls: {
+    contactFormDisabled: false,
+    blogCommentsDisabled: false,
+    authRegistrationDisabled: false,
+    authLoginDisabled: false,
+  },
+  launchGuardConfig: {
+    enabled: false,
+    launchDate: '',
+    allowBypassForAdmin: true,
+  },
+  autoSchedule: {
+    autoActivate: false,
+    autoExpire: false,
+    preWarningMinutes: 30,
+  },
+  scheduledWindows: [],
+  announcement: {
+    enabled: false,
+    type: 'info',
+    title: '',
+    message: '',
+    targetTime: '',
+  },
+  recoveryMessage: 'Semua halaman dan layanan telah selesai perawatan dan kembali normal.',
+  statusPageEnabled: true,
+  theme: 'teal',
+  iconName: 'Wrench',
+  showBadge: true,
+  showAnimatedBg: true,
+  progressSteps: [],
+  ctaLinks: [],
+  configVersion: 1,
   title: 'Situs Sedang Dalam Perawatan',
   description:
     'Kami sedang memperbarui sistem agar lebih cepat, aman, dan nyaman untuk semua pengunjung 🌍 Terima kasih sudah menunggu dengan sabar 🙏',
@@ -37,6 +83,67 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
   updatedAt: '',
   updatedBy: '',
 };
+
+function normalizeProgressSteps(rawSteps) {
+  if (!Array.isArray(rawSteps)) return [];
+  const validStatuses = new Set(['done', 'active', 'pending']);
+  return rawSteps
+    .filter((s) => s && typeof s === 'object' && String(s.label || '').trim())
+    .map((s, idx) => ({
+      id: String(s.id || `step-${idx + 1}`),
+      label: String(s.label).trim(),
+      status: validStatuses.has(s.status) ? s.status : 'pending',
+    }));
+}
+
+function normalizeCtaLinks(rawLinks) {
+  if (!Array.isArray(rawLinks)) return [];
+  return rawLinks
+    .filter((l) => l && typeof l === 'object' && String(l.label || '').trim() && String(l.url || '').trim())
+    .map((l, idx) => ({
+      id: String(l.id || `cta-${idx + 1}`),
+      label: String(l.label).trim(),
+      url: String(l.url).trim(),
+      style: l.style === 'accent' ? 'accent' : 'secondary',
+    }));
+}
+
+function normalizeBypassTokens(rawTokens) {
+  if (!Array.isArray(rawTokens)) return [];
+  return rawTokens
+    .filter((t) => t && typeof t === 'object' && typeof t.tokenHash === 'string' && t.tokenHash)
+    .map((t) => ({
+      id: String(t.id || `tok-${Date.now()}`),
+      label: String(t.label || 'Token Penguji').trim(),
+      tokenPrefix: String(t.tokenPrefix || '***'),
+      tokenHash: String(t.tokenHash),
+      expiresAt: typeof t.expiresAt === 'string' ? t.expiresAt : '',
+      createdAt: typeof t.createdAt === 'string' ? t.createdAt : '',
+      createdBy: typeof t.createdBy === 'string' ? t.createdBy : '',
+      enabled: t.enabled !== false,
+    }));
+}
+
+function normalizeScheduledWindows(rawWindows) {
+  if (!Array.isArray(rawWindows)) return [];
+  const validStatuses = new Set(['scheduled', 'active', 'completed', 'cancelled']);
+  return rawWindows
+    .filter((w) => w && typeof w === 'object' && String(w.title || '').trim())
+    .map((w, idx) => ({
+      id: String(w.id || `win-${idx + 1}`),
+      title: String(w.title).trim(),
+      scope: w.scope === 'pages' ? 'pages' : 'global',
+      pageKeys: Array.isArray(w.pageKeys) ? w.pageKeys.map(String).filter(Boolean) : [],
+      startAt: typeof w.startAt === 'string' ? w.startAt : '',
+      endAt: typeof w.endAt === 'string' ? w.endAt : '',
+      badge: typeof w.badge === 'string' ? w.badge : '',
+      description: typeof w.description === 'string' ? w.description : '',
+      status: validStatuses.has(w.status) ? w.status : 'scheduled',
+      notifyBeforeMinutes: Math.max(5, Number(w.notifyBeforeMinutes) || 30),
+      createdAt: typeof w.createdAt === 'string' ? w.createdAt : '',
+      createdBy: typeof w.createdBy === 'string' ? w.createdBy : '',
+    }));
+}
 
 function normalizePageConfigs(rawPageConfigs) {
   if (!rawPageConfigs || typeof rawPageConfigs !== 'object' || Array.isArray(rawPageConfigs)) {
@@ -53,12 +160,54 @@ function normalizePageConfigs(rawPageConfigs) {
       title: typeof val.title === 'string' ? val.title : '',
       description: typeof val.description === 'string' ? val.description : '',
       footerNote: typeof val.footerNote === 'string' ? val.footerNote : '',
+      contactEmail: typeof val.contactEmail === 'string' ? val.contactEmail : '',
+      theme: typeof val.theme === 'string' ? val.theme : '',
+      iconName: typeof val.iconName === 'string' ? val.iconName : '',
       startedAt: typeof val.startedAt === 'string' ? val.startedAt : '',
       targetTime: typeof val.targetTime === 'string' ? val.targetTime : '',
       messages: customMessages,
+      progressSteps: normalizeProgressSteps(val.progressSteps),
+      ctaLinks: normalizeCtaLinks(val.ctaLinks),
     };
   }
   return normalized;
+}
+
+function normalizeCustomPlaybooks(rawPlaybooks) {
+  if (!Array.isArray(rawPlaybooks)) return [];
+  const validSeverities = new Set(['info', 'warning', 'danger', 'success']);
+  return rawPlaybooks
+    .filter((pb) => pb && typeof pb === 'object' && String(pb.label || '').trim())
+    .slice(0, 20)
+    .map((pb, idx) => ({
+      id: String(pb.id || `custom-pb-${idx + 1}`),
+      label: String(pb.label).trim(),
+      description: typeof pb.description === 'string' ? pb.description.trim() : '',
+      badge: typeof pb.badge === 'string' && pb.badge.trim() ? pb.badge.trim() : 'Kustom',
+      severity: validSeverities.has(pb.severity) ? pb.severity : 'info',
+      requiresConfirm: pb.requiresConfirm !== false,
+      liveChatMaintenance:
+        typeof pb.liveChatMaintenance === 'boolean' ? pb.liveChatMaintenance : false,
+      patch: pb.patch && typeof pb.patch === 'object' ? pb.patch : {},
+      createdAt: typeof pb.createdAt === 'string' ? pb.createdAt : '',
+      createdBy: typeof pb.createdBy === 'string' ? pb.createdBy : '',
+    }));
+}
+
+function normalizeIncidentHistory(rawHistory) {
+  if (!Array.isArray(rawHistory)) return [];
+  return rawHistory
+    .filter((item) => item && typeof item === 'object' && String(item.title || item.reason || '').trim())
+    .slice(0, 30)
+    .map((item, idx) => ({
+      id: String(item.id || `inc-${idx + 1}`),
+      title: String(item.title || 'Insiden Pemeliharaan').trim(),
+      reason: String(item.reason || '').trim(),
+      scope: String(item.scope || 'global'),
+      startedAt: typeof item.startedAt === 'string' ? item.startedAt : '',
+      resolvedAt: typeof item.resolvedAt === 'string' ? item.resolvedAt : '',
+      actor: typeof item.actor === 'string' ? item.actor : '',
+    }));
 }
 
 export function normalizeMaintenanceConfig(raw) {
@@ -67,12 +216,70 @@ export function normalizeMaintenanceConfig(raw) {
     ? source.messages.map((m) => String(m || '').trim()).filter(Boolean)
     : [];
 
+  const rawRoles = Array.isArray(source.bypassRoles)
+    ? source.bypassRoles.map((r) => String(r || '').toUpperCase()).filter(Boolean)
+    : ['ADMIN', 'SUPER_ADMIN'];
+  const bypassRoles = Array.from(new Set(['ADMIN', 'SUPER_ADMIN', ...rawRoles]));
+
+  const readOnlySrc =
+    source.readOnlyControls && typeof source.readOnlyControls === 'object'
+      ? source.readOnlyControls
+      : {};
+  const launchSrc =
+    source.launchGuardConfig && typeof source.launchGuardConfig === 'object'
+      ? source.launchGuardConfig
+      : {};
+  const autoSchedSrc =
+    source.autoSchedule && typeof source.autoSchedule === 'object' ? source.autoSchedule : {};
+  const annSrc =
+    source.announcement && typeof source.announcement === 'object' ? source.announcement : {};
+
   return {
     ...DEFAULT_MAINTENANCE_CONFIG,
     ...source,
     globalEnabled: Boolean(source.globalEnabled),
     helpButtonMaintenance: Boolean(source.helpButtonMaintenance),
+    chatbotEnabled: source.chatbotEnabled !== false,
+    roomDiscussionEnabled: source.roomDiscussionEnabled !== false,
     allowAdminBypass: source.allowAdminBypass !== false,
+    bypassRoles,
+    bypassTokens: normalizeBypassTokens(source.bypassTokens),
+    readOnlyControls: {
+      contactFormDisabled: Boolean(readOnlySrc.contactFormDisabled),
+      blogCommentsDisabled: Boolean(readOnlySrc.blogCommentsDisabled),
+      authRegistrationDisabled: Boolean(readOnlySrc.authRegistrationDisabled),
+      authLoginDisabled: Boolean(readOnlySrc.authLoginDisabled),
+    },
+    launchGuardConfig: {
+      enabled: Boolean(launchSrc.enabled),
+      launchDate: typeof launchSrc.launchDate === 'string' ? launchSrc.launchDate : '',
+      allowBypassForAdmin: launchSrc.allowBypassForAdmin !== false,
+    },
+    autoSchedule: {
+      autoActivate: Boolean(autoSchedSrc.autoActivate),
+      autoExpire: Boolean(autoSchedSrc.autoExpire),
+      preWarningMinutes: Math.max(5, Number(autoSchedSrc.preWarningMinutes) || 30),
+    },
+    scheduledWindows: normalizeScheduledWindows(source.scheduledWindows),
+    announcement: {
+      enabled: Boolean(annSrc.enabled),
+      type: ['info', 'warning', 'success'].includes(annSrc.type) ? annSrc.type : 'info',
+      title: typeof annSrc.title === 'string' ? annSrc.title : '',
+      message: typeof annSrc.message === 'string' ? annSrc.message : '',
+      targetTime: typeof annSrc.targetTime === 'string' ? annSrc.targetTime : '',
+    },
+    recoveryMessage:
+      typeof source.recoveryMessage === 'string' && source.recoveryMessage.trim()
+        ? source.recoveryMessage
+        : DEFAULT_MAINTENANCE_CONFIG.recoveryMessage,
+    statusPageEnabled: source.statusPageEnabled !== false,
+    theme: typeof source.theme === 'string' && source.theme ? source.theme : 'teal',
+    iconName: typeof source.iconName === 'string' && source.iconName ? source.iconName : 'Wrench',
+    showBadge: source.showBadge !== false,
+    showAnimatedBg: source.showAnimatedBg !== false,
+    progressSteps: normalizeProgressSteps(source.progressSteps),
+    ctaLinks: normalizeCtaLinks(source.ctaLinks),
+    configVersion: Math.max(1, Number(source.configVersion) || 1),
     showHomeButton: source.showHomeButton !== false,
     showProgressBar: source.showProgressBar !== false,
     showCountdown: source.showCountdown !== false,
@@ -88,6 +295,14 @@ export function normalizeMaintenanceConfig(raw) {
     customPaths: Array.isArray(source.customPaths)
       ? Array.from(new Set(source.customPaths.map((p) => String(p || '').trim()).filter(Boolean)))
       : [],
+    bypassPaths: Array.isArray(source.bypassPaths)
+      ? Array.from(new Set(source.bypassPaths.map((p) => String(p || '').trim()).filter(Boolean)))
+      : [],
+    customPlaybooks: normalizeCustomPlaybooks(source.customPlaybooks),
+    showCustomPathsOnStatus: source.showCustomPathsOnStatus !== false,
+    currentIncidentReason:
+      typeof source.currentIncidentReason === 'string' ? source.currentIncidentReason : '',
+    incidentHistory: normalizeIncidentHistory(source.incidentHistory),
     title: typeof source.title === 'string' && source.title.trim() ? source.title : DEFAULT_MAINTENANCE_CONFIG.title,
     description:
       typeof source.description === 'string' && source.description.trim()
@@ -104,6 +319,82 @@ export function normalizeMaintenanceConfig(raw) {
     updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt : '',
     updatedBy: typeof source.updatedBy === 'string' ? source.updatedBy : '',
   };
+}
+
+/**
+ * Menghasilkan hash SHA-256 (atau fallback FNV-1a ganda jika crypto.subtle tidak tersedia)
+ * sehingga secret token bypass tidak pernah disimpan plaintext di public.system_config.
+ */
+export async function hashBypassToken(rawToken) {
+  const input = String(rawToken || '').trim();
+  if (!input) return '';
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    try {
+      const encoded = new TextEncoder().encode(input);
+      const digest = await window.crypto.subtle.digest('SHA-256', encoded);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    } catch {
+      // Lanjut ke fallback deterministik
+    }
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < input.length; i += 1) {
+    const c = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `fb-${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export async function generateBypassTokenEntry({ label, expiresInHours = 24, createdBy = 'Admin' }) {
+  const randomPart =
+    typeof window !== 'undefined' && window.crypto?.randomUUID
+      ? window.crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  const rawToken = `qa_${randomPart}`;
+  const tokenHash = await hashBypassToken(rawToken);
+  const now = new Date();
+  const expiresAt =
+    expiresInHours > 0
+      ? new Date(now.getTime() + expiresInHours * 3600 * 1000).toISOString()
+      : '';
+
+  return {
+    rawToken,
+    entry: {
+      id: `tok-${Date.now()}`,
+      label: String(label || 'QA / Preview Link').trim(),
+      tokenPrefix: `${rawToken.slice(0, 7)}•••${rawToken.slice(-3)}`,
+      tokenHash,
+      expiresAt,
+      createdAt: now.toISOString(),
+      createdBy,
+      enabled: true,
+    },
+  };
+}
+
+export async function verifyBypassTokenAgainstConfig(rawToken, config) {
+  const clean = String(rawToken || '').trim();
+  if (!clean) return { valid: false, tokenEntry: null };
+  const tokens = Array.isArray(config?.bypassTokens) ? config.bypassTokens : [];
+  if (tokens.length === 0) return { valid: false, tokenEntry: null };
+
+  const hash = await hashBypassToken(clean);
+  const nowMs = Date.now();
+  const matched = tokens.find((t) => {
+    if (!t?.enabled || t.tokenHash !== hash) return false;
+    if (t.expiresAt) {
+      const expMs = new Date(t.expiresAt).getTime();
+      if (!Number.isNaN(expMs) && nowMs > expMs) return false;
+    }
+    return true;
+  });
+
+  return { valid: Boolean(matched), tokenEntry: matched || null };
 }
 
 export function readCachedMaintenanceState() {
@@ -136,6 +427,15 @@ export function writeCachedMaintenanceState(config, liveChatMaintenance) {
     );
   } catch {
     // Abaikan error kuota localStorage
+  }
+}
+
+export function clearCachedMaintenanceState() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(CACHE_STORAGE_KEY);
+  } catch {
+    // Abaikan error storage
   }
 }
 
@@ -288,6 +588,47 @@ async function appendMaintenanceLog({ admin, action, scope, details }) {
   }
 }
 
+function buildCompactSnapshot(normalized) {
+  return {
+    globalEnabled: normalized.globalEnabled,
+    pageOverrides: normalized.pageOverrides,
+    pageConfigs: normalized.pageConfigs,
+    customPaths: normalized.customPaths,
+    bypassPaths: normalized.bypassPaths,
+    customPlaybooks: normalized.customPlaybooks,
+    showCustomPathsOnStatus: normalized.showCustomPathsOnStatus,
+    currentIncidentReason: normalized.currentIncidentReason,
+    helpButtonMaintenance: normalized.helpButtonMaintenance,
+    chatbotEnabled: normalized.chatbotEnabled,
+    roomDiscussionEnabled: normalized.roomDiscussionEnabled,
+    allowAdminBypass: normalized.allowAdminBypass,
+    bypassRoles: normalized.bypassRoles,
+    readOnlyControls: normalized.readOnlyControls,
+    launchGuardConfig: normalized.launchGuardConfig,
+    autoSchedule: normalized.autoSchedule,
+    scheduledWindows: normalized.scheduledWindows,
+    announcement: normalized.announcement,
+    recoveryMessage: normalized.recoveryMessage,
+    statusPageEnabled: normalized.statusPageEnabled,
+    theme: normalized.theme,
+    iconName: normalized.iconName,
+    showBadge: normalized.showBadge,
+    showAnimatedBg: normalized.showAnimatedBg,
+    progressSteps: normalized.progressSteps,
+    ctaLinks: normalized.ctaLinks,
+    title: normalized.title,
+    description: normalized.description,
+    startedAt: normalized.startedAt,
+    targetTime: normalized.targetTime,
+    footerNote: normalized.footerNote,
+    contactEmail: normalized.contactEmail,
+    showHomeButton: normalized.showHomeButton,
+    showProgressBar: normalized.showProgressBar,
+    showCountdown: normalized.showCountdown,
+    messages: normalized.messages,
+  };
+}
+
 export async function saveMaintenanceConfig(nextConfig, meta = {}) {
   const access = await verifyMaintenanceAdminAccess();
   if (!access.authorized) {
@@ -297,6 +638,7 @@ export async function saveMaintenanceConfig(nextConfig, meta = {}) {
   const now = new Date().toISOString();
   const normalized = normalizeMaintenanceConfig({
     ...nextConfig,
+    configVersion: Math.max(1, Number(nextConfig?.configVersion || 1)) + (meta.bumpVersion ? 1 : 0),
     updatedAt: now,
     updatedBy: access.user.nama || access.user.email,
   });
@@ -330,6 +672,7 @@ export async function saveMaintenanceConfig(nextConfig, meta = {}) {
         .map(([path]) => path),
       helpButtonMaintenance: normalized.helpButtonMaintenance,
       ...(meta.details || {}),
+      ...(meta.skipSnapshot ? {} : { snapshot: buildCompactSnapshot(normalized) }),
     },
   });
 
@@ -383,32 +726,631 @@ export async function saveLiveChatMaintenance(enabled) {
   return value;
 }
 
-export async function fetchMaintenanceLogs(limit = 30) {
+export async function rollbackMaintenanceFromSnapshot(snapshot, currentConfig, sourceLog = null) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    throw new Error('Snapshot konfigurasi tidak tersedia untuk rollback.');
+  }
+  const merged = normalizeMaintenanceConfig({
+    ...currentConfig,
+    ...snapshot,
+    // Pertahankan bypassTokens agar hash token QA aktif tidak ikut hilang secara tak terduga
+    bypassTokens: currentConfig?.bypassTokens || [],
+  });
+  return saveMaintenanceConfig(merged, {
+    action: 'ROLLBACK_CONFIG',
+    scope: 'rollback',
+    bumpVersion: true,
+    details: {
+      rolledBackFromLogId: sourceLog?.id || null,
+      rolledBackFromAction: sourceLog?.action || null,
+      rolledBackFromAt: sourceLog?.created_at || null,
+    },
+  });
+}
+
+export async function fetchMaintenanceLogs(limit = 50, offset = 0) {
   if (!isSupabaseConfigured || !supabase) {
-    return { logs: [], tableMissing: false, error: 'Supabase belum aktif.' };
+    return { logs: [], tableMissing: false, hasMore: false, error: 'Supabase belum aktif.' };
   }
 
   try {
+    const safeLimit = Math.min(200, Math.max(1, limit));
     const { data, error } = await supabase
       .from('maintenance_logs')
       .select('id, admin_id, admin_name, action, scope, details, created_at')
       .order('created_at', { ascending: false })
-      .limit(limit);
+      .range(offset, offset + safeLimit);
 
     if (error) {
       const code = String(error.code || '');
       if (code === '42P01' || code === 'PGRST205') {
-        return { logs: [], tableMissing: true, error: null };
+        return { logs: [], tableMissing: true, hasMore: false, error: null };
       }
       throw error;
     }
 
-    return { logs: data || [], tableMissing: false, error: null };
+    const rows = data || [];
+    const hasMore = rows.length > safeLimit;
+    return {
+      logs: hasMore ? rows.slice(0, safeLimit) : rows,
+      tableMissing: false,
+      hasMore,
+      error: null,
+    };
   } catch (err) {
     return {
       logs: [],
       tableMissing: false,
+      hasMore: false,
       error: err?.message || 'Gagal memuat riwayat maintenance.',
     };
   }
+}
+
+export async function recordAdminGateLogin(adminUser) {
+  if (!adminUser?.id) return { ok: false };
+  return appendMaintenanceLog({
+    admin: adminUser,
+    action: 'ADMIN_LOGIN_SUCCESS',
+    scope: 'auth_gate',
+    details: {
+      email: adminUser.email || '',
+      role: adminUser.role || 'ADMIN',
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 120) : '',
+    },
+  });
+}
+
+export async function fetchBypassPrivilegeUsers(bypassRoles = ['ADMIN', 'SUPER_ADMIN']) {
+  if (!isSupabaseConfigured || !supabase) {
+    return { users: [], error: 'Supabase belum aktif.' };
+  }
+  const normalizedRoles = Array.from(
+    new Set(
+      (Array.isArray(bypassRoles) ? bypassRoles : ['ADMIN', 'SUPER_ADMIN'])
+        .map((r) => String(r || '').trim().toUpperCase())
+        .filter(Boolean)
+    )
+  );
+  if (normalizedRoles.length === 0) {
+    return { users: [], error: null };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, nama, email, role, status, updated_at')
+      .in('role', normalizedRoles)
+      .order('role', { ascending: false })
+      .order('nama', { ascending: true })
+      .limit(100);
+
+    if (error) throw error;
+    return { users: data || [], error: null };
+  } catch (err) {
+    return { users: [], error: err?.message || 'Gagal memuat daftar akun bypass.' };
+  }
+}
+
+export async function pruneMaintenanceLogs(daysToKeep = 30) {
+  const access = await verifyMaintenanceAdminAccess();
+  if (!access.authorized) {
+    throw new Error(access.reason || 'Akses ditolak.');
+  }
+
+  const safeDays = Math.max(1, Number(daysToKeep) || 30);
+  const cutoffDate = new Date(Date.now() - safeDays * 24 * 3600 * 1000);
+  const cutoffIso = cutoffDate.toISOString();
+
+  const { data: deletedRows, error } = await supabase
+    .from('maintenance_logs')
+    .delete()
+    .lt('created_at', cutoffIso)
+    .select('id');
+
+  if (error) {
+    const msg = error.message || '';
+    if (error.code === '42501' || msg.toLowerCase().includes('policy')) {
+      throw new Error(
+        'Izin DELETE pada public.maintenance_logs belum aktif. Jalankan ulang database_supa/supabase-maintenance.sql di Supabase SQL Editor.'
+      );
+    }
+    throw new Error(msg || 'Gagal membersihkan log lama.');
+  }
+
+  const deletedCount = Array.isArray(deletedRows) ? deletedRows.length : 0;
+  await appendMaintenanceLog({
+    admin: access.user,
+    action: 'PRUNE_MAINTENANCE_LOGS',
+    scope: 'logs',
+    details: { daysToKeep: safeDays, cutoffIso, deletedCount },
+  });
+
+  return { deletedCount, cutoffIso };
+}
+
+export const DEFAULT_WEBHOOK_CONFIG = {
+  enabled: false,
+  provider: 'discord',
+  url: '',
+  mentionText: '',
+  notifyOnGlobal: true,
+  notifyOnPanic: true,
+  notifyOnSchedule: true,
+  notifyOnRecovery: true,
+  lastSentAt: '',
+  lastStatus: '',
+};
+
+export function normalizeWebhookConfig(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    ...DEFAULT_WEBHOOK_CONFIG,
+    enabled: Boolean(src.enabled),
+    provider: src.provider === 'custom' ? 'custom' : 'discord',
+    url: typeof src.url === 'string' ? src.url.trim() : '',
+    mentionText: typeof src.mentionText === 'string' ? src.mentionText.trim() : '',
+    notifyOnGlobal: src.notifyOnGlobal !== false,
+    notifyOnPanic: src.notifyOnPanic !== false,
+    notifyOnSchedule: src.notifyOnSchedule !== false,
+    notifyOnRecovery: src.notifyOnRecovery !== false,
+    lastSentAt: typeof src.lastSentAt === 'string' ? src.lastSentAt : '',
+    lastStatus: typeof src.lastStatus === 'string' ? src.lastStatus : '',
+  };
+}
+
+function readLocalWebhookConfig() {
+  if (typeof window === 'undefined') return DEFAULT_WEBHOOK_CONFIG;
+  try {
+    const raw = localStorage.getItem(LOCAL_WEBHOOK_STORAGE_KEY);
+    return raw ? normalizeWebhookConfig(JSON.parse(raw)) : DEFAULT_WEBHOOK_CONFIG;
+  } catch {
+    return DEFAULT_WEBHOOK_CONFIG;
+  }
+}
+
+function writeLocalWebhookConfig(cfg) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LOCAL_WEBHOOK_STORAGE_KEY, JSON.stringify(normalizeWebhookConfig(cfg)));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+export async function fetchMaintenanceWebhookConfig() {
+  const localFallback = readLocalWebhookConfig();
+  if (!isSupabaseConfigured || !supabase) {
+    return { config: localFallback, source: 'local', tableMissing: true };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('maintenance_private_config')
+      .select('value, updated_at')
+      .eq('key', PRIVATE_WEBHOOK_KEY)
+      .maybeSingle();
+
+    if (error) {
+      const code = String(error.code || '');
+      if (code === '42P01' || code === 'PGRST205') {
+        return { config: localFallback, source: 'local', tableMissing: true };
+      }
+      throw error;
+    }
+
+    const cfg = data?.value ? normalizeWebhookConfig(data.value) : localFallback;
+    writeLocalWebhookConfig(cfg);
+    return { config: cfg, source: 'supabase', tableMissing: false };
+  } catch {
+    return { config: localFallback, source: 'local', tableMissing: false };
+  }
+}
+
+export async function saveMaintenanceWebhookConfig(rawCfg) {
+  const access = await verifyMaintenanceAdminAccess();
+  if (!access.authorized) {
+    throw new Error(access.reason || 'Akses ditolak.');
+  }
+
+  const normalized = normalizeWebhookConfig(rawCfg);
+  if (normalized.url && !/^https?:\/\/.+/i.test(normalized.url)) {
+    throw new Error('URL Webhook harus diawali dengan http:// atau https://');
+  }
+
+  writeLocalWebhookConfig(normalized);
+
+  if (!isSupabaseConfigured || !supabase) {
+    return { config: normalized, source: 'local', tableMissing: true };
+  }
+
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('maintenance_private_config')
+    .upsert(
+      {
+        key: PRIVATE_WEBHOOK_KEY,
+        value: normalized,
+        updated_by: access.user.nama || access.user.email || 'Admin',
+        updated_at: now,
+      },
+      { onConflict: 'key' }
+    );
+
+  if (error) {
+    const code = String(error.code || '');
+    if (code === '42P01' || code === 'PGRST205') {
+      return { config: normalized, source: 'local', tableMissing: true };
+    }
+    throw new Error(error.message || 'Gagal menyimpan pengaturan webhook.');
+  }
+
+  await appendMaintenanceLog({
+    admin: access.user,
+    action: 'UPDATE_WEBHOOK_CONFIG',
+    scope: 'webhook',
+    details: {
+      enabled: normalized.enabled,
+      provider: normalized.provider,
+      hasUrl: Boolean(normalized.url),
+    },
+  });
+
+  return { config: normalized, source: 'supabase', tableMissing: false };
+}
+
+export async function sendMaintenanceWebhookNotification(rawWebhookCfg, eventPayload = {}) {
+  const cfg = normalizeWebhookConfig(rawWebhookCfg);
+  if (!cfg.enabled || !cfg.url) {
+    return { sent: false, skipped: true, reason: 'Webhook nonaktif atau URL kosong.' };
+  }
+
+  const isDiscord =
+    cfg.provider === 'discord' ||
+    /discord(?:app)?\.com\/api\/webhooks\//i.test(cfg.url);
+
+  const title = eventPayload.title || 'Pembaruan Status Maintenance';
+  const description = eventPayload.description || 'Konfigurasi maintenance telah diperbarui.';
+  const severityColor =
+    eventPayload.severity === 'danger'
+      ? 0xf43f5e
+      : eventPayload.severity === 'warning'
+        ? 0xf59e0b
+        : eventPayload.severity === 'success'
+          ? 0x10b981
+          : 0x14b8a6;
+
+  const fields = [
+    { name: 'Aksi', value: String(eventPayload.action || 'UPDATE'), inline: true },
+    { name: 'Scope', value: String(eventPayload.scope || 'global'), inline: true },
+    { name: 'Admin', value: String(eventPayload.admin || 'Admin'), inline: true },
+  ];
+  if (eventPayload.reason) {
+    fields.push({ name: 'Alasan / Catatan Insiden', value: String(eventPayload.reason).slice(0, 500), inline: false });
+  }
+  if (Array.isArray(eventPayload.activePages) && eventPayload.activePages.length > 0) {
+    fields.push({
+      name: `Halaman Terdampak (${eventPayload.activePages.length})`,
+      value: eventPayload.activePages.slice(0, 10).join(', '),
+      inline: false,
+    });
+  }
+
+  const body = isDiscord
+    ? {
+        content: cfg.mentionText || undefined,
+        embeds: [
+          {
+            title,
+            description,
+            color: severityColor,
+            fields,
+            timestamp: new Date().toISOString(),
+            footer: { text: 'My-Porto Maintenance Console' },
+          },
+        ],
+      }
+    : {
+        event: eventPayload.action || 'MAINTENANCE_UPDATE',
+        title,
+        description,
+        scope: eventPayload.scope || 'global',
+        admin: eventPayload.admin || 'Admin',
+        reason: eventPayload.reason || '',
+        activePages: eventPayload.activePages || [],
+        siteUrl: typeof window !== 'undefined' ? window.location.origin : '',
+        timestamp: new Date().toISOString(),
+      };
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const resp = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!resp.ok) {
+      return { sent: false, status: resp.status, error: `HTTP ${resp.status}` };
+    }
+    return { sent: true, status: resp.status, error: null };
+  } catch (err) {
+    return {
+      sent: false,
+      status: 0,
+      error: err?.message || 'Gagal mengirim permintaan webhook (periksa CORS/URL).',
+    };
+  }
+}
+
+function stableDiffSerialize(val) {
+  if (val === null || val === undefined) return JSON.stringify(val);
+  if (typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map(stableDiffSerialize).join(',')}]`;
+  const keys = Object.keys(val).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableDiffSerialize(val[k])}`).join(',')}}`;
+}
+
+function formatDiffPreview(field, val) {
+  if (typeof val === 'boolean') return val ? 'Aktif (true)' : 'Nonaktif (false)';
+  if (field === 'pageOverrides' && val && typeof val === 'object') {
+    const active = Object.entries(val)
+      .filter(([, enabled]) => enabled === true)
+      .map(([k]) => k);
+    return active.length > 0 ? `${active.length} halaman (${active.join(', ')})` : '0 halaman (Semua online)';
+  }
+  if (Array.isArray(val)) {
+    if (val.length === 0) return '0 item';
+    if (typeof val[0] === 'string') return `${val.length} item (${val.slice(0, 4).join(', ')}${val.length > 4 ? '...' : ''})`;
+    return `${val.length} item`;
+  }
+  if (val && typeof val === 'object') {
+    if (field === 'pageConfigs') return `${Object.keys(val).length} halaman dikustomisasi`;
+    return JSON.stringify(val);
+  }
+  const str = String(val ?? '').trim();
+  return str || '(kosong)';
+}
+
+export function computeConfigDiff(currentConfig, snapshotConfig) {
+  const cur = normalizeMaintenanceConfig(currentConfig);
+  const snap = normalizeMaintenanceConfig(snapshotConfig);
+
+  const fields = [
+    { key: 'globalEnabled', label: 'Maintenance Global' },
+    { key: 'pageOverrides', label: 'Halaman Maintenance Selektif' },
+    { key: 'helpButtonMaintenance', label: 'Tombol Bantuan (HelpButton)' },
+    { key: 'chatbotEnabled', label: 'Chatbot SaipulAI' },
+    { key: 'roomDiscussionEnabled', label: 'Menu Room Diskusi (HelpMenu)' },
+    { key: 'allowAdminBypass', label: 'Admin Bypass Otomatis' },
+    { key: 'bypassRoles', label: 'Role Diizinkan Bypass' },
+    { key: 'bypassPaths', label: 'Whitelist Rute Bypass' },
+    { key: 'readOnlyControls', label: 'Mode Read-Only Interaksi' },
+    { key: 'launchGuardConfig', label: 'LaunchGuard Pre-Launch' },
+    { key: 'autoSchedule', label: 'Otomatisasi Jadwal Global' },
+    { key: 'scheduledWindows', label: 'Kalender Agenda Maintenance' },
+    { key: 'announcement', label: 'Banner Pengumuman Global' },
+    { key: 'statusPageEnabled', label: 'Halaman Status Publik (/status)' },
+    { key: 'showCustomPathsOnStatus', label: 'Rute Kustom di /status' },
+    { key: 'theme', label: 'Tema Visual' },
+    { key: 'iconName', label: 'Ikon Utama' },
+    { key: 'title', label: 'Judul Utama' },
+    { key: 'description', label: 'Deskripsi Utama' },
+    { key: 'footerNote', label: 'Catatan Footer' },
+    { key: 'contactEmail', label: 'Email Kontak Darurat' },
+    { key: 'startedAt', label: 'Waktu Mulai' },
+    { key: 'targetTime', label: 'Target Estimasi Selesai' },
+    { key: 'progressSteps', label: 'Checklist Tahapan Pengerjaan' },
+    { key: 'ctaLinks', label: 'Tombol CTA Alternatif' },
+    { key: 'messages', label: 'Pesan Status Berputar' },
+    { key: 'recoveryMessage', label: 'Pesan Pemulihan' },
+    { key: 'currentIncidentReason', label: 'Alasan Insiden' },
+    { key: 'customPaths', label: 'Rute Kustom' },
+    { key: 'pageConfigs', label: 'Kustomisasi Per Halaman' },
+    { key: 'customPlaybooks', label: 'Playbook Kustom' },
+  ];
+
+  const diffs = [];
+  for (const f of fields) {
+    const curVal = cur[f.key];
+    const snapVal = snap[f.key];
+    if (stableDiffSerialize(curVal) !== stableDiffSerialize(snapVal)) {
+      diffs.push({
+        field: f.key,
+        label: f.label,
+        currentPreview: formatDiffPreview(f.key, curVal),
+        snapshotPreview: formatDiffPreview(f.key, snapVal),
+      });
+    }
+  }
+  return diffs;
+}
+
+/**
+ * Menjalankan pemeriksaan kesehatan infrastruktur & integritas rute secara langsung.
+ */
+export async function runMaintenanceDiagnostics({ customPaths = [], realtimeStatus = 'idle' } = {}) {
+  const checks = [];
+  const startedAt = new Date().toISOString();
+
+  // 1. Supabase system_config latency
+  if (!isSupabaseConfigured || !supabase) {
+    checks.push({
+      id: 'supabase_config',
+      name: 'Supabase public.system_config',
+      status: 'warn',
+      latencyMs: null,
+      detail: 'Konfigurasi Supabase belum aktif di .env',
+    });
+  } else {
+    const t0 = performance.now();
+    try {
+      const { error } = await supabase
+        .from('system_config')
+        .select('key')
+        .eq('key', SITE_MAINTENANCE_KEY)
+        .maybeSingle();
+      const latencyMs = Math.round(performance.now() - t0);
+      if (error) throw error;
+      checks.push({
+        id: 'supabase_config',
+        name: 'Supabase public.system_config',
+        status: latencyMs > 1200 ? 'warn' : 'ok',
+        latencyMs,
+        detail: `Query berhasil (${latencyMs} ms)`,
+      });
+    } catch (err) {
+      checks.push({
+        id: 'supabase_config',
+        name: 'Supabase public.system_config',
+        status: 'error',
+        latencyMs: Math.round(performance.now() - t0),
+        detail: err?.message || 'Gagal query system_config',
+      });
+    }
+
+    // 2. Supabase maintenance_logs & users table check
+    const t1 = performance.now();
+    try {
+      const { error } = await supabase.from('maintenance_logs').select('id').limit(1);
+      const latencyMs = Math.round(performance.now() - t1);
+      if (error) throw error;
+      checks.push({
+        id: 'supabase_logs',
+        name: 'Audit Trail (public.maintenance_logs)',
+        status: 'ok',
+        latencyMs,
+        detail: `Tabel log aktif & dapat dibaca (${latencyMs} ms)`,
+      });
+    } catch (err) {
+      checks.push({
+        id: 'supabase_logs',
+        name: 'Audit Trail (public.maintenance_logs)',
+        status: 'warn',
+        latencyMs: Math.round(performance.now() - t1),
+        detail: err?.message || 'Tabel maintenance_logs belum tersedia',
+      });
+    }
+
+    // 2b. Supabase maintenance_private_config table check
+    const t2 = performance.now();
+    try {
+      const { error } = await supabase.from('maintenance_private_config').select('key').limit(1);
+      const latencyMs = Math.round(performance.now() - t2);
+      if (error) throw error;
+      checks.push({
+        id: 'supabase_private_cfg',
+        name: 'Konfigurasi Privat (maintenance_private_config)',
+        status: 'ok',
+        latencyMs,
+        detail: `Tabel privat webhook aman & aktif (${latencyMs} ms)`,
+      });
+    } catch (err) {
+      checks.push({
+        id: 'supabase_private_cfg',
+        name: 'Konfigurasi Privat (maintenance_private_config)',
+        status: 'warn',
+        latencyMs: Math.round(performance.now() - t2),
+        detail: err?.message || 'Belum tersedia (webhook disimpan lokal; jalankan supabase-maintenance.sql)',
+      });
+    }
+  }
+
+  // 3. Realtime subscription check
+  checks.push({
+    id: 'realtime_ws',
+    name: 'Supabase Realtime WebSocket',
+    status: realtimeStatus === 'SUBSCRIBED' ? 'ok' : 'warn',
+    latencyMs: null,
+    detail:
+      realtimeStatus === 'SUBSCRIBED'
+        ? 'Terhubung & mendengarkan pembaruan live'
+        : `Status saat ini: ${realtimeStatus || 'idle'} (fallback polling 60s aktif)`,
+  });
+
+  // 4. LocalStorage cache size check
+  let cacheBytes = 0;
+  let cachedAt = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = localStorage.getItem(CACHE_STORAGE_KEY) || '';
+      cacheBytes = new Blob([raw]).size;
+      cachedAt = raw ? JSON.parse(raw)?.cachedAt || null : null;
+    } catch {
+      cacheBytes = 0;
+    }
+  }
+  checks.push({
+    id: 'local_cache',
+    name: 'Cache Lokal Browser (localStorage)',
+    status: cacheBytes > 0 ? 'ok' : 'warn',
+    latencyMs: null,
+    detail:
+      cacheBytes > 0
+        ? `${(cacheBytes / 1024).toFixed(2)} KB tersimpan${cachedAt ? ` • ${new Date(cachedAt).toLocaleTimeString('id-ID')}` : ''}`
+        : 'Cache kosong',
+  });
+
+  // 5. SaipulAI API health ping
+  if (typeof fetch === 'function') {
+    const tApi = performance.now();
+    try {
+      const resp = await fetch('/api/saipul', { method: 'GET' });
+      const latencyMs = Math.round(performance.now() - tApi);
+      checks.push({
+        id: 'saipul_api',
+        name: 'Endpoint SaipulAI (/api/saipul)',
+        status: resp.ok || resp.status < 500 ? 'ok' : 'warn',
+        latencyMs,
+        detail: `HTTP ${resp.status} (${latencyMs} ms)`,
+      });
+    } catch (err) {
+      checks.push({
+        id: 'saipul_api',
+        name: 'Endpoint SaipulAI (/api/saipul)',
+        status: 'warn',
+        latencyMs: Math.round(performance.now() - tApi),
+        detail: err?.message || 'Endpoint tidak merespons (mode lokal/static)',
+      });
+    }
+  }
+
+  // 6. Audit Integritas Katalog Rute App.jsx
+  const routeAudit = auditMaintenanceRouteCatalog(customPaths);
+  checks.push({
+    id: 'route_catalog',
+    name: 'Integritas Katalog Rute App.jsx',
+    status: routeAudit.uncoveredRoutes.length === 0 ? 'ok' : 'warn',
+    latencyMs: null,
+    detail:
+      routeAudit.uncoveredRoutes.length === 0
+        ? `${routeAudit.coveredCount}/${routeAudit.totalKnownRoutes} rute App.jsx tercakup`
+        : `${routeAudit.uncoveredRoutes.length} rute belum terdaftar: ${routeAudit.uncoveredRoutes.join(', ')}`,
+  });
+
+  return {
+    checkedAt: startedAt,
+    checks,
+    routeAudit,
+    cacheBytes,
+  };
+}
+
+export function validateImportedMaintenanceJson(rawText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    throw new Error('File JSON tidak valid atau rusak.');
+  }
+  const source = parsed?.config && typeof parsed.config === 'object' ? parsed.config : parsed;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    throw new Error('Struktur JSON konfigurasi maintenance tidak dikenali.');
+  }
+  if (!('globalEnabled' in source) && !('pageOverrides' in source) && !('title' in source)) {
+    throw new Error('File JSON tidak memiliki properti konfigurasi Maintenance yang valid.');
+  }
+  return normalizeMaintenanceConfig(source);
 }

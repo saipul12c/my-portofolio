@@ -111,11 +111,13 @@ Sistem Maintenance pada proyek ini bekerja secara **terpusat**, **dinamis**, dan
     - Memverifikasi ulang sesi langsung ke server Supabase sebelum merender dashboard. Jika tidak valid atau bukan `ADMIN`/`SUPER_ADMIN`, diarahkan ke `MAINTENANCE_ADMIN_LOGIN_PATH`.
 
 11. **`src/pages/admin/maintenance/MaintenanceDashboard.jsx` & Sub-komponen**
-    - **Tab Kontrol Global:** Saklar utama Maintenance Global, Admin Bypass, Maintenance `HelpButton`, dan Lockdown Chat `Live-Discussion` (`system_config.maintenance_mode`).
-    - **Tab Per Halaman (`components/PagesControlTab.jsx` + `components/PageCustomizerModal.jsx`):** Pencarian, filter kategori/status, aksi massal (*Maintenance Hasil Filter*, *Online-kan Semua*), saklar per halaman, tambah/hapus rute kustom, dan modal **Kustomisasi Info & Jadwal** per halaman.
-    - **Tab Tampilan & Pesan Global (`components/AppearanceTab.jsx`):** Pengaturan teks global, toggle progress bar/countdown/tombol beranda, preset durasi countdown (`+15m`, `+30m`, `+1j`, `+2j`, `+6j`), dan editor daftar pesan status berputar.
-    - **Tab Live Preview:** Simulasi tampilan Desktop & Mobile untuk mode global maupun masing-masing halaman secara real-time.
-    - **Tab Database & Riwayat (`components/LogsDatabaseTab.jsx`):** Memantau status koneksi Supabase/Realtime serta menampilkan daftar audit log dari `public.maintenance_logs`.
+    - **Tab Kontrol Global:** Saklar utama Maintenance Global (dengan dialog konfirmasi `ConfirmActionModal`), Playbook Skenario Sekali Klik (`src/config/maintenancePresets.js`), Bypass Role Otomatis, Maintenance `HelpButton`, saklar Chatbot `SaipulAI`, Lockdown Chat `Live-Discussion`, serta **Mode Read-Only Interaksi** (Kontak, Komentar Blog, Registrasi, Login).
+    - **Tab Per Halaman (`components/PagesControlTab.jsx` + `components/PageCustomizerModal.jsx`):** Pencarian, filter kategori/status, audit otomatis rute `App.jsx` (`auditMaintenanceRouteCatalog`), aksi massal, saklar per halaman (termasuk indikator jadwal aktif), tambah/hapus rute kustom, dan modal **Kustomisasi Info, Tema, Ikon, Checklist Steps, & Jadwal** per halaman.
+    - **Tab Jadwal & Pengumuman (`components/ScheduleAnnouncementTab.jsx`):** Otomatisasi `autoActivate` & `autoExpire`, kalender *Maintenance Windows*, banner pengumuman global, pesan pemulihan pasca-maintenance, serta toggle halaman status publik `/status` (`src/pages/status/SystemStatus.jsx`).
+    - **Tab Akses & Bypass (`components/AccessBypassTab.jsx`):** Pengaturan daftar role yang diizinkan bypass (`bypassRoles`), generator **Secret QA Bypass Token** (disimpan ter-hash SHA-256 di `system_config`), serta kontrol `LaunchGuard` (`/launching`) langsung dari database.
+    - **Tab Tampilan & Pesan (`components/AppearanceTab.jsx`):** Perlindungan *dirty state / unsaved changes*, template cepat berdasarkan skenario, pilihan tema & ikon, editor *Checklist Tahapan Pengerjaan*, tombol tautan CTA alternatif, preset durasi countdown, dan editor daftar pesan status berputar.
+    - **Tab Live Preview:** Simulasi tampilan Desktop & Mobile untuk mode global maupun masing-masing halaman, simulasi countdown selesai, serta tombol uji rute asli sebagai pengunjung.
+    - **Tab Database & Riwayat (`components/LogsDatabaseTab.jsx`):** Memantau status koneksi Supabase/Realtime, *Paksa Sync Semua Klien*, pembersihan cache lokal, **Diagnostik Kesehatan Infrastruktur**, **Backup/Restore JSON**, grafik analitik aktivitas (`recharts`), filter/ekspor audit log (CSV/JSON), serta **1-Klik Rollback** dari snapshot `public.maintenance_logs`.
 
 ---
 

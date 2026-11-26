@@ -14,6 +14,7 @@ dist-ssr
 .env
 .env.*
 !.env.example
+AKUN.MD
 
 # Editor directories and files
 .vscode/*

@@ -5,7 +5,6 @@ import {
   Menu, X, Home, Info, Camera, Folder, Image, Mail, BookOpen,
   ChevronDown, Sparkles, Compass
 } from "lucide-react";
-import pkg from "../../package.json";
 import docsData from "../data/helpbutton/docs/docsSections.json";
 import PLANNED_VERSIONS from "./helpbutton/versiWeb/data/plannedVersions";
 import { useMaintenance } from "../context/useMaintenance";
@@ -19,7 +18,9 @@ export default function Navbar() {
   const [portfolioDropdownOpen, setPortfolioDropdownOpen] = useState(false);
   const dropdownRef = useRef(null);
 
-  const rawVersion = pkg?.version || "1.0.0";
+  const rawVersion =
+    import.meta.env.VITE_APP_VERSION ||
+    (typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.0");
   const displayVersion = rawVersion.startsWith("v") ? rawVersion : `v${rawVersion}`;
   const versionSlug = displayVersion.toLowerCase().replace(/\./g, "-").replace(/[^a-z0-9-]/g, "");
 

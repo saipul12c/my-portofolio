@@ -1,10 +1,39 @@
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Helmet } from "react-helmet";
-import { Wrench, Clock, Loader2, RefreshCw, Home, Mail, EyeOff } from "lucide-react";
+import {
+  Wrench,
+  Database,
+  Rocket,
+  ShieldAlert,
+  Cpu,
+  Sparkles,
+  Clock,
+  Loader2,
+  RefreshCw,
+  Home,
+  Mail,
+  EyeOff,
+  CheckCircle2,
+  CircleDot,
+  Circle,
+  ExternalLink,
+  Activity,
+} from "lucide-react";
 import { motion } from "framer-motion";
 import { useMaintenance } from "../../context/useMaintenance";
 import { normalizeMaintenanceConfig } from "../../services/maintenanceService";
+import { getMaintenanceTheme } from "../../config/maintenancePresets";
+import { SYSTEM_STATUS_PATH } from "../../config/maintenanceRoutes";
+
+const ICON_MAP = {
+  Wrench,
+  Database,
+  Rocket,
+  ShieldAlert,
+  Cpu,
+  Sparkles,
+};
 
 export default function Maintenance({
   previewConfig = null,
@@ -13,16 +42,20 @@ export default function Maintenance({
   pageNote = "",
   pageConfig = null,
   isPreview = false,
+  simulateExpired = false,
   onExitPreview,
 }) {
-  const { config: liveConfig } = useMaintenance();
+  const { config: liveConfig, scheduleState } = useMaintenance();
 
   const activeConfig = useMemo(
     () => normalizeMaintenanceConfig(previewConfig || liveConfig),
     [previewConfig, liveConfig]
   );
 
-  const isGlobalScope = scope === "global" || activeConfig.globalEnabled;
+  const isGlobalScope = Boolean(
+    scope === "global" ||
+      (previewConfig ? previewConfig.globalEnabled : scheduleState?.effectiveGlobalEnabled)
+  );
 
   // Gabungkan info bawaan halaman + kustomisasi admin + fallback global
   const resolvedInfo = useMemo(() => {
@@ -31,16 +64,22 @@ export default function Maintenance({
     const customPageInfo =
       pageConfig || (pageKey ? activeConfig.pageConfigs?.[pageKey] : null) || {};
     const legacyNote = pageNote || (pageKey ? activeConfig.pageNotes?.[pageKey] : "") || "";
+    const customCtas = Array.isArray(customPageInfo.ctaLinks) ? customPageInfo.ctaLinks : [];
 
     if (isGlobalScope) {
       return {
-        badge: "Pemeliharaan Sistem Global",
-        title: activeConfig.title,
-        description: activeConfig.description,
-        footerNote: activeConfig.footerNote,
+        badge: customPageInfo.badge?.trim() || "Pemeliharaan Sistem Global",
+        title: customPageInfo.title?.trim() || activeConfig.title,
+        description: customPageInfo.description?.trim() || activeConfig.description,
+        footerNote: customPageInfo.footerNote?.trim() || activeConfig.footerNote,
+        contactEmail: customPageInfo.contactEmail?.trim() || activeConfig.contactEmail,
+        theme: customPageInfo.theme || activeConfig.theme || "teal",
+        iconName: customPageInfo.iconName || activeConfig.iconName || "Wrench",
         messages: activeConfig.messages,
-        startedAt: activeConfig.startedAt,
-        targetTime: activeConfig.targetTime,
+        progressSteps: activeConfig.progressSteps || [],
+        ctaLinks: customCtas.length > 0 ? customCtas : activeConfig.ctaLinks || [],
+        startedAt: customPageInfo.startedAt || activeConfig.startedAt,
+        targetTime: customPageInfo.targetTime || activeConfig.targetTime,
       };
     }
 
@@ -49,6 +88,9 @@ export default function Maintenance({
       : [];
     const defaultMessages = Array.isArray(defaultPageInfo.messages)
       ? defaultPageInfo.messages.filter(Boolean)
+      : [];
+    const customSteps = Array.isArray(customPageInfo.progressSteps)
+      ? customPageInfo.progressSteps
       : [];
 
     return {
@@ -71,24 +113,35 @@ export default function Maintenance({
         customPageInfo.footerNote?.trim() ||
         defaultPageInfo.footerNote ||
         activeConfig.footerNote,
+      contactEmail: customPageInfo.contactEmail?.trim() || activeConfig.contactEmail,
+      theme: customPageInfo.theme || activeConfig.theme || "teal",
+      iconName: customPageInfo.iconName || activeConfig.iconName || "Wrench",
       messages:
         customMessages.length > 0
           ? customMessages
           : defaultMessages.length > 0
             ? defaultMessages
             : activeConfig.messages,
+      progressSteps:
+        customSteps.length > 0 ? customSteps : activeConfig.progressSteps || [],
+      ctaLinks: customCtas.length > 0 ? customCtas : activeConfig.ctaLinks || [],
       startedAt: customPageInfo.startedAt || activeConfig.startedAt,
       targetTime: customPageInfo.targetTime || activeConfig.targetTime,
     };
   }, [activeConfig, isGlobalScope, matchedPage, pageConfig, pageNote]);
 
+  const theme = useMemo(() => getMaintenanceTheme(resolvedInfo.theme), [resolvedInfo.theme]);
+  const HeroIcon = ICON_MAP[resolvedInfo.iconName] || Wrench;
   const messages = resolvedInfo.messages;
+  const progressSteps = resolvedInfo.progressSteps || [];
+  const ctaLinks = resolvedInfo.ctaLinks || [];
 
   const targetDate = useMemo(() => {
+    if (simulateExpired) return new Date(Date.now() - 60000);
     if (!resolvedInfo.targetTime) return null;
     const parsed = new Date(resolvedInfo.targetTime);
     return Number.isNaN(parsed.getTime()) ? null : parsed;
-  }, [resolvedInfo.targetTime]);
+  }, [resolvedInfo.targetTime, simulateExpired]);
 
   const startedDate = useMemo(() => {
     if (!resolvedInfo.startedAt) return null;
@@ -166,13 +219,17 @@ export default function Maintenance({
     }
   }, [messageIndex, messages.length]);
 
-  const isHomeOnline = !isGlobalScope && !activeConfig.pageOverrides?.["/"];
+  const isHomeOnline =
+    !isGlobalScope &&
+    !(previewConfig
+      ? activeConfig.pageOverrides?.["/"]
+      : scheduleState?.effectivePageOverrides?.["/"]);
   const { hasTarget, days, hours, minutes, seconds, totalSeconds, progress } = countdownState;
 
   return (
     <div
-      className={`flex flex-col items-center justify-center text-center space-y-7 bg-gradient-to-br from-slate-950 via-slate-900 to-gray-900 text-white px-6 py-12 relative overflow-hidden ${
-        isPreview ? "min-h-[620px] rounded-2xl border border-white/10" : "min-h-[100vh]"
+      className={`flex flex-col items-center justify-center text-center space-y-6 bg-gradient-to-br from-slate-950 via-slate-900 to-gray-900 text-white px-6 py-12 relative overflow-hidden ${
+        isPreview ? "min-h-[640px] rounded-2xl border border-white/10" : "min-h-[100vh]"
       }`}
     >
       {!isPreview && (
@@ -182,21 +239,30 @@ export default function Maintenance({
         </Helmet>
       )}
 
-      {/* Efek latar */}
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(20,184,166,0.12),transparent_70%)] animate-pulse pointer-events-none" />
+      {/* Efek latar dinamis */}
+      {activeConfig.showAnimatedBg !== false && (
+        <div
+          className="absolute inset-0 animate-pulse pointer-events-none"
+          style={{
+            background: `radial-gradient(circle at center, ${theme.radialRgba}, transparent 70%)`,
+          }}
+        />
+      )}
 
       {/* Badge status scope & kategori halaman */}
-      <motion.div
-        initial={{ opacity: 0, y: -10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="z-10 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-teal-500/10 border border-teal-400/25 text-teal-300 text-xs font-medium"
-      >
-        <span className="w-2 h-2 rounded-full bg-teal-400 animate-ping" />
-        <span>
-          {resolvedInfo.badge}
-          {!isGlobalScope && matchedPage?.key ? ` • ${matchedPage.key}` : ""}
-        </span>
-      </motion.div>
+      {activeConfig.showBadge !== false && (
+        <motion.div
+          initial={{ opacity: 0, y: -10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className={`z-10 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-medium ${theme.badgeClass}`}
+        >
+          <span className={`w-2 h-2 rounded-full animate-ping ${theme.dotClass}`} />
+          <span>
+            {resolvedInfo.badge}
+            {!isGlobalScope && matchedPage?.key ? ` • ${matchedPage.key}` : ""}
+          </span>
+        </motion.div>
+      )}
 
       {/* Ikon & status berputar */}
       <motion.div
@@ -206,8 +272,8 @@ export default function Maintenance({
         className="relative flex flex-col items-center z-10"
       >
         <div className="relative">
-          <Wrench className="w-16 h-16 md:w-20 md:h-20 text-teal-400 drop-shadow-[0_0_15px_#14b8a6]" />
-          <div className="absolute inset-0 blur-3xl bg-teal-400/20 rounded-full animate-pulse pointer-events-none" />
+          <HeroIcon className={`w-16 h-16 md:w-20 md:h-20 ${theme.iconClass}`} />
+          <div className={`absolute inset-0 blur-3xl rounded-full animate-pulse pointer-events-none ${theme.glowClass}`} />
         </div>
         <p className="mt-4 text-gray-300 text-sm flex items-center justify-center gap-2 max-w-md text-center min-h-[24px]">
           <Loader2 className="w-4 h-4 animate-spin text-teal-400 shrink-0" />
@@ -220,7 +286,7 @@ export default function Maintenance({
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.2, duration: 0.6 }}
-        className="text-3xl sm:text-4xl md:text-5xl font-extrabold bg-gradient-to-r from-teal-300 via-cyan-300 to-blue-300 bg-clip-text text-transparent z-10 max-w-3xl leading-tight"
+        className={`text-3xl sm:text-4xl md:text-5xl font-extrabold bg-gradient-to-r ${theme.titleGradient} bg-clip-text text-transparent z-10 max-w-3xl leading-tight`}
       >
         {resolvedInfo.title}
       </motion.h1>
@@ -235,6 +301,54 @@ export default function Maintenance({
         {resolvedInfo.description}
       </motion.p>
 
+      {isGlobalScope && activeConfig.currentIncidentReason && (
+        <div className="z-10 max-w-lg px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-gray-300">
+          <span className="text-teal-300 font-semibold">Catatan Insiden: </span>
+          <span>{activeConfig.currentIncidentReason}</span>
+        </div>
+      )}
+
+      {/* Checklist Tahapan Pengerjaan (Progress Steps) */}
+      {progressSteps.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.45, duration: 0.5 }}
+          className="z-10 w-full max-w-md bg-slate-900/75 border border-white/10 rounded-2xl p-4 text-left space-y-2 backdrop-blur-md"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+            Tahapan Pemeliharaan
+          </p>
+          <div className="space-y-1.5">
+            {progressSteps.map((step) => (
+              <div
+                key={step.id}
+                className="flex items-center gap-2.5 text-xs py-1 px-2 rounded-lg bg-white/[0.02]"
+              >
+                {step.status === "done" ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : step.status === "active" ? (
+                  <CircleDot className="w-4 h-4 text-amber-300 animate-pulse shrink-0" />
+                ) : (
+                  <Circle className="w-4 h-4 text-gray-500 shrink-0" />
+                )}
+                <span
+                  className={
+                    step.status === "done"
+                      ? "text-emerald-200 line-through decoration-emerald-500/40"
+                      : step.status === "active"
+                        ? "text-white font-semibold"
+                        : "text-gray-400"
+                  }
+                >
+                  {step.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </motion.div>
+      )}
+
       {/* Progress bar */}
       {activeConfig.showProgressBar && (
         <motion.div
@@ -245,7 +359,7 @@ export default function Maintenance({
         >
           <div className="w-full bg-gray-800/90 border border-white/10 rounded-full h-3 overflow-hidden shadow-inner">
             <div
-              className={`h-3 bg-gradient-to-r from-teal-400 via-cyan-400 to-blue-400 transition-all duration-700 ${
+              className={`h-3 bg-gradient-to-r ${theme.progressGradient} transition-all duration-700 ${
                 !hasTarget ? "animate-pulse" : ""
               }`}
               style={{ width: `${progress}%` }}
@@ -303,7 +417,7 @@ export default function Maintenance({
         {activeConfig.showHomeButton && isHomeOnline && !isPreview && (
           <Link
             to="/"
-            className="inline-flex items-center gap-2 px-6 py-3 bg-teal-500 hover:bg-teal-400 text-slate-950 transition-all rounded-xl font-bold shadow-lg shadow-teal-500/20"
+            className={`inline-flex items-center gap-2 px-6 py-3 transition-all rounded-xl font-bold shadow-lg ${theme.primaryBtnClass}`}
           >
             <Home className="w-4 h-4" />
             Kembali ke Beranda
@@ -321,15 +435,54 @@ export default function Maintenance({
           </button>
         )}
 
-        {activeConfig.contactEmail && (
+        {activeConfig.statusPageEnabled !== false && !isPreview && (
+          <Link
+            to={SYSTEM_STATUS_PATH}
+            className="inline-flex items-center gap-2 px-5 py-3 bg-white/5 hover:bg-white/10 border border-white/15 transition-all rounded-xl font-medium text-gray-200 text-sm"
+          >
+            <Activity className="w-4 h-4 text-teal-300" />
+            Status Layanan
+          </Link>
+        )}
+
+        {resolvedInfo.contactEmail && (
           <a
-            href={`mailto:${activeConfig.contactEmail}`}
+            href={`mailto:${resolvedInfo.contactEmail}`}
             className="inline-flex items-center gap-2 px-5 py-3 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-400/25 transition-all rounded-xl font-medium text-cyan-200 text-sm"
           >
             <Mail className="w-4 h-4" />
             Hubungi Admin
           </a>
         )}
+
+        {ctaLinks.map((cta) => {
+          const isInternal = cta.url.startsWith("/");
+          const btnClass =
+            cta.style === "accent"
+              ? "bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/35 text-cyan-100"
+              : "bg-white/5 hover:bg-white/10 border-white/15 text-gray-200";
+          return isInternal ? (
+            <Link
+              key={cta.id}
+              to={isPreview ? "#" : cta.url}
+              onClick={isPreview ? (e) => e.preventDefault() : undefined}
+              className={`inline-flex items-center gap-2 px-4 py-3 border transition-all rounded-xl font-medium text-sm ${btnClass}`}
+            >
+              <span>{cta.label}</span>
+            </Link>
+          ) : (
+            <a
+              key={cta.id}
+              href={cta.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`inline-flex items-center gap-2 px-4 py-3 border transition-all rounded-xl font-medium text-sm ${btnClass}`}
+            >
+              <span>{cta.label}</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          );
+        })}
 
         {onExitPreview && (
           <button
@@ -345,7 +498,7 @@ export default function Maintenance({
 
       {/* Catatan bawah (tanpa link admin agar halaman login/dashboard tetap tersembunyi) */}
       {resolvedInfo.footerNote && (
-        <p className="z-10 text-sm text-gray-400 italic mt-4 max-w-lg">
+        <p className="z-10 text-sm text-gray-400 italic mt-2 max-w-lg">
           {resolvedInfo.footerNote}
         </p>
       )}

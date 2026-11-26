@@ -46,6 +46,16 @@ import { getAuthorProfiles } from '../../pages/blog/services/authorProfileServic
 import { getCachedMessages } from '../../pages/live/utils/cacheManager.js';
 import { kknOverview, kknStats, kknOutputs, kknPillars } from '../../pages/akademik/sarjana/kkn/data/kknData.js';
 import { getLearnedBenchmarkKnowledge } from './benchmarkLearner.js';
+import {
+  setKnowledgeBaseBlogs,
+  getKnowledgeBaseBlogs,
+  setMaintenanceStatusData,
+  getMaintenanceStatusSnapshot,
+  setDiscussionRoomData,
+  getRuntimeDiscussionMessages,
+} from './kbRuntimeState.js';
+
+export { setKnowledgeBaseBlogs, setMaintenanceStatusData, setDiscussionRoomData };
 
 // Data Visi, Misi & Minat Bakat (dari halaman /visi dan src/data/visi/data.json)
 export const visiMisiData = {
@@ -121,24 +131,9 @@ export const sitePagesDirectory = [
   { path: "/contact", title: "Hubungi Penulis / Admin", category: "Kontak", desc: "Formulir interaktif untuk mengirimkan pesan, tawaran kolaborasi, atau feedback." }
 ];
 
-// Cache blogs dinamis dari Supabase
-let runtimeBlogs = [];
-export const setKnowledgeBaseBlogs = (blogs = []) => {
-  if (Array.isArray(blogs)) {
-    runtimeBlogs = blogs;
-  }
-};
-
-// Cache status Maintenance dinamis dari Supabase / MaintenanceContext
-let runtimeMaintenanceStatus = null;
-export const setMaintenanceStatusData = (snapshot = null) => {
-  if (snapshot && typeof snapshot === 'object') {
-    runtimeMaintenanceStatus = snapshot;
-  }
-};
-
 export const getDynamicMaintenanceData = () => {
   const base = maintenanceData || {};
+  const runtimeMaintenanceStatus = getMaintenanceStatusSnapshot();
   if (!runtimeMaintenanceStatus) return base;
   return {
     ...base,
@@ -146,15 +141,8 @@ export const getDynamicMaintenanceData = () => {
   };
 };
 
-// Cache room diskusi dinamis dari Live Room / Supabase
-let runtimeDiscussionMessages = [];
-export const setDiscussionRoomData = (messages = []) => {
-  if (Array.isArray(messages)) {
-    runtimeDiscussionMessages = messages;
-  }
-};
-
 export const getDiscussionRoomData = () => {
+  const runtimeDiscussionMessages = getRuntimeDiscussionMessages();
   if (runtimeDiscussionMessages.length > 0) return runtimeDiscussionMessages;
   try {
     const cachedUmum = getCachedMessages('umum');
@@ -251,7 +239,10 @@ export const getUnifiedKnowledgeBase = () => {
       metadata: languagesData?.metadata || {}
     },
     education: extractArray(educationData, 'courses'),
-    blogs: runtimeBlogs.length > 0 ? runtimeBlogs : extractArray(blogsData, 'blogs'),
+    blogs: (() => {
+      const runtimeBlogs = getKnowledgeBaseBlogs();
+      return runtimeBlogs.length > 0 ? runtimeBlogs : extractArray(blogsData, 'blogs');
+    })(),
     photos: extractArray(photosData, 'photos'),
     gallery: {
       items: galleryItems,

@@ -1,5 +1,21 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { getMediaRoute } from "../utils/routeHelpers";
+import { filterMediaItems } from "../utils/filterHelpers";
+
+function indexMediaItem(item, typeOverride) {
+  const type = typeOverride || item.type;
+  const tags = Array.isArray(item.tags) ? item.tags : [];
+  const ts = item.uploaded_at ? Date.parse(item.uploaded_at) : 0;
+  const searchParts = [item.title || "", item.desc || "", item.category || "", ...tags];
+
+  return {
+    ...item,
+    type,
+    _timestamp: Number.isNaN(ts) ? 0 : ts,
+    _searchText: searchParts.join("\0").toLowerCase(),
+    _tagSet: new Set(tags),
+  };
+}
 
 /**
  * 🔄 Adapter untuk menyinkronkan data dari Photography (/data/foto/photos.json)
@@ -10,7 +26,7 @@ export const adaptPhotoToGalleryItem = (photo) => {
     ...(photo.category ? [photo.category.toLowerCase()] : []),
     ...(photo.mood ? photo.mood.toLowerCase().split(/[,\s]+/).filter(Boolean) : []),
     "photography",
-    ...(photo.location ? photo.location.toLowerCase().split(/[,\s]+/).filter(Boolean) : [])
+    ...(photo.location ? photo.location.toLowerCase().split(/[,\s]+/).filter(Boolean) : []),
   ].filter(Boolean);
 
   return {
@@ -32,7 +48,7 @@ export const adaptPhotoToGalleryItem = (photo) => {
       bio: "Fotografer & Full Stack Developer 📸",
       social_links: {
         instagram: "https://instagram.com/saipul16_",
-      }
+      },
     },
     details: {
       camera: photo.camera || "Professional Camera",
@@ -47,15 +63,15 @@ export const adaptPhotoToGalleryItem = (photo) => {
         country: "Indonesia",
       },
       color_palette: photo.color_palette || [],
-      mood: photo.mood ? photo.mood.split(",").map(m => m.trim().toLowerCase()) : ["aesthetic"]
+      mood: photo.mood ? photo.mood.split(",").map((m) => m.trim().toLowerCase()) : ["aesthetic"],
     },
     engagement: {
-      views: 850 + (Number(photo.id) * 125),
-      likes: 120 + (Number(photo.id) * 18),
-      shares: 15 + (Number(photo.id) * 3),
-      comments: 6 + (Number(photo.id) * 2)
+      views: 850 + Number(photo.id) * 125,
+      likes: 120 + Number(photo.id) * 18,
+      shares: 15 + Number(photo.id) * 3,
+      comments: 6 + Number(photo.id) * 2,
     },
-    isFromPhotography: true
+    isFromPhotography: true,
   };
 };
 
@@ -65,7 +81,7 @@ export function useGalleryData() {
     images: [],
     videos: [],
     albums: [],
-    allMedia: []
+    allMedia: [],
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -84,44 +100,35 @@ export function useGalleryData() {
 
         if (!isMounted) return;
 
-        const shorts = (shortsRes.default || []).map((item) => ({
-          ...item,
-          type: "short",
-        }));
-        const rawImages = (imagesRes.default || []).map((item) => ({
-          ...item,
-          type: "image",
-        }));
-        
-        // 🔗 Sinkronisasi data otomatis dari halaman Photography dengan deduplikasi dan sortir tanggal
-        const adaptedPhotos = (photosRes.default || []).map(adaptPhotoToGalleryItem);
+        const shorts = (shortsRes.default || []).map((item) => indexMediaItem(item, "short"));
+        const rawImages = (imagesRes.default || []).map((item) => indexMediaItem(item, "image"));
+
+        // Sinkronisasi data dari halaman Photography dengan deduplikasi dan sortir numerik instan
+        const adaptedPhotos = (photosRes.default || []).map((p) =>
+          indexMediaItem(adaptPhotoToGalleryItem(p), "image")
+        );
         const combinedImages = [...adaptedPhotos, ...rawImages];
         const seenSrc = new Set();
         const images = [];
-        for (const img of combinedImages) {
+        for (let i = 0; i < combinedImages.length; i++) {
+          const img = combinedImages[i];
           const key = img.src || img.id;
           if (!seenSrc.has(key)) {
             seenSrc.add(key);
             images.push(img);
           }
         }
-        images.sort((a, b) => new Date(b.uploaded_at || 0) - new Date(a.uploaded_at || 0));
+        images.sort((a, b) => b._timestamp - a._timestamp);
 
-        const videos = (videosRes.default || []).map((item) => ({
-          ...item,
-          type: "video",
-        }));
-        const albums = (albumsRes.default || []).map((item) => ({
-          ...item,
-          type: "album",
-        }));
+        const videos = (videosRes.default || []).map((item) => indexMediaItem(item, "video"));
+        const albums = (albumsRes.default || []).map((item) => indexMediaItem(item, "album"));
 
         setDataState({
           shorts,
           images,
           videos,
           albums,
-          allMedia: [...shorts, ...images, ...videos, ...albums]
+          allMedia: [...shorts, ...images, ...videos, ...albums],
         });
       } catch (err) {
         if (!isMounted) return;
@@ -133,65 +140,51 @@ export function useGalleryData() {
     };
 
     loadAllMedia();
-    return () => { isMounted = false; };
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   const allTags = useMemo(() => {
-    return [
-      ...new Set(
-        dataState.allMedia
-          .flatMap((item) => item.tags || [])
-          .filter(Boolean)
-      ),
-    ];
+    const tagSet = new Set();
+    const list = dataState.allMedia;
+    for (let i = 0; i < list.length; i++) {
+      const tags = list[i].tags;
+      if (!tags) continue;
+      for (let j = 0; j < tags.length; j++) {
+        if (tags[j]) tagSet.add(tags[j]);
+      }
+    }
+    return Array.from(tagSet);
   }, [dataState.allMedia]);
 
-  // Provide internal suggestion helper for other components
-  const getInternalSuggestions = useCallback((searchTerm = "") => {
-    const term = (searchTerm || "").toLowerCase().trim();
-    if (!term) return [];
-    return dataState.allMedia
-      .filter((item) => {
-        return (
-          item.title?.toLowerCase().includes(term) ||
-          item.desc?.toLowerCase().includes(term) ||
-          item.category?.toLowerCase().includes(term) ||
-          (item.tags || []).some((t) => t.toLowerCase().includes(term))
-        );
-      })
-      .slice(0, 12)
-      .map((item) => ({
-        type: "internal",
-        id: item.id,
-        title: item.title || item.desc || `${item.type} ${item.id}`,
-        mediaType: item.type,
-        url: getMediaRoute(item.type, item.id),
-      }));
-  }, [dataState.allMedia]);
+  const getInternalSuggestions = useCallback(
+    (searchTerm = "") => {
+      const term = (searchTerm || "").toLowerCase().trim();
+      if (!term) return [];
+
+      const results = [];
+      const list = dataState.allMedia;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item._searchText.includes(term)) {
+          results.push({
+            type: "internal",
+            id: item.id,
+            title: item.title || item.desc || `${item.type} ${item.id}`,
+            mediaType: item.type,
+            url: getMediaRoute(item.type, item.id),
+          });
+          if (results.length >= 12) break;
+        }
+      }
+      return results;
+    },
+    [dataState.allMedia]
+  );
 
   const filterMedia = useCallback((items, searchTerm = "", tags = []) => {
-    let filtered = items;
-
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase().trim();
-      filtered = filtered.filter(
-        (item) =>
-          item.title?.toLowerCase().includes(term) ||
-          item.desc?.toLowerCase().includes(term) ||
-          item.category?.toLowerCase().includes(term) ||
-          item.tags?.some((tag) =>
-            tag.toLowerCase().includes(term)
-          )
-      );
-    }
-
-    if (tags && tags.length > 0) {
-      filtered = filtered.filter((item) =>
-        tags.some((tag) => item.tags?.includes(tag))
-      );
-    }
-
-    return filtered;
+    return filterMediaItems(items, searchTerm, tags);
   }, []);
 
   return {

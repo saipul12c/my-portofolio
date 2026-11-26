@@ -3,6 +3,7 @@ import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { FaInstagram, FaGithub, FaLinkedin, FaYoutube, FaRocket, FaEye, FaTimes } from "react-icons/fa";
+import { useMaintenance } from "../context/useMaintenance";
 
 // Multi-step loader states untuk launching sequence
 const launchingLoaderStates = [
@@ -129,7 +130,12 @@ const MultiStepLoader = ({ loadingStates, loading, duration = 2000 }) => {
 
 export default function LaunchingPage() {
   const navigate = useNavigate();
-  const LAUNCH_DATE = useMemo(() => new Date(import.meta.env.VITE_LAUNCH_DATE), []);
+  const { config: maintenanceConfig } = useMaintenance();
+  const dbLaunch = maintenanceConfig?.launchGuardConfig;
+  const LAUNCH_DATE = useMemo(() => {
+    const raw = dbLaunch?.enabled && dbLaunch?.launchDate ? dbLaunch.launchDate : import.meta.env.VITE_LAUNCH_DATE;
+    return raw ? new Date(raw) : new Date(Date.now() + 3600 * 1000);
+  }, [dbLaunch?.enabled, dbLaunch?.launchDate]);
   const [timeLeft, setTimeLeft] = useState({});
   const [ready, setReady] = useState(false);
   const [isVisible, setIsVisible] = useState(false);

@@ -7,7 +7,6 @@ import faqsData from "../../../../../data/helpbutton/faq/faqs.json";
 import commitmentsData from "../../../../../data/helpbutton/komit/commitments.json";
 import softSkillsData from "../../../../../data/skills/softskills.json";
 import { compileAuthorProfiles, findAuthorByName } from "../../../utils/authorUtils";
-import { findRelatedEntities } from "../../../../../utils/ai/knowledgeBase";
 import { recordAITopic, getCrossAgentGreeting } from "../../../../../utils/ai/sessionMemory";
 
 export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSearch }) {
@@ -43,11 +42,20 @@ export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSear
     setIsThinking(true);
     setVisible(true);
 
+    let cancelled = false;
+
     // Use a small delay to ensure the browser can render the "Thinking" state first
-    const timer = setTimeout(() => {
+    const timer = setTimeout(async () => {
       recordAITopic(searchTerm, 'BlogAI');
       const crossGreeting = getCrossAgentGreeting('BlogAI');
-      const relatedEntities = findRelatedEntities(searchTerm);
+      let relatedEntities = { keyword: searchTerm, hasMatches: false, projects: [], blogs: [], skills: [], certificates: [], testimonials: [], education: [], faq: [] };
+      try {
+        const { findRelatedEntities } = await import("../../../../../utils/ai/knowledgeBase");
+        relatedEntities = findRelatedEntities(searchTerm);
+      } catch {
+        // Ignore dynamic import errors and continue with empty relatedEntities
+      }
+      if (cancelled) return;
 
       // --- DATA SOURCE CONFIG ---
       // AI now strictly follows the filtered results. No silent local fallback to all articles.
@@ -369,7 +377,10 @@ export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSear
       setIsThinking(false);
     }, 100);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [searchTerm, filteredBlogs, allBlogs]);
 
   if (!aiAnalysis || !visible) return null;

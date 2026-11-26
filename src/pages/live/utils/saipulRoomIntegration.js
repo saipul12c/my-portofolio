@@ -3,8 +3,7 @@
  * Mendeteksi sebutan @Saipul / @ai dan menghasilkan respon pintar langsung di room.
  */
 
-import { getSmartReply } from '../../../components/helpbutton/chat/components/logic/utils/responseGenerator';
-import { getUnifiedKnowledgeBase, setDiscussionRoomData } from '../../../utils/ai/knowledgeBase';
+import { setDiscussionRoomData } from '../../../utils/ai/kbRuntimeState';
 import { extractKeywords } from '../../../utils/ai/nlpCore';
 
 export const isAiMentioned = (content) => {
@@ -23,7 +22,11 @@ export const generateAiRoomReply = async (userQuery, senderName = 'Teman') => {
   }
 
   try {
-    // Panggil mesin respon NLP Saipul dengan Knowledge Base terpadu 
+    // Panggil mesin respon NLP Saipul dengan Knowledge Base terpadu secara dinamis
+    const [{ getSmartReply }, { getUnifiedKnowledgeBase }] = await Promise.all([
+      import('../../../components/helpbutton/chat/components/logic/utils/responseGenerator'),
+      import('../../../utils/ai/knowledgeBase'),
+    ]);
     const kb = getUnifiedKnowledgeBase();
     const replyObj = getSmartReply(
       userQuery,

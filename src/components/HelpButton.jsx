@@ -96,14 +96,8 @@ export default function HelpButton() {
 
   // Dikontrol dinamis dari Dashboard Maintenance (tersambung ke database)
   const isMaintenance = Boolean(maintenanceConfig?.helpButtonMaintenance);
-
-  // Kontrol untuk mengaktifkan/menonaktifkan chatbot
-  // Ubah ke true untuk mengaktifkan, false untuk menonaktifkan
-  const isChatbotEnabled = true;
-
-  // Kontrol untuk mengaktifkan/menonaktifkan tombol Room Diskusi
-  // Ubah ke true ketika fitur sudah siap dirilis
-  const isRoomDiscussionEnabled = true;
+  const isChatbotEnabled = maintenanceConfig?.chatbotEnabled !== false;
+  const isRoomDiscussionEnabled = maintenanceConfig?.roomDiscussionEnabled !== false;
 
   const handleClick = () => {
     if (isMaintenance) {

@@ -20,6 +20,7 @@ import { checkRateLimit, recordSubmission, getRateLimitStatus } from "../utils/r
 import { formatDateForSheetDB } from "../utils/formatDate";
 import { executeRecaptcha, loadRecaptchaScript, validateRecaptchaTokenFormat } from "../utils/recaptcha";
 import { useRecaptcha } from "../../../context/useRecaptcha";
+import { useMaintenance } from "../../../context/useMaintenance";
 
 const ContactForm = memo(({ formAnim }) => {
   const [formData, setFormData] = useState({ 
@@ -38,6 +39,8 @@ const ContactForm = memo(({ formAnim }) => {
   const typingTimeoutRef = useRef(null);
   const validationTimeoutRef = useRef(null);
   const { showRecaptcha, hideRecaptcha } = useRecaptcha();
+  const { config: maintenanceConfig } = useMaintenance();
+  const isFormReadOnly = Boolean(maintenanceConfig?.readOnlyControls?.contactFormDisabled);
 
   const charCount = formData.message.length;
 
@@ -140,7 +143,14 @@ const ContactForm = memo(({ formAnim }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+
+    if (isFormReadOnly) {
+      toast.info("Formulir kontak sedang dalam mode baca-saja (maintenance).", {
+        position: "bottom-center",
+      });
+      return;
+    }
+
     // Check rate limit first
     const rateLimitCheck = checkRateLimit();
     if (!rateLimitCheck.allowed) {
@@ -262,6 +272,17 @@ const ContactForm = memo(({ formAnim }) => {
         transform: 'translateZ(0)',
       }}
     >
+      {isFormReadOnly && (
+        <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs flex items-start gap-2.5">
+          <Clock size={16} className="shrink-0 mt-0.5 text-amber-300" />
+          <div>
+            <p className="font-bold text-amber-100">Formulir Kontak Sementara Dinonaktifkan</p>
+            <p className="text-amber-200/80 mt-0.5">
+              Pengiriman pesan baru sedang dalam pemeliharaan (Mode Read-Only). Anda masih dapat menghubungi melalui daftar kontak atau media sosial yang tersedia.
+            </p>
+          </div>
+        </div>
+      )}
       {[
         { 
           label: "Nama Lengkap", 
@@ -408,9 +429,9 @@ const ContactForm = memo(({ formAnim }) => {
       {/* Submit Button - Fast CSS hover animation, zero JS animation loop overhead */}
       <button
         type="submit"
-        disabled={loading || (rateLimitStatus && rateLimitStatus.blocked) || (RECAPTCHA_SITE_KEY && !recaptchaLoaded)}
+        disabled={isFormReadOnly || loading || (rateLimitStatus && rateLimitStatus.blocked) || (RECAPTCHA_SITE_KEY && !recaptchaLoaded)}
         className={`w-full py-3.5 sm:py-4 rounded-xl font-bold text-white shadow-lg transition-all duration-200 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 hover:shadow-cyan-500/25 flex justify-center items-center gap-2 relative overflow-hidden group text-sm sm:text-base active:scale-[0.99] touch-manipulation ${
-          loading || (rateLimitStatus && rateLimitStatus.blocked) || (RECAPTCHA_SITE_KEY && !recaptchaLoaded) ? 'opacity-50 cursor-not-allowed' : ''
+          isFormReadOnly || loading || (rateLimitStatus && rateLimitStatus.blocked) || (RECAPTCHA_SITE_KEY && !recaptchaLoaded) ? 'opacity-50 cursor-not-allowed' : ''
         }`}
       >
         {/* Hardware-accelerated CSS shimmer on hover */}

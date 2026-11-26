@@ -18,6 +18,7 @@ import { getLatestVersionInfo } from "./docs/lib/versionUtils";
 import { useMaintenance } from "../../context/useMaintenance";
 import {
   MAINTENANCE_PAGE_CATALOG,
+  SYSTEM_STATUS_PATH,
   resolveRouteMaintenance,
 } from "../../config/maintenanceRoutes";
 
@@ -249,14 +250,15 @@ function HelpChatbotButton({ onOpenChat, enabled = true }) {
 
 // Komponen status maintenance ringkas (sejajar dengan VersionBadge)
 function MaintenanceStatusBadge() {
-  const { config, liveChatMaintenance } = useMaintenance();
+  const { config, scheduleState, liveChatMaintenance } = useMaintenance();
   const [showList, setShowList] = React.useState(false);
 
-  const pageOverrides = config?.pageOverrides || {};
+  const pageOverrides = scheduleState?.effectivePageOverrides || config?.pageOverrides || {};
   const activePages = MAINTENANCE_PAGE_CATALOG.filter((p) => pageOverrides[p.key] === true);
   const customActive = (config?.customPaths || []).filter((p) => pageOverrides[p] === true);
   const totalAffected = activePages.length + customActive.length;
-  const hasAny = Boolean(config?.globalEnabled || totalAffected > 0 || liveChatMaintenance);
+  const globalActive = Boolean(scheduleState?.effectiveGlobalEnabled);
+  const hasAny = Boolean(globalActive || totalAffected > 0 || liveChatMaintenance || config?.chatbotEnabled === false);
 
   return (
     <div className="mb-3 pb-3 border-b border-gray-700/40">
@@ -272,13 +274,15 @@ function MaintenanceStatusBadge() {
           <div className="min-w-0">
             <div className="text-[11px] text-gray-400">Status Layanan</div>
             <div className={`text-xs font-semibold truncate ${hasAny ? "text-amber-300" : "text-emerald-300"}`}>
-              {config?.globalEnabled
+              {globalActive
                 ? "Maintenance Global"
                 : totalAffected > 0
                   ? `${totalAffected} Halaman Maintenance`
                   : liveChatMaintenance
                     ? "Chat Diskusi Terkunci"
-                    : "Semua Halaman Online"}
+                    : config?.chatbotEnabled === false
+                      ? "Chatbot SaipulAI Nonaktif"
+                      : "Semua Halaman Online"}
             </div>
           </div>
         </div>
@@ -309,6 +313,15 @@ function MaintenanceStatusBadge() {
           ))}
           {liveChatMaintenance && (
             <div className="text-rose-300">• Chat Live Discussion dikunci sementara</div>
+          )}
+          {config?.statusPageEnabled !== false && (
+            <button
+              type="button"
+              onClick={() => window.location.assign(SYSTEM_STATUS_PATH)}
+              className="mt-1 text-[10px] text-teal-300 hover:underline cursor-pointer block"
+            >
+              Lihat Halaman Status Layanan →
+            </button>
           )}
         </div>
       )}

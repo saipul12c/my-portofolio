@@ -10,16 +10,22 @@ import {
   PowerOff,
   SlidersHorizontal,
   Eye,
+  ShieldCheck,
+  AlertTriangle,
+  CalendarClock,
 } from 'lucide-react';
 import {
   MAINTENANCE_CATEGORIES,
   MAINTENANCE_PAGE_CATALOG,
+  auditMaintenanceRouteCatalog,
+  isDynamicBypassPath,
   normalizeRoutePath,
 } from '../../../../config/maintenanceRoutes';
 import PageCustomizerModal from './PageCustomizerModal';
 
 export default function PagesControlTab({
   draftConfig,
+  scheduleState,
   saving,
   onTogglePage,
   onBulkTogglePages,
@@ -34,15 +40,24 @@ export default function PagesControlTab({
   const [customInput, setCustomInput] = useState('');
   const [customizingItem, setCustomizingItem] = useState(null);
 
-  const pageOverrides = useMemo(
+  const manualOverrides = useMemo(
     () => draftConfig.pageOverrides || {},
     [draftConfig.pageOverrides]
+  );
+  const effectiveOverrides = useMemo(
+    () => scheduleState?.effectivePageOverrides || manualOverrides,
+    [scheduleState?.effectivePageOverrides, manualOverrides]
   );
   const pageNotes = draftConfig.pageNotes || {};
   const pageConfigs = draftConfig.pageConfigs || {};
   const customPaths = useMemo(
     () => (Array.isArray(draftConfig.customPaths) ? draftConfig.customPaths : []),
     [draftConfig.customPaths]
+  );
+
+  const routeAudit = useMemo(
+    () => auditMaintenanceRouteCatalog(customPaths),
+    [customPaths]
   );
 
   const allEntries = useMemo(() => {
@@ -67,7 +82,7 @@ export default function PagesControlTab({
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allEntries.filter((item) => {
-      const isActive = Boolean(pageOverrides[item.key]);
+      const isActive = Boolean(effectiveOverrides[item.key]);
       if (selectedCategory !== 'Semua' && item.category !== selectedCategory) return false;
       if (statusFilter === 'maintenance' && !isActive) return false;
       if (statusFilter === 'online' && isActive) return false;
@@ -79,11 +94,11 @@ export default function PagesControlTab({
         (item.matchPaths || []).some((mp) => mp.toLowerCase().includes(q))
       );
     });
-  }, [allEntries, pageOverrides, search, selectedCategory, statusFilter]);
+  }, [allEntries, effectiveOverrides, search, selectedCategory, statusFilter]);
 
   const activeCount = useMemo(
-    () => allEntries.filter((e) => Boolean(pageOverrides[e.key])).length,
-    [allEntries, pageOverrides]
+    () => allEntries.filter((e) => Boolean(effectiveOverrides[e.key])).length,
+    [allEntries, effectiveOverrides]
   );
 
   const handleAddCustom = (e) => {
@@ -103,16 +118,21 @@ export default function PagesControlTab({
           cfg.title ||
           cfg.description ||
           cfg.footerNote ||
+          cfg.contactEmail ||
+          cfg.theme ||
+          cfg.iconName ||
           cfg.startedAt ||
           cfg.targetTime ||
-          (Array.isArray(cfg.messages) && cfg.messages.length > 0)
+          (Array.isArray(cfg.messages) && cfg.messages.length > 0) ||
+          (Array.isArray(cfg.progressSteps) && cfg.progressSteps.length > 0) ||
+          (Array.isArray(cfg.ctaLinks) && cfg.ctaLinks.length > 0)
       );
     return Boolean(hasCfg || pageNotes[key]);
   };
 
   return (
     <div className="space-y-6">
-      {draftConfig.globalEnabled && (
+      {scheduleState?.effectiveGlobalEnabled && (
         <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs flex items-center gap-3">
           <Wrench className="w-4 h-4 text-amber-400 shrink-0" />
           <span>
@@ -120,6 +140,44 @@ export default function PagesControlTab({
           </span>
         </div>
       )}
+
+      {/* Auto-Audit Cakupan Rute App.jsx */}
+      <div
+        className={`p-4 rounded-2xl border text-xs flex flex-wrap items-center justify-between gap-3 ${
+          routeAudit.uncoveredRoutes.length === 0
+            ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-100'
+            : 'bg-amber-500/10 border-amber-400/30 text-amber-100'
+        }`}
+      >
+        <div className="flex items-center gap-2.5">
+          {routeAudit.uncoveredRoutes.length === 0 ? (
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          )}
+          <span>
+            <strong>Audit Katalog Rute App.jsx:</strong> {routeAudit.coveredCount}/
+            {routeAudit.totalKnownRoutes} rute publik tercakup dalam{' '}
+            <code className="text-teal-300">MAINTENANCE_PAGE_CATALOG</code> / rute kustom.
+          </span>
+        </div>
+        {routeAudit.uncoveredRoutes.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {routeAudit.uncoveredRoutes.map((route) => (
+              <button
+                key={route}
+                type="button"
+                disabled={saving}
+                onClick={() => onAddCustomPath(route)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-200 font-mono cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                {route}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Filter & Bulk Actions */}
       <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-5 space-y-4">
@@ -209,7 +267,9 @@ export default function PagesControlTab({
       {/* Daftar Halaman */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {filteredEntries.map((item) => {
-          const isMaintenance = Boolean(pageOverrides[item.key]);
+          const isManualMaint = Boolean(manualOverrides[item.key]);
+          const isEffectiveMaint = Boolean(effectiveOverrides[item.key]);
+          const isFromWindow = !isManualMaint && isEffectiveMaint;
           const isCustomized = hasCustomOverride(item.key);
           const customCfg = pageConfigs[item.key];
           const previewTitle =
@@ -219,7 +279,7 @@ export default function PagesControlTab({
             <div
               key={item.key}
               className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${
-                isMaintenance
+                isEffectiveMaint
                   ? 'bg-amber-500/[0.06] border-amber-400/35'
                   : 'bg-slate-900/80 border-white/10 hover:border-white/20'
               }`}
@@ -240,6 +300,17 @@ export default function PagesControlTab({
                     >
                       {isCustomized ? 'Kustom Admin' : 'Info Unik Bawaan'}
                     </span>
+                    {isFromWindow && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
+                        <CalendarClock className="w-3 h-3" />
+                        Terjadwal Aktif
+                      </span>
+                    )}
+                    {isDynamicBypassPath(item.key, draftConfig) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                        Whitelist Global
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] font-mono text-teal-300/90 break-all">
                     {(item.matchPaths || [item.key]).join(' • ')}
@@ -254,24 +325,24 @@ export default function PagesControlTab({
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => onTogglePage(item.key, !isMaintenance)}
+                    onClick={() => onTogglePage(item.key, !isManualMaint)}
                     className={`relative w-12 h-7 rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                      isMaintenance ? 'bg-amber-500' : 'bg-emerald-600/70'
+                      isEffectiveMaint ? 'bg-amber-500' : 'bg-emerald-600/70'
                     }`}
                     aria-label={`Toggle maintenance untuk ${item.label}`}
                   >
                     <span
                       className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                        isMaintenance ? 'translate-x-5' : 'translate-x-0'
+                        isEffectiveMaint ? 'translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
                   <span
                     className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider ${
-                      isMaintenance ? 'text-amber-300' : 'text-emerald-300'
+                      isEffectiveMaint ? 'text-amber-300' : 'text-emerald-300'
                     }`}
                   >
-                    {isMaintenance ? (
+                    {isEffectiveMaint ? (
                       <>
                         <Wrench className="w-3 h-3" />
                         Maintenance

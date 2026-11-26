@@ -8,7 +8,19 @@ import {
   Trash2,
   Eye,
   Clock,
+  CheckCircle2,
+  CircleDot,
+  Circle,
+  ArrowUp,
+  ArrowDown,
+  Link2,
+  Wand2,
 } from 'lucide-react';
+import {
+  MAINTENANCE_ICON_OPTIONS,
+  MAINTENANCE_MESSAGE_TEMPLATES,
+  MAINTENANCE_THEMES,
+} from '../../../../config/maintenancePresets';
 
 function toLocalDateTimeInput(isoValue) {
   if (!isoValue) return '';
@@ -40,11 +52,18 @@ export default function PageCustomizerModal({
     title: '',
     description: '',
     footerNote: '',
+    contactEmail: '',
+    theme: '',
+    iconName: '',
     startedAt: '',
     targetTime: '',
     messages: [],
+    progressSteps: [],
+    ctaLinks: [],
   });
   const [newMsg, setNewMsg] = useState('');
+  const [newStepLabel, setNewStepLabel] = useState('');
+  const [newCta, setNewCta] = useState({ label: '', url: '', style: 'secondary' });
 
   useEffect(() => {
     if (!item) return;
@@ -53,9 +72,18 @@ export default function PageCustomizerModal({
       title: existingPageConfig?.title || '',
       description: existingPageConfig?.description || legacyNote || '',
       footerNote: existingPageConfig?.footerNote || '',
+      contactEmail: existingPageConfig?.contactEmail || '',
+      theme: existingPageConfig?.theme || '',
+      iconName: existingPageConfig?.iconName || '',
       startedAt: existingPageConfig?.startedAt || '',
       targetTime: existingPageConfig?.targetTime || '',
       messages: Array.isArray(existingPageConfig?.messages) ? [...existingPageConfig.messages] : [],
+      progressSteps: Array.isArray(existingPageConfig?.progressSteps)
+        ? [...existingPageConfig.progressSteps]
+        : [],
+      ctaLinks: Array.isArray(existingPageConfig?.ctaLinks)
+        ? [...existingPageConfig.ctaLinks]
+        : [],
     });
   }, [item, existingPageConfig, legacyNote]);
 
@@ -72,16 +100,61 @@ export default function PageCustomizerModal({
     }));
   };
 
+  const applyTemplateToPage = (tpl) => {
+    setForm((prev) => ({
+      ...prev,
+      theme: tpl.theme || prev.theme,
+      iconName: tpl.iconName || prev.iconName,
+      title: tpl.title || prev.title,
+      description: tpl.description || prev.description,
+      footerNote: tpl.footerNote || prev.footerNote,
+      messages: Array.isArray(tpl.messages) ? [...tpl.messages] : prev.messages,
+      progressSteps: Array.isArray(tpl.progressSteps)
+        ? tpl.progressSteps.map((s) => ({ ...s }))
+        : prev.progressSteps,
+    }));
+  };
+
   const handleResetToEmpty = () => {
     setForm({
       badge: '',
       title: '',
       description: '',
       footerNote: '',
+      contactEmail: '',
+      theme: '',
+      iconName: '',
       startedAt: '',
       targetTime: '',
       messages: [],
+      progressSteps: [],
+      ctaLinks: [],
     });
+  };
+
+  const moveFormItem = (field, index, direction) => {
+    setForm((prev) => {
+      const list = Array.isArray(prev[field]) ? [...prev[field]] : [];
+      const targetIdx = index + direction;
+      if (targetIdx < 0 || targetIdx >= list.length) return prev;
+      const [moved] = list.splice(index, 1);
+      list.splice(targetIdx, 0, moved);
+      return { ...prev, [field]: list };
+    });
+  };
+
+  const handleAddCta = () => {
+    const label = newCta.label.trim();
+    const url = newCta.url.trim();
+    if (!label || !url) return;
+    setForm((prev) => ({
+      ...prev,
+      ctaLinks: [
+        ...(prev.ctaLinks || []),
+        { id: `pcta-${Date.now()}`, label, url, style: newCta.style },
+      ],
+    }));
+    setNewCta({ label: '', url: '', style: 'secondary' });
   };
 
   const applyDurationPreset = (minutes) => {
@@ -99,6 +172,29 @@ export default function PageCustomizerModal({
     if (!cleaned) return;
     setForm((prev) => ({ ...prev, messages: [...prev.messages, cleaned] }));
     setNewMsg('');
+  };
+
+  const handleAddStep = () => {
+    const cleaned = newStepLabel.trim();
+    if (!cleaned) return;
+    setForm((prev) => ({
+      ...prev,
+      progressSteps: [
+        ...prev.progressSteps,
+        { id: `pstep-${Date.now()}`, label: cleaned, status: 'pending' },
+      ],
+    }));
+    setNewStepLabel('');
+  };
+
+  const cycleStepStatus = (idx) => {
+    const order = ['pending', 'active', 'done'];
+    setForm((prev) => ({
+      ...prev,
+      progressSteps: prev.progressSteps.map((s, i) =>
+        i === idx ? { ...s, status: order[(order.indexOf(s.status) + 1) % order.length] } : s
+      ),
+    }));
   };
 
   const handleSubmit = (e) => {
@@ -128,7 +224,7 @@ export default function PageCustomizerModal({
         <form onSubmit={handleSubmit} className="p-6 space-y-4 max-h-[78vh] overflow-y-auto">
           <div className="p-3.5 rounded-2xl bg-teal-500/10 border border-teal-400/25 text-xs text-teal-100 flex flex-wrap items-center justify-between gap-2">
             <span>
-              Kolom yang dikosongkan akan otomatis memakai <strong>info bawaan halaman ini</strong> ({defaults.badge || 'khusus halaman'}).
+              Kolom yang dikosongkan otomatis memakai <strong>info bawaan halaman ini</strong> ({defaults.badge || 'khusus halaman'}).
             </span>
             <div className="flex gap-2">
               <button
@@ -146,6 +242,25 @@ export default function PageCustomizerModal({
                 <RotateCcw className="w-3 h-3" />
                 Reset
               </button>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-indigo-500/10 border border-indigo-400/20 space-y-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-200">
+              <Wand2 className="w-3.5 h-3.5" />
+              Template Cepat Skenario (Isi Otomatis Halaman Ini):
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {MAINTENANCE_MESSAGE_TEMPLATES.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => applyTemplateToPage(tpl)}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950/70 hover:bg-indigo-500/20 border border-white/10 hover:border-indigo-400/40 text-[11px] text-gray-200 cursor-pointer"
+                >
+                  {tpl.label}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -174,6 +289,52 @@ export default function PageCustomizerModal({
                 placeholder={defaults.footerNote || 'Ikuti catatan footer global'}
                 className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-teal-400"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-gray-300 mb-1">
+                Email Kontak Khusus (Opsional)
+              </label>
+              <input
+                type="email"
+                value={form.contactEmail}
+                onChange={(e) => setForm((p) => ({ ...p, contactEmail: e.target.value }))}
+                placeholder="Ikuti email kontak global"
+                className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white placeholder-gray-500 focus:outline-none focus:border-teal-400"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">Tema</label>
+                <select
+                  value={form.theme}
+                  onChange={(e) => setForm((p) => ({ ...p, theme: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                >
+                  <option value="">Ikuti Global</option>
+                  {MAINTENANCE_THEMES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1">Ikon</label>
+                <select
+                  value={form.iconName}
+                  onChange={(e) => setForm((p) => ({ ...p, iconName: e.target.value }))}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                >
+                  <option value="">Ikuti Global</option>
+                  {MAINTENANCE_ICON_OPTIONS.map((ic) => (
+                    <option key={ic.id} value={ic.id}>
+                      {ic.id}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           </div>
 
@@ -262,6 +423,95 @@ export default function PageCustomizerModal({
             </div>
           </div>
 
+          {/* Checklist Tahapan Khusus Halaman */}
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-gray-300">
+              Checklist Tahapan Khusus Halaman ({form.progressSteps.length})
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newStepLabel}
+                onChange={(e) => setNewStepLabel(e.target.value)}
+                placeholder="Tambah langkah pengerjaan (klik ikon untuk ubah status)..."
+                className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white placeholder-gray-500"
+              />
+              <button
+                type="button"
+                onClick={handleAddStep}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/30 text-cyan-200 text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Step
+              </button>
+            </div>
+            {form.progressSteps.length > 0 && (
+              <div className="space-y-1.5">
+                {form.progressSteps.map((step, idx) => (
+                  <div key={step.id || idx} className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => cycleStepStatus(idx)}
+                      title="Klik untuk ganti status: Menunggu / Proses / Selesai"
+                      className="p-1.5 rounded-lg bg-slate-950 border border-white/10 cursor-pointer"
+                    >
+                      {step.status === 'done' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : step.status === 'active' ? (
+                        <CircleDot className="w-3.5 h-3.5 text-amber-300" />
+                      ) : (
+                        <Circle className="w-3.5 h-3.5 text-gray-400" />
+                      )}
+                    </button>
+                    <input
+                      type="text"
+                      value={step.label}
+                      onChange={(e) =>
+                        setForm((prev) => ({
+                          ...prev,
+                          progressSteps: prev.progressSteps.map((s, i) =>
+                            i === idx ? { ...s, label: e.target.value } : s
+                          ),
+                        }))
+                      }
+                      className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveFormItem('progressSteps', idx, -1)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 disabled:opacity-30 cursor-pointer"
+                      aria-label="Naikkan langkah"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === form.progressSteps.length - 1}
+                      onClick={() => moveFormItem('progressSteps', idx, 1)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 disabled:opacity-30 cursor-pointer"
+                      aria-label="Turunkan langkah"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          progressSteps: prev.progressSteps.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Pesan Status Berputar Khusus Halaman */}
           <div className="space-y-2.5">
             <label className="block text-xs font-medium text-gray-300">
@@ -302,6 +552,24 @@ export default function PageCustomizerModal({
                     />
                     <button
                       type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveFormItem('messages', idx, -1)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 disabled:opacity-30 cursor-pointer"
+                      aria-label="Naikkan pesan"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === form.messages.length - 1}
+                      onClick={() => moveFormItem('messages', idx, 1)}
+                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 disabled:opacity-30 cursor-pointer"
+                      aria-label="Turunkan pesan"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() =>
                         setForm((prev) => ({
                           ...prev,
@@ -311,6 +579,75 @@ export default function PageCustomizerModal({
                       className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Tombol CTA Alternatif Khusus Halaman */}
+          <div className="space-y-2.5">
+            <label className="block text-xs font-medium text-gray-300 flex items-center gap-1.5">
+              <Link2 className="w-3.5 h-3.5 text-blue-300" />
+              Tombol Tautan Alternatif / CTA Khusus Halaman ({form.ctaLinks.length})
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input
+                type="text"
+                value={newCta.label}
+                onChange={(e) => setNewCta((p) => ({ ...p, label: e.target.value }))}
+                placeholder="Label (mis: Portofolio)"
+                className="px-3 py-1.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+              />
+              <input
+                type="text"
+                value={newCta.url}
+                onChange={(e) => setNewCta((p) => ({ ...p, url: e.target.value }))}
+                placeholder="URL (/projects atau https://...)"
+                className="sm:col-span-2 px-3 py-1.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white font-mono"
+              />
+              <div className="flex gap-1.5">
+                <select
+                  value={newCta.style}
+                  onChange={(e) => setNewCta((p) => ({ ...p, style: e.target.value }))}
+                  className="flex-1 px-2 py-1.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                >
+                  <option value="secondary">Sekunder</option>
+                  <option value="accent">Aksen</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddCta}
+                  className="px-2.5 py-1.5 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 border border-blue-400/30 text-blue-200 text-xs cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            {form.ctaLinks.length > 0 && (
+              <div className="space-y-1.5">
+                {form.ctaLinks.map((cta, idx) => (
+                  <div
+                    key={cta.id || idx}
+                    className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs"
+                  >
+                    <div className="truncate">
+                      <span className="font-semibold text-white">{cta.label}</span>
+                      <span className="mx-1.5 text-gray-500">→</span>
+                      <span className="font-mono text-cyan-300">{cta.url}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          ctaLinks: prev.ctaLinks.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="p-1 rounded bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
                 ))}

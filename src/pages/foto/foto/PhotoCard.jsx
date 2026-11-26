@@ -1,62 +1,96 @@
-import { useState, useMemo, memo } from "react";
+import { useState, useMemo, useRef, useEffect, memo } from "react";
 import { Camera, MapPin } from "lucide-react";
+import { getThumbnailUrl, getThumbnailSrcSet, getImageDimensions } from "../utils/imageUrl";
 
-function PhotoCard({ photo, onClick, priority = false }) {
+function PhotoCard({ photo, onClick, onHover, priority = false, eager = false, viewMode = "grid" }) {
+  const thumbnailSrc = useMemo(() => getThumbnailUrl(photo.img), [photo.img]);
+  const thumbnailSrcSet = useMemo(() => getThumbnailSrcSet(photo.img), [photo.img]);
+  const dims = useMemo(() => getImageDimensions(photo.img), [photo.img]);
+
+  const [imgSrc, setImgSrc] = useState(thumbnailSrc);
+  const [useSrcSet, setUseSrcSet] = useState(Boolean(thumbnailSrcSet));
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
+  const fallbackTriedRef = useRef(false);
+  const imgRef = useRef(null);
 
-  // Optimasi resolusi thumbnail untuk grid (menghemat bandwidth dan GPU memory)
-  const thumbnailSrc = useMemo(() => {
-    if (!photo.img) return "";
-    if (photo.img.includes("images.unsplash.com")) {
-      return photo.img.replace(/w=\d+/, "w=600").replace(/q=\d+/, "q=75") + "&auto=format";
+  useEffect(() => {
+    fallbackTriedRef.current = false;
+    setImgSrc(thumbnailSrc);
+    setUseSrcSet(Boolean(thumbnailSrcSet));
+    setHasError(false);
+
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setIsLoaded(true);
+    } else {
+      setIsLoaded(false);
     }
-    return photo.img;
-  }, [photo.img]);
+  }, [thumbnailSrc, thumbnailSrcSet]);
 
-  // Progressive background color dari color_palette bawaan foto (Zero Layout Shift & instant visual)
   const placeholderStyle = useMemo(() => {
-    if (Array.isArray(photo.color_palette) && photo.color_palette.length > 0) {
-      const c1 = photo.color_palette[0];
-      const c2 = photo.color_palette[1] || photo.color_palette[0];
-      return {
-        background: `linear-gradient(135deg, ${c1}33, ${c2}22, #0f172a)`
-      };
+    const baseStyle =
+      Array.isArray(photo.color_palette) && photo.color_palette.length > 0
+        ? {
+            background: `linear-gradient(135deg, ${photo.color_palette[0]}33, ${(photo.color_palette[1] || photo.color_palette[0])}22, #0f172a)`,
+          }
+        : {
+            background: "linear-gradient(135deg, #1e293b, #0f172a)",
+          };
+
+    if (viewMode === "masonry") {
+      baseStyle.aspectRatio = dims ? `${dims.width} / ${dims.height}` : "4 / 3";
     }
-    return {
-      background: "linear-gradient(135deg, #1e293b, #0f172a)"
-    };
-  }, [photo.color_palette]);
+    return baseStyle;
+  }, [photo.color_palette, viewMode, dims]);
 
   const handleImageLoad = () => {
     setIsLoaded(true);
   };
 
   const handleImageError = () => {
+    if (!fallbackTriedRef.current && photo.img && imgSrc !== photo.img) {
+      fallbackTriedRef.current = true;
+      setUseSrcSet(false);
+      setImgSrc(photo.img);
+      return;
+    }
     setHasError(true);
     setIsLoaded(true);
   };
 
+  const cardStyle =
+    viewMode === "grid"
+      ? { contentVisibility: "auto", containIntrinsicSize: "auto 260px" }
+      : undefined;
+
   return (
     <div
       onClick={onClick}
-      className="relative overflow-hidden rounded-xl sm:rounded-2xl group shadow-xl bg-slate-900/90 border border-white/10 hover:border-cyan-400/60 transition-all duration-300 cursor-pointer hover:shadow-cyan-500/20 transform hover:-translate-y-1 hover:scale-[1.015] active:scale-[0.98]"
-      style={{ contentVisibility: "auto", containIntrinsicSize: "300px 225px" }}
+      onMouseEnter={onHover}
+      onFocus={onHover}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick?.();
+        }
+      }}
+      className="relative overflow-hidden rounded-xl sm:rounded-2xl group shadow-xl bg-slate-900/90 border border-white/10 hover:border-cyan-400/60 transition-[transform,border-color,box-shadow] duration-200 cursor-pointer hover:shadow-cyan-500/20 hover:-translate-y-1 hover:scale-[1.01] active:scale-[0.98]"
+      style={cardStyle}
     >
-      <div 
-        className="aspect-[4/3] overflow-hidden relative"
+      <div
+        className={`${viewMode === "grid" ? "aspect-[4/3]" : "w-full"} overflow-hidden relative`}
         style={placeholderStyle}
       >
-        {/* Progressive Palette & Shimmer Wave Loader */}
         {!isLoaded && !hasError && (
-          <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
-            {/* Shimmer light sweep */}
-            <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer pointer-events-none" />
-            <Camera className="w-10 h-10 text-cyan-400/30 animate-pulse relative z-10" />
+          <div className="absolute inset-0 flex items-center justify-center overflow-hidden pointer-events-none">
+            <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer" />
+            <Camera className="w-10 h-10 text-cyan-400/30 relative z-10" />
           </div>
         )}
 
-        {/* Error State */}
         {hasError && (
           <div className="absolute inset-0 bg-red-950/30 flex items-center justify-center">
             <div className="text-center">
@@ -66,29 +100,31 @@ function PhotoCard({ photo, onClick, priority = false }) {
           </div>
         )}
 
-        {/* Actual Image with Optimized Priority Loading */}
         <img
-          src={thumbnailSrc}
+          ref={imgRef}
+          src={imgSrc}
+          srcSet={useSrcSet ? thumbnailSrcSet : undefined}
+          sizes={useSrcSet ? "(max-width: 640px) 94vw, (max-width: 1024px) 47vw, 400px" : undefined}
+          width={dims?.width || 480}
+          height={dims?.height || 360}
           alt={photo.title}
           decoding="async"
-          loading={priority ? "eager" : "lazy"}
-          fetchpriority={priority ? "high" : "low"}
-          className={`w-full h-full object-cover transition-opacity duration-500 ease-out group-hover:scale-105 group-hover:rotate-0.5 ${
+          loading={priority || eager ? "eager" : "lazy"}
+          fetchPriority={priority ? "high" : eager ? "auto" : "low"}
+          className={`w-full h-full object-cover transition-[opacity,transform] duration-300 ease-out group-hover:scale-[1.03] ${
             isLoaded ? "opacity-100" : "opacity-0"
           }`}
           onLoad={handleImageLoad}
           onError={handleImageError}
         />
       </div>
-      
-      {/* Watermark */}
+
       <p className="absolute bottom-2 right-3 text-[10px] text-white/60 italic tracking-wide select-none z-10 pointer-events-none">
         © Syaiful Mukmin
       </p>
-      
-      {/* Hover Overlay with Enhanced Info (Responsive CSS Transition) */}
-      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-end p-4 pointer-events-none">
-        <div className="transform translate-y-2 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 transition-all duration-300 ease-out">
+
+      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex flex-col justify-end p-4 pointer-events-none">
+        <div className="transform translate-y-2 group-hover:translate-y-0 opacity-0 group-hover:opacity-100 transition-all duration-200 ease-out">
           <h3 className="text-sm sm:text-base font-semibold text-white mb-1 line-clamp-1">
             {photo.title}
           </h3>
@@ -97,8 +133,8 @@ function PhotoCard({ photo, onClick, priority = false }) {
               {photo.category}
             </span>
             {photo.location && (
-              <span className="flex items-center gap-1">
-                <MapPin size={12} className="text-cyan-400" />
+              <span className="flex items-center gap-1 min-w-0">
+                <MapPin size={12} className="text-cyan-400 flex-shrink-0" />
                 <span className="line-clamp-1">{photo.location}</span>
               </span>
             )}
@@ -106,7 +142,6 @@ function PhotoCard({ photo, onClick, priority = false }) {
         </div>
       </div>
 
-      {/* Corner Badge for New/Featured/Album */}
       <div className="absolute top-2 left-2 z-10 flex flex-col gap-1 pointer-events-none">
         {photo.isAlbum && (
           <div className="px-2 py-0.5 bg-pink-600/90 text-white text-[10px] font-bold rounded-full shadow-lg border border-pink-400/60">
@@ -119,7 +154,7 @@ function PhotoCard({ photo, onClick, priority = false }) {
           </div>
         )}
         {photo.featured && !photo.isAlbum && (
-          <div className="px-2 py-1 bg-gradient-to-r from-yellow-400 to-orange-400 text-black text-[10px] font-bold rounded-full shadow-lg animate-pulse">
+          <div className="px-2 py-1 bg-gradient-to-r from-yellow-400 to-orange-400 text-black text-[10px] font-bold rounded-full shadow-lg">
             ✨ Featured
           </div>
         )}

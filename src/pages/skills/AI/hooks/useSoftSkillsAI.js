@@ -13,7 +13,6 @@ fetchAllPosts().then((posts) => {
 }).catch(() => { });
 import faqsData from '../../../../data/helpbutton/faq/faqs.json';
 import commitmentsData from '../../../../data/helpbutton/komit/commitments.json';
-import { findRelatedEntities } from '../../../../utils/ai/knowledgeBase';
 import { recordAITopic, getCrossAgentGreeting } from '../../../../utils/ai/sessionMemory';
 
 const sentimentAnalyzer = new Sentiment();
@@ -544,12 +543,19 @@ export function useSoftSkillsAI(skills = []) {
     if (!text.trim()) return;
     recordAITopic(text, 'SoftSkillsAI');
     const crossGreeting = getCrossAgentGreeting('SoftSkillsAI');
-    const relatedEntities = findRelatedEntities(text);
 
     setMessages(prev => [...prev, { id: `user-${Date.now()}`, from: 'user', text, timestamp: new Date().toISOString() }]);
     setIsTyping(true);
 
-    setTimeout(() => {
+    setTimeout(async () => {
+      let relatedEntities = null;
+      try {
+        const { findRelatedEntities } = await import('../../../../utils/ai/knowledgeBase');
+        relatedEntities = findRelatedEntities(text);
+      } catch {
+        relatedEntities = null;
+      }
+
       let replyText = getResponse(text);
       if (crossGreeting) {
         replyText = `${crossGreeting}\n\n${replyText}`;

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
 import {
@@ -19,28 +19,64 @@ import {
   Monitor,
   Smartphone,
   Power,
+  CalendarClock,
+  KeyRound,
+  Bot,
+  Lock,
+  Play,
+  Activity,
+  Sparkles,
+  Users,
+  Megaphone,
+  Rocket,
+  Plus,
+  Trash2,
+  BellRing,
+  Radio,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { useMaintenance } from '../../../context/useMaintenance';
 import {
   MAINTENANCE_ADMIN_LOGIN_PATH,
   MAINTENANCE_PAGE_CATALOG,
+  SYSTEM_STATUS_PATH,
 } from '../../../config/maintenanceRoutes';
+import { MAINTENANCE_PLAYBOOKS } from '../../../config/maintenancePresets';
 import {
+  DEFAULT_WEBHOOK_CONFIG,
   fetchMaintenanceLogs,
+  fetchMaintenanceWebhookConfig,
   normalizeMaintenanceConfig,
+  pruneMaintenanceLogs,
+  rollbackMaintenanceFromSnapshot,
   saveLiveChatMaintenance,
   saveMaintenanceConfig,
+  saveMaintenanceWebhookConfig,
+  sendMaintenanceWebhookNotification,
 } from '../../../services/maintenanceService';
-import Maintenance from '../../errors/Maintenance';
 import PagesControlTab from './components/PagesControlTab';
 import AppearanceTab from './components/AppearanceTab';
 import LogsDatabaseTab from './components/LogsDatabaseTab';
+import ScheduleAnnouncementTab from './components/ScheduleAnnouncementTab';
+import AccessBypassTab from './components/AccessBypassTab';
+import ConfirmActionModal from './components/ConfirmActionModal';
+import NotificationPreviewPanel from './components/NotificationPreviewPanel';
+
+const Maintenance = lazy(() => import('../../errors/Maintenance'));
+
+function stableStringify(obj) {
+  if (obj === null || typeof obj !== 'object') return JSON.stringify(obj);
+  if (Array.isArray(obj)) return `[${obj.map(stableStringify).join(',')}]`;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(',')}}`;
+}
 
 const TABS = [
   { id: 'overview', label: 'Kontrol Global', icon: Globe },
   { id: 'pages', label: 'Per Halaman', icon: Layers },
-  { id: 'appearance', label: 'Tampilan & Pesan Global', icon: Palette },
+  { id: 'schedule', label: 'Jadwal & Pengumuman', icon: CalendarClock },
+  { id: 'access', label: 'Akses & Bypass', icon: KeyRound },
+  { id: 'appearance', label: 'Tampilan & Pesan', icon: Palette },
   { id: 'preview', label: 'Live Preview', icon: Eye },
   { id: 'database', label: 'Database & Riwayat', icon: Database },
 ];
@@ -49,89 +85,306 @@ export default function MaintenanceDashboard({ adminUser }) {
   const navigate = useNavigate();
   const {
     config,
+    scheduleState,
     liveChatMaintenance,
     syncSource,
     realtimeStatus,
     lastSyncedAt,
+    liveVisitors,
     refreshMaintenance,
+    setPreviewMode,
   } = useMaintenance();
 
   const [activeTab, setActiveTab] = useState('overview');
   const [draftConfig, setDraftConfig] = useState(() => normalizeMaintenanceConfig(config));
+  const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState(null);
+
+  // Webhook privat
+  const [webhookConfig, setWebhookConfig] = useState(DEFAULT_WEBHOOK_CONFIG);
+  const [webhookSource, setWebhookSource] = useState('local');
+  const [webhookTableMissing, setWebhookTableMissing] = useState(false);
+
+  // Custom Playbook Builder
+  const [showPlaybookForm, setShowPlaybookForm] = useState(false);
+  const [newPlaybook, setNewPlaybook] = useState({
+    label: '',
+    badge: 'Kustom',
+    description: '',
+    severity: 'info',
+  });
+
+  // Logs & pagination
   const [logs, setLogs] = useState([]);
+  const [logsLimit, setLogsLimit] = useState(50);
+  const [hasMoreLogs, setHasMoreLogs] = useState(false);
   const [logsTableMissing, setLogsTableMissing] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(false);
 
   // Preview states
+  const [previewModeType, setPreviewModeType] = useState('screen'); // 'screen' | 'notification'
   const [previewRouteKey, setPreviewRouteKey] = useState('__global__');
   const [previewPageOverride, setPreviewPageOverride] = useState(null);
   const [previewViewport, setPreviewViewport] = useState('desktop');
+  const [previewSimulateExpired, setPreviewSimulateExpired] = useState(false);
 
+  // Confirmation modal state
+  const [confirmModal, setConfirmModal] = useState({
+    open: false,
+    title: '',
+    message: '',
+    details: [],
+    severity: 'warning',
+    confirmLabel: 'Ya, Lanjutkan',
+    cancelLabel: 'Batal',
+    requireKeyword: '',
+    reasonConfig: null,
+    action: null,
+  });
+
+  const normalizedLiveConfig = useMemo(() => normalizeMaintenanceConfig(config), [config]);
+  const prevLiveSerializedRef = useRef(stableStringify(normalizedLiveConfig));
+  const draftSerialized = useMemo(() => stableStringify(draftConfig), [draftConfig]);
+  const liveSerialized = useMemo(() => stableStringify(normalizedLiveConfig), [normalizedLiveConfig]);
+  const isDirty = draftSerialized !== liveSerialized;
+
+  // Lindungi draftConfig agar tidak tertimpa oleh polling 60s / realtime saat admin sedang mengetik
   useEffect(() => {
-    setDraftConfig(normalizeMaintenanceConfig(config));
-  }, [config]);
+    const prevLive = prevLiveSerializedRef.current;
+    if (liveSerialized === prevLive) return;
+
+    if (draftSerialized === prevLive) {
+      setDraftConfig(normalizedLiveConfig);
+      setRemoteUpdatePending(false);
+    } else {
+      setRemoteUpdatePending(true);
+    }
+    prevLiveSerializedRef.current = liveSerialized;
+  }, [liveSerialized, draftSerialized, normalizedLiveConfig]);
 
   const showToast = useCallback((type, message) => {
     setToast({ type, message });
     setTimeout(() => {
       setToast(null);
-    }, 4000);
+    }, 4500);
   }, []);
 
-  const loadLogs = useCallback(async () => {
+  const loadLogs = useCallback(async (limitOverride = logsLimit) => {
     setLoadingLogs(true);
-    const res = await fetchMaintenanceLogs(30);
+    const res = await fetchMaintenanceLogs(limitOverride, 0);
     setLogs(res.logs || []);
+    setHasMoreLogs(Boolean(res.hasMore));
     setLogsTableMissing(Boolean(res.tableMissing));
     setLoadingLogs(false);
-  }, []);
+  }, [logsLimit]);
 
   useEffect(() => {
     loadLogs();
   }, [loadLogs]);
 
+  useEffect(() => {
+    let active = true;
+    fetchMaintenanceWebhookConfig().then((res) => {
+      if (!active) return;
+      setWebhookConfig(res.config);
+      setWebhookSource(res.source);
+      setWebhookTableMissing(Boolean(res.tableMissing));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectiveOverrides = useMemo(
+    () => scheduleState?.effectivePageOverrides || draftConfig.pageOverrides || {},
+    [scheduleState?.effectivePageOverrides, draftConfig.pageOverrides]
+  );
   const activePageKeys = useMemo(
     () =>
-      Object.entries(draftConfig.pageOverrides || {})
+      Object.entries(effectiveOverrides)
         .filter(([, enabled]) => enabled === true)
         .map(([key]) => key),
-    [draftConfig.pageOverrides]
+    [effectiveOverrides]
   );
 
-  const commitConfig = async (nextConfig, meta, successMessage) => {
-    setSaving(true);
-    try {
-      const saved = await saveMaintenanceConfig(nextConfig, meta);
-      setDraftConfig(saved);
-      await refreshMaintenance();
-      await loadLogs();
-      showToast('success', successMessage || 'Perubahan disimpan & disinkronkan ke database.');
-      return true;
-    } catch (err) {
-      showToast('error', err?.message || 'Gagal menyimpan perubahan ke database.');
-      return false;
-    } finally {
-      setSaving(false);
-    }
+  const triggerWebhook = useCallback(
+    async (eventCategory, payload) => {
+      if (!webhookConfig?.enabled || !webhookConfig?.url) return;
+      if (eventCategory === 'global' && webhookConfig.notifyOnGlobal === false) return;
+      if (eventCategory === 'panic' && webhookConfig.notifyOnPanic === false) return;
+      if (eventCategory === 'recovery' && webhookConfig.notifyOnRecovery === false) return;
+      if (eventCategory === 'schedule' && webhookConfig.notifyOnSchedule === false) return;
+
+      const res = await sendMaintenanceWebhookNotification(webhookConfig, {
+        ...payload,
+        admin: adminUser?.nama || adminUser?.email || 'Admin',
+      });
+      if (!res.skipped) {
+        const nextWh = {
+          ...webhookConfig,
+          lastSentAt: new Date().toISOString(),
+          lastStatus: res.sent ? `OK (${res.status})` : `Gagal: ${res.error}`,
+        };
+        setWebhookConfig(nextWh);
+        saveMaintenanceWebhookConfig(nextWh).catch(() => {});
+      }
+    },
+    [webhookConfig, adminUser]
+  );
+
+  const commitConfig = useCallback(
+    async (nextConfig, meta, successMessage) => {
+      setSaving(true);
+      try {
+        const saved = await saveMaintenanceConfig(nextConfig, meta);
+        prevLiveSerializedRef.current = stableStringify(saved);
+        setDraftConfig(saved);
+        setRemoteUpdatePending(false);
+        await refreshMaintenance();
+        await loadLogs();
+        showToast('success', successMessage || 'Perubahan disimpan & disinkronkan ke database.');
+        return true;
+      } catch (err) {
+        showToast('error', err?.message || 'Gagal menyimpan perubahan ke database.');
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [refreshMaintenance, loadLogs, showToast]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (isDirty && (activeTab === 'appearance' || activeTab === 'schedule' || activeTab === 'access')) {
+          e.preventDefault();
+          commitConfig(
+            draftConfig,
+            { action: `SHORTCUT_SAVE_${activeTab.toUpperCase()}`, scope: activeTab },
+            'Perubahan draft berhasil disimpan (Ctrl+S).'
+          );
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isDirty, activeTab, draftConfig, commitConfig]);
+
+  const openConfirm = (options) => {
+    setConfirmModal({
+      open: true,
+      title: options.title || 'Konfirmasi Tindakan',
+      message: options.message || '',
+      details: options.details || [],
+      severity: options.severity || 'warning',
+      confirmLabel: options.confirmLabel || 'Ya, Lanjutkan',
+      cancelLabel: options.cancelLabel || 'Batal',
+      requireKeyword: options.requireKeyword || '',
+      reasonConfig: options.reasonConfig || null,
+      action: options.onConfirm,
+    });
+  };
+
+  const closeConfirm = () => {
+    if (saving) return;
+    setConfirmModal((prev) => ({ ...prev, open: false, action: null, reasonConfig: null }));
+  };
+
+  const executeConfirm = async (reasonText = '') => {
+    if (typeof confirmModal.action !== 'function') return;
+    await confirmModal.action(reasonText);
+    setConfirmModal((prev) => ({ ...prev, open: false, action: null, reasonConfig: null }));
+  };
+
+  const buildArchivedIncidentPatch = (baseCfg, noteText = '') => {
+    const nowIso = new Date().toISOString();
+    const hadIncident = Boolean(baseCfg.globalEnabled || baseCfg.currentIncidentReason);
+    const nextHistory = hadIncident
+      ? [
+          {
+            id: `inc-${Date.now()}`,
+            title: baseCfg.title || 'Pemeliharaan Sistem',
+            reason: noteText || baseCfg.currentIncidentReason || 'Pemeliharaan selesai & layanan pulih.',
+            scope: baseCfg.globalEnabled ? 'global' : 'pages',
+            startedAt: baseCfg.startedAt || baseCfg.updatedAt || nowIso,
+            resolvedAt: nowIso,
+            actor: adminUser?.nama || adminUser?.email || 'Admin',
+          },
+          ...(baseCfg.incidentHistory || []),
+        ].slice(0, 30)
+      : baseCfg.incidentHistory || [];
+
+    return {
+      currentIncidentReason: '',
+      incidentHistory: nextHistory,
+    };
   };
 
   const handleToggleGlobal = () => {
     const nextEnabled = !draftConfig.globalEnabled;
     const nowIso = new Date().toISOString();
-    const nextConfig = {
-      ...draftConfig,
-      globalEnabled: nextEnabled,
-      startedAt: nextEnabled ? draftConfig.startedAt || nowIso : draftConfig.startedAt,
-    };
-    commitConfig(
-      nextConfig,
-      { action: nextEnabled ? 'ENABLE_GLOBAL' : 'DISABLE_GLOBAL', scope: 'global' },
-      nextEnabled
-        ? 'Mode Maintenance Global AKTIF di seluruh halaman.'
-        : 'Mode Maintenance Global DIMATIKAN. Situs kembali normal.'
-    );
+    openConfirm({
+      title: nextEnabled ? 'Aktifkan Maintenance Global?' : 'Matikan Maintenance Global?',
+      message: nextEnabled
+        ? 'Seluruh halaman publik website akan langsung dialihkan ke layar Maintenance secara real-time.'
+        : 'Seluruh halaman publik akan kembali online (kecuali yang masih aktif di tab Per Halaman).',
+      severity: nextEnabled ? 'warning' : 'success',
+      confirmLabel: nextEnabled ? 'Aktifkan Maintenance Global' : 'Online-kan Situs Sekarang',
+      details: nextEnabled
+        ? [
+            'Rute admin (/internal/ctrl-m9x) dan bypass tetap dapat diakses.',
+            `Admin Bypass saat ini: ${draftConfig.allowAdminBypass ? 'Aktif' : 'Nonaktif'}.`,
+          ]
+        : ['Pengunjung aktif akan menerima notifikasi pemulihan otomatis.'],
+      reasonConfig: nextEnabled
+        ? {
+            label: 'Alasan / Catatan Insiden (Opsional — tampil di log & /status)',
+            placeholder: 'Contoh: Upgrade skema database Supabase & migrasi indeks...',
+          }
+        : {
+            label: 'Ringkasan Penyelesaian (Opsional — dicatat ke Riwayat Insiden /status)',
+            placeholder: 'Contoh: Migrasi selesai, semua API berjalan normal.',
+          },
+      onConfirm: async (reasonText = '') => {
+        const recoveryPatch = !nextEnabled
+          ? buildArchivedIncidentPatch(draftConfig, reasonText)
+          : { currentIncidentReason: reasonText || '' };
+
+        const nextConfig = {
+          ...draftConfig,
+          ...recoveryPatch,
+          globalEnabled: nextEnabled,
+          startedAt: nextEnabled ? draftConfig.startedAt || nowIso : draftConfig.startedAt,
+        };
+        const ok = await commitConfig(
+          nextConfig,
+          {
+            action: nextEnabled ? 'ENABLE_GLOBAL' : 'DISABLE_GLOBAL',
+            scope: 'global',
+            details: reasonText ? { reason: reasonText } : {},
+          },
+          nextEnabled
+            ? 'Mode Maintenance Global AKTIF di seluruh halaman.'
+            : 'Mode Maintenance Global DIMATIKAN. Situs kembali normal.'
+        );
+        if (ok) {
+          triggerWebhook(nextEnabled ? 'global' : 'recovery', {
+            action: nextEnabled ? 'ENABLE_GLOBAL' : 'DISABLE_GLOBAL',
+            scope: 'global',
+            severity: nextEnabled ? 'warning' : 'success',
+            title: nextEnabled
+              ? '🛠️ Maintenance Global Diaktifkan'
+              : '✅ Website Kembali Online',
+            description: nextEnabled
+              ? 'Seluruh rute publik dialihkan ke layar Maintenance.'
+              : 'Mode Maintenance Global telah dimatikan.',
+            reason: reasonText,
+          });
+        }
+      },
+    });
   };
 
   const handleToggleBooleanOption = (field, label, actionName) => {
@@ -141,6 +394,23 @@ export default function MaintenanceDashboard({ adminUser }) {
       nextConfig,
       { action: actionName, scope: 'setting', details: { [field]: nextVal } },
       `${label} ${nextVal ? 'diaktifkan' : 'dinonaktifkan'}.`
+    );
+  };
+
+  const handleToggleReadOnly = (key, label) => {
+    const current = Boolean(draftConfig.readOnlyControls?.[key]);
+    const nextVal = !current;
+    const nextConfig = {
+      ...draftConfig,
+      readOnlyControls: {
+        ...(draftConfig.readOnlyControls || {}),
+        [key]: nextVal,
+      },
+    };
+    commitConfig(
+      nextConfig,
+      { action: 'TOGGLE_READ_ONLY', scope: key, details: { [key]: nextVal } },
+      `Mode Read-Only ${label} ${nextVal ? 'diaktifkan' : 'dinonaktifkan'}.`
     );
   };
 
@@ -164,6 +434,131 @@ export default function MaintenanceDashboard({ adminUser }) {
     }
   };
 
+  const handleApplyPlaybook = (playbook) => {
+    const runPlaybook = async (reasonText = '') => {
+      const patch = playbook.patch || {};
+      const extraIncident =
+        playbook.id === 'restore_all_online'
+          ? buildArchivedIncidentPatch(draftConfig, reasonText)
+          : reasonText
+            ? { currentIncidentReason: reasonText }
+            : {};
+
+      const nextConfig = normalizeMaintenanceConfig({
+        ...draftConfig,
+        ...patch,
+        ...extraIncident,
+        readOnlyControls: {
+          ...(draftConfig.readOnlyControls || {}),
+          ...(patch.readOnlyControls || {}),
+        },
+      });
+      const ok = await commitConfig(
+        nextConfig,
+        {
+          action: 'APPLY_PLAYBOOK',
+          scope: playbook.id,
+          details: { label: playbook.label, ...(reasonText ? { reason: reasonText } : {}) },
+        },
+        `Playbook "${playbook.label}" berhasil diterapkan.`
+      );
+      if (typeof playbook.liveChatMaintenance === 'boolean' && playbook.liveChatMaintenance !== liveChatMaintenance) {
+        await saveLiveChatMaintenance(playbook.liveChatMaintenance).catch(() => {});
+        await refreshMaintenance();
+      }
+      if (ok) {
+        const evKind =
+          playbook.id === 'panic_lockdown'
+            ? 'panic'
+            : playbook.id === 'restore_all_online'
+              ? 'recovery'
+              : 'schedule';
+        triggerWebhook(evKind, {
+          action: `PLAYBOOK:${playbook.id}`,
+          scope: playbook.id,
+          severity: playbook.severity || 'info',
+          title: `Playbook Diterapkan: ${playbook.label}`,
+          description: playbook.description,
+          reason: reasonText,
+          activePages: Object.entries(nextConfig.pageOverrides || {})
+            .filter(([, v]) => v)
+            .map(([k]) => k),
+        });
+      }
+    };
+
+    if (playbook.requiresConfirm) {
+      openConfirm({
+        title: `Terapkan Playbook: ${playbook.label}?`,
+        message: playbook.description,
+        severity: playbook.severity === 'danger' ? 'danger' : playbook.severity === 'success' ? 'success' : 'warning',
+        confirmLabel: 'Terapkan Playbook',
+        requireKeyword: playbook.severity === 'danger' ? 'DARURAT' : '',
+        reasonConfig:
+          playbook.id === 'panic_lockdown' || playbook.id === 'restore_all_online'
+            ? {
+                label:
+                  playbook.id === 'panic_lockdown'
+                    ? 'Alasan Insiden Darurat (Opsional)'
+                    : 'Catatan Penyelesaian Insiden (Opsional)',
+                placeholder: 'Tulis catatan singkat insiden...',
+              }
+            : null,
+        onConfirm: runPlaybook,
+      });
+    } else {
+      runPlaybook('');
+    }
+  };
+
+  const handleSaveCustomPlaybook = (e) => {
+    e.preventDefault();
+    if (!newPlaybook.label.trim()) return;
+    const customEntry = {
+      id: `custom-pb-${Date.now()}`,
+      label: newPlaybook.label.trim(),
+      badge: newPlaybook.badge.trim() || 'Kustom',
+      description:
+        newPlaybook.description.trim() ||
+        `Snapshot kondisi: ${activePageKeys.length} halaman, Global=${draftConfig.globalEnabled ? 'ON' : 'OFF'}.`,
+      severity: newPlaybook.severity || 'info',
+      requiresConfirm: true,
+      liveChatMaintenance: Boolean(liveChatMaintenance),
+      patch: {
+        globalEnabled: Boolean(draftConfig.globalEnabled),
+        pageOverrides: { ...(draftConfig.pageOverrides || {}) },
+        helpButtonMaintenance: Boolean(draftConfig.helpButtonMaintenance),
+        chatbotEnabled: draftConfig.chatbotEnabled !== false,
+        roomDiscussionEnabled: draftConfig.roomDiscussionEnabled !== false,
+        readOnlyControls: { ...(draftConfig.readOnlyControls || {}) },
+        theme: draftConfig.theme || 'teal',
+        iconName: draftConfig.iconName || 'Wrench',
+      },
+      createdAt: new Date().toISOString(),
+      createdBy: adminUser?.nama || adminUser?.email || 'Admin',
+    };
+
+    commitConfig(
+      {
+        ...draftConfig,
+        customPlaybooks: [customEntry, ...(draftConfig.customPlaybooks || [])],
+      },
+      { action: 'CREATE_CUSTOM_PLAYBOOK', scope: customEntry.label },
+      `Playbook kustom "${customEntry.label}" disimpan.`
+    );
+    setNewPlaybook({ label: '', badge: 'Kustom', description: '', severity: 'info' });
+    setShowPlaybookForm(false);
+  };
+
+  const handleDeleteCustomPlaybook = (pbId) => {
+    const nextList = (draftConfig.customPlaybooks || []).filter((p) => p.id !== pbId);
+    commitConfig(
+      { ...draftConfig, customPlaybooks: nextList },
+      { action: 'DELETE_CUSTOM_PLAYBOOK', scope: pbId },
+      'Playbook kustom dihapus.'
+    );
+  };
+
   const handleTogglePage = (key, enabled) => {
     const nextOverrides = { ...(draftConfig.pageOverrides || {}), [key]: enabled };
     if (!enabled) delete nextOverrides[key];
@@ -180,21 +575,35 @@ export default function MaintenanceDashboard({ adminUser }) {
   };
 
   const handleBulkTogglePages = (keys, enabled) => {
-    const nextOverrides = { ...(draftConfig.pageOverrides || {}) };
-    keys.forEach((key) => {
-      if (enabled) nextOverrides[key] = true;
-      else delete nextOverrides[key];
-    });
-    const nextConfig = { ...draftConfig, pageOverrides: nextOverrides };
-    commitConfig(
-      nextConfig,
-      {
-        action: enabled ? 'BULK_ENABLE_PAGES' : 'BULK_DISABLE_PAGES',
-        scope: 'pages',
-        details: { count: keys.length, enabled },
-      },
-      `${keys.length} halaman berhasil diubah ke ${enabled ? 'Maintenance' : 'Online'}.`
-    );
+    const runBulk = async () => {
+      const nextOverrides = { ...(draftConfig.pageOverrides || {}) };
+      keys.forEach((key) => {
+        if (enabled) nextOverrides[key] = true;
+        else delete nextOverrides[key];
+      });
+      const nextConfig = { ...draftConfig, pageOverrides: nextOverrides };
+      await commitConfig(
+        nextConfig,
+        {
+          action: enabled ? 'BULK_ENABLE_PAGES' : 'BULK_DISABLE_PAGES',
+          scope: 'pages',
+          details: { count: keys.length, enabled },
+        },
+        `${keys.length} halaman berhasil diubah ke ${enabled ? 'Maintenance' : 'Online'}.`
+      );
+    };
+
+    if (keys.length >= 5) {
+      openConfirm({
+        title: enabled ? `Maintenance ${keys.length} Halaman?` : `Online-kan ${keys.length} Halaman?`,
+        message: `Perubahan massal ini akan langsung memengaruhi ${keys.length} grup rute.`,
+        severity: enabled ? 'warning' : 'success',
+        confirmLabel: enabled ? 'Terapkan Maintenance Massal' : 'Online-kan Sekarang',
+        onConfirm: runBulk,
+      });
+    } else {
+      runBulk();
+    }
   };
 
   const handleSavePageConfig = async (key, form) => {
@@ -203,15 +612,26 @@ export default function MaintenanceDashboard({ adminUser }) {
     const cleanedMessages = Array.isArray(form.messages)
       ? form.messages.map((m) => String(m || '').trim()).filter(Boolean)
       : [];
+    const cleanedSteps = Array.isArray(form.progressSteps)
+      ? form.progressSteps.filter((s) => s && String(s.label || '').trim())
+      : [];
+    const cleanedCtas = Array.isArray(form.ctaLinks)
+      ? form.ctaLinks.filter((c) => c && String(c.label || '').trim() && String(c.url || '').trim())
+      : [];
 
     const hasAnyValue = Boolean(
       form.badge?.trim() ||
         form.title?.trim() ||
         form.description?.trim() ||
         form.footerNote?.trim() ||
+        form.contactEmail?.trim() ||
+        form.theme ||
+        form.iconName ||
         form.startedAt ||
         form.targetTime ||
-        cleanedMessages.length > 0
+        cleanedMessages.length > 0 ||
+        cleanedSteps.length > 0 ||
+        cleanedCtas.length > 0
     );
 
     if (hasAnyValue) {
@@ -220,9 +640,14 @@ export default function MaintenanceDashboard({ adminUser }) {
         title: form.title?.trim() || '',
         description: form.description?.trim() || '',
         footerNote: form.footerNote?.trim() || '',
+        contactEmail: form.contactEmail?.trim() || '',
+        theme: form.theme || '',
+        iconName: form.iconName || '',
         startedAt: form.startedAt || '',
         targetTime: form.targetTime || '',
         messages: cleanedMessages,
+        progressSteps: cleanedSteps,
+        ctaLinks: cleanedCtas,
       };
     } else {
       delete nextPageConfigs[key];
@@ -274,6 +699,144 @@ export default function MaintenanceDashboard({ adminUser }) {
     setActiveTab('preview');
   };
 
+  const handleForceSyncClients = () => {
+    commitConfig(
+      draftConfig,
+      { action: 'FORCE_SYNC_CLIENTS', scope: 'sync', bumpVersion: true },
+      'Versi konfigurasi dinaikkan — notifikasi & cache klien akan diperbarui.'
+    );
+  };
+
+  const handleRollbackSnapshot = (snapshot, sourceLog) => {
+    openConfirm({
+      title: 'Rollback Konfigurasi Maintenance?',
+      message: `Kembalikan konfigurasi ke snapshot dari log "${sourceLog.action}" (${new Date(sourceLog.created_at).toLocaleString('id-ID')})?`,
+      severity: 'warning',
+      confirmLabel: 'Rollback Sekarang',
+      details: [
+        `Global Maintenance: ${snapshot.globalEnabled ? 'AKTIF' : 'Nonaktif'}`,
+        `Halaman Maintenance: ${Object.keys(snapshot.pageOverrides || {}).filter((k) => snapshot.pageOverrides[k]).length} halaman`,
+      ],
+      onConfirm: async () => {
+        setSaving(true);
+        try {
+          const saved = await rollbackMaintenanceFromSnapshot(snapshot, draftConfig, sourceLog);
+          prevLiveSerializedRef.current = stableStringify(saved);
+          setDraftConfig(saved);
+          setRemoteUpdatePending(false);
+          await refreshMaintenance();
+          await loadLogs();
+          showToast('success', 'Konfigurasi berhasil di-rollback ke snapshot pilihan.');
+        } catch (err) {
+          showToast('error', err?.message || 'Gagal melakukan rollback.');
+        } finally {
+          setSaving(false);
+        }
+      },
+    });
+  };
+
+  const handleImportConfig = (importedConfig, filename) => {
+    openConfirm({
+      title: `Terapkan Konfigurasi dari "${filename}"?`,
+      message: 'Seluruh pengaturan maintenance di database akan digantikan dengan isi file JSON ini.',
+      severity: 'warning',
+      confirmLabel: 'Terapkan File JSON',
+      details: [
+        `Global Maintenance: ${importedConfig.globalEnabled ? 'AKTIF' : 'Nonaktif'}`,
+        `Judul: ${importedConfig.title}`,
+      ],
+      onConfirm: async () => {
+        await commitConfig(
+          importedConfig,
+          { action: 'IMPORT_CONFIG_JSON', scope: 'import', bumpVersion: true, details: { filename } },
+          `Konfigurasi dari ${filename} berhasil diterapkan ke database.`
+        );
+      },
+    });
+  };
+
+  const handleSwitchTab = (nextTabId) => {
+    if (
+      isDirty &&
+      (activeTab === 'appearance' || activeTab === 'schedule' || activeTab === 'access') &&
+      nextTabId !== activeTab
+    ) {
+      openConfirm({
+        title: 'Ada Perubahan Belum Disimpan',
+        message: 'Anda memiliki perubahan yang belum disimpan di tab ini. Pilih tindakan sebelum berpindah tab:',
+        severity: 'warning',
+        confirmLabel: 'Buang Draft & Pindah Tab',
+        cancelLabel: 'Tetap di Tab Ini',
+        onConfirm: () => {
+          setDraftConfig(normalizedLiveConfig);
+          setRemoteUpdatePending(false);
+          setActiveTab(nextTabId);
+        },
+      });
+      return;
+    }
+    setActiveTab(nextTabId);
+  };
+
+  const handlePruneLogs = (days) => {
+    openConfirm({
+      title: `Hapus Log Lebih Lama dari ${days} Hari?`,
+      message: `Catatan audit di public.maintenance_logs yang berusia lebih dari ${days} hari akan dihapus permanen dari Supabase.`,
+      severity: 'danger',
+      confirmLabel: `Hapus Log > ${days} Hari`,
+      onConfirm: async () => {
+        setSaving(true);
+        try {
+          const res = await pruneMaintenanceLogs(days);
+          await loadLogs();
+          showToast('success', `${res.deletedCount} log lama berhasil dibersihkan.`);
+        } catch (err) {
+          showToast('error', err?.message || 'Gagal menghapus log lama.');
+        } finally {
+          setSaving(false);
+        }
+      },
+    });
+  };
+
+  const handleSaveWebhook = async (nextWh) => {
+    setSaving(true);
+    try {
+      const res = await saveMaintenanceWebhookConfig(nextWh);
+      setWebhookConfig(res.config);
+      setWebhookSource(res.source);
+      setWebhookTableMissing(Boolean(res.tableMissing));
+      showToast('success', 'Konfigurasi webhook privat disimpan.');
+    } catch (err) {
+      showToast('error', err?.message || 'Gagal menyimpan webhook.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestWebhook = async (testWh) => {
+    const res = await sendMaintenanceWebhookNotification(testWh, {
+      action: 'TEST_WEBHOOK',
+      scope: 'test',
+      severity: 'info',
+      title: '🔔 Tes Notifikasi Webhook Maintenance Console',
+      description: 'Koneksi webhook dari Dashboard Kontrol Maintenance berhasil diuji.',
+      admin: adminUser?.nama || adminUser?.email || 'Admin',
+    });
+    if (res.sent) {
+      const updated = {
+        ...testWh,
+        lastSentAt: new Date().toISOString(),
+        lastStatus: `Tes OK (${res.status})`,
+      };
+      setWebhookConfig(updated);
+      showToast('success', 'Tes webhook berhasil dikirim!');
+    } else {
+      showToast('error', res.error || 'Gagal mengirim tes webhook.');
+    }
+  };
+
   const handleLogout = async () => {
     if (supabase) {
       await supabase.auth.signOut().catch(() => {});
@@ -301,6 +864,8 @@ export default function MaintenanceDashboard({ adminUser }) {
     () => allPreviewEntries.find((p) => p.key === previewRouteKey) || null,
     [allPreviewEntries, previewRouteKey]
   );
+
+  const readOnly = draftConfig.readOnlyControls || {};
 
   return (
     <div className="min-h-screen bg-slate-950 text-white">
@@ -335,25 +900,30 @@ export default function MaintenanceDashboard({ adminUser }) {
               <Wrench className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base sm:text-lg font-bold text-white">
                   Dashboard Kontrol Maintenance
                 </h1>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                    draftConfig.globalEnabled
+                    scheduleState?.effectiveGlobalEnabled
                       ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
                       : activePageKeys.length > 0
                         ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
                   }`}
                 >
-                  {draftConfig.globalEnabled
+                  {scheduleState?.effectiveGlobalEnabled
                     ? 'Global Maintenance'
                     : activePageKeys.length > 0
                       ? `${activePageKeys.length} Halaman Maintenance`
                       : 'Semua Online'}
                 </span>
+                {isDirty && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                    Draft Belum Disimpan
+                  </span>
+                )}
               </div>
               <p className="text-xs text-gray-400">
                 Terhubung ke Supabase • Admin:{' '}
@@ -365,6 +935,15 @@ export default function MaintenanceDashboard({ adminUser }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {draftConfig.statusPageEnabled !== false && (
+              <Link
+                to={SYSTEM_STATUS_PATH}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-teal-200 transition-colors"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>Status Publik</span>
+              </Link>
+            )}
             <Link
               to="/"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 transition-colors"
@@ -403,7 +982,7 @@ export default function MaintenanceDashboard({ adminUser }) {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleSwitchTab(tab.id)}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                   active
                     ? 'bg-gradient-to-r from-teal-500 to-cyan-500 text-slate-950 shadow-md shadow-teal-500/20'
@@ -418,6 +997,27 @@ export default function MaintenanceDashboard({ adminUser }) {
         </div>
       </header>
 
+      {/* Banner Konflik Remote Saat Sedang Mengedit Draft */}
+      {remoteUpdatePending && isDirty && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
+          <div className="p-3.5 rounded-2xl bg-cyan-500/15 border border-cyan-400/35 text-xs text-cyan-100 flex flex-wrap items-center justify-between gap-3">
+            <span>
+              Konfigurasi di database diperbarui saat Anda memiliki draft lokal yang belum disimpan.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDraftConfig(normalizedLiveConfig);
+                setRemoteUpdatePending(false);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer"
+            >
+              Terapkan Versi Database (Buang Draft)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Konten Utama */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {activeTab === 'overview' && (
@@ -425,7 +1025,7 @@ export default function MaintenanceDashboard({ adminUser }) {
             {/* Master Switch Card */}
             <div
               className={`p-6 sm:p-8 rounded-3xl border transition-all ${
-                draftConfig.globalEnabled
+                scheduleState?.effectiveGlobalEnabled
                   ? 'bg-gradient-to-br from-amber-500/15 via-slate-900 to-slate-900 border-amber-400/40'
                   : 'bg-slate-900/80 border-white/10'
               }`}
@@ -437,7 +1037,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                     Saklar Utama Website
                   </span>
                   <h2 className="text-2xl font-extrabold text-white">
-                    {draftConfig.globalEnabled
+                    {scheduleState?.effectiveGlobalEnabled
                       ? 'Website Sedang dalam Mode Maintenance Global'
                       : 'Website Berjalan Normal (Online)'}
                   </h2>
@@ -476,30 +1076,272 @@ export default function MaintenanceDashboard({ adminUser }) {
                 <p className="text-2xl font-black text-amber-300 mt-1">{activePageKeys.length}</p>
               </div>
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10">
-                <p className="text-xs text-gray-400">Sinkronisasi Database</p>
-                <p className="text-sm font-bold text-emerald-300 mt-2">
-                  {syncSource === 'supabase' ? 'Terhubung ke Supabase' : `Mode ${syncSource}`}
+                <p className="text-xs text-gray-400 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Pengunjung Live Sekarang</span>
+                </p>
+                <p className="text-2xl font-black text-cyan-300 mt-1">
+                  {liveVisitors?.publicCount ?? 0}
+                  <span className="text-xs font-medium text-gray-400 ml-2">
+                    ({liveVisitors?.adminCount ?? 0} admin)
+                  </span>
                 </p>
               </div>
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10">
-                <p className="text-xs text-gray-400">Diperbarui Oleh</p>
-                <p className="text-sm font-bold text-cyan-300 mt-2 truncate">
+                <p className="text-xs text-gray-400">Sinkronisasi & Update</p>
+                <p className="text-sm font-bold text-emerald-300 mt-1.5 truncate">
+                  {syncSource === 'supabase' ? 'Supabase Live' : `Mode ${syncSource}`} •{' '}
                   {draftConfig.updatedBy || '-'}
                 </p>
               </div>
             </div>
 
+            {/* Pemantauan Live Visitors & Ringkasan Ekosistem */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="lg:col-span-2 p-5 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-white">
+                    <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+                    <span>Pemantauan Pengunjung Aktif (Realtime Presence)</span>
+                  </div>
+                  <span className="text-[11px] font-mono text-gray-400">
+                    Total sesi terpantau: {liveVisitors?.totalCount ?? 0}
+                  </span>
+                </div>
+                {Array.isArray(liveVisitors?.routeCounts) && liveVisitors.routeCounts.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {liveVisitors.routeCounts.slice(0, 8).map((item) => (
+                      <span
+                        key={item.path}
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-xs font-mono text-gray-200"
+                      >
+                        <span className="text-teal-300">{item.path}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 text-[10px] font-bold">
+                          {item.count}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-400">
+                    Belum ada pengunjung publik lain yang terdeteksi di saluran presence saat ini.
+                  </p>
+                )}
+              </div>
+
+              <div className="p-5 rounded-3xl bg-slate-900/80 border border-white/10 space-y-2.5 text-xs">
+                <p className="font-bold text-white">Status Modul Terjadwal & Fitur</p>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('schedule')}
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-gray-300">
+                      <CalendarClock className="w-3.5 h-3.5 text-indigo-300" />
+                      Jadwal Window
+                    </span>
+                    <span className="font-semibold text-indigo-200">
+                      {scheduleState?.activeWindow
+                        ? 'Sedang Aktif'
+                        : scheduleState?.upcomingWindow
+                          ? 'Segera Mulai'
+                          : `${(draftConfig.scheduledWindows || []).length} Agenda`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('schedule')}
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-gray-300">
+                      <Megaphone className="w-3.5 h-3.5 text-cyan-300" />
+                      Banner Pengumuman
+                    </span>
+                    <span className={draftConfig.announcement?.enabled ? 'text-cyan-300 font-bold' : 'text-gray-500'}>
+                      {draftConfig.announcement?.enabled ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('access')}
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-gray-300">
+                      <Rocket className="w-3.5 h-3.5 text-purple-300" />
+                      LaunchGuard
+                    </span>
+                    <span className={draftConfig.launchGuardConfig?.enabled ? 'text-amber-300 font-bold' : 'text-gray-500'}>
+                      {draftConfig.launchGuardConfig?.enabled ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('schedule')}
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-gray-300">
+                      <BellRing className="w-3.5 h-3.5 text-teal-300" />
+                      Webhook Alert
+                    </span>
+                    <span className={webhookConfig?.enabled && webhookConfig?.url ? 'text-emerald-300 font-bold' : 'text-gray-500'}>
+                      {webhookConfig?.enabled && webhookConfig?.url ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {draftConfig.currentIncidentReason && (
+              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+                <div>
+                  <strong className="text-amber-300">Catatan Insiden Aktif: </strong>
+                  <span>{draftConfig.currentIncidentReason}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    commitConfig(
+                      { ...draftConfig, currentIncidentReason: '' },
+                      { action: 'CLEAR_INCIDENT_REASON', scope: 'incident' },
+                      'Catatan insiden aktif dibersihkan.'
+                    )
+                  }
+                  className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-amber-200 cursor-pointer"
+                >
+                  Hapus Catatan
+                </button>
+              </div>
+            )}
+
+            {/* Playbook Skenario Sekali Klik & Playbook Kustom */}
+            <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Sparkles className="w-4 h-4 text-teal-300" />
+                  <h3 className="text-sm font-bold text-white">
+                    Playbook Skenario Sekali Klik ({MAINTENANCE_PLAYBOOKS.length + (draftConfig.customPlaybooks || []).length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPlaybookForm((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-xs font-semibold text-teal-200 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{showPlaybookForm ? 'Tutup Form Playbook' : 'Simpan Status Saat Ini jadi Playbook'}</span>
+                </button>
+              </div>
+
+              {showPlaybookForm && (
+                <form
+                  onSubmit={handleSaveCustomPlaybook}
+                  className="p-4 rounded-2xl bg-slate-950/75 border border-teal-500/25 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                >
+                  <input
+                    type="text"
+                    required
+                    value={newPlaybook.label}
+                    onChange={(e) => setNewPlaybook((p) => ({ ...p, label: e.target.value }))}
+                    placeholder="Nama Playbook (mis: Update Galeri & Blog)"
+                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={newPlaybook.badge}
+                    onChange={(e) => setNewPlaybook((p) => ({ ...p, badge: e.target.value }))}
+                    placeholder="Badge (mis: Kustom)"
+                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                  />
+                  <select
+                    value={newPlaybook.severity}
+                    onChange={(e) => setNewPlaybook((p) => ({ ...p, severity: e.target.value }))}
+                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                  >
+                    <option value="info">Info (Biru/Teal)</option>
+                    <option value="warning">Peringatan (Amber)</option>
+                    <option value="danger">Darurat (Rose)</option>
+                    <option value="success">Pemulihan (Emerald)</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={saving || !newPlaybook.label.trim()}
+                    className="px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Simpan Playbook Kustom
+                  </button>
+                  <input
+                    type="text"
+                    value={newPlaybook.description}
+                    onChange={(e) => setNewPlaybook((p) => ({ ...p, description: e.target.value }))}
+                    placeholder="Deskripsi singkat skenario playbook ini (opsional)..."
+                    className="sm:col-span-2 lg:col-span-4 px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                  />
+                </form>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                {[...MAINTENANCE_PLAYBOOKS, ...(draftConfig.customPlaybooks || []).map((pb) => ({ ...pb, isCustom: true }))].map((pb) => {
+                  const sevClass =
+                    pb.severity === 'danger'
+                      ? 'border-rose-500/30 hover:border-rose-400/60 bg-rose-500/[0.06]'
+                      : pb.severity === 'success'
+                        ? 'border-emerald-500/30 hover:border-emerald-400/60 bg-emerald-500/[0.06]'
+                        : pb.severity === 'warning'
+                          ? 'border-amber-500/30 hover:border-amber-400/60 bg-amber-500/[0.06]'
+                          : 'border-white/10 hover:border-cyan-400/40 bg-slate-950/70';
+                  return (
+                    <div
+                      key={pb.id}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-2 transition-all ${sevClass}`}
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-gray-200">
+                            {pb.badge}
+                          </span>
+                          {pb.isCustom && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleDeleteCustomPlaybook(pb.id)}
+                              className="p-1 rounded text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                              aria-label="Hapus playbook kustom"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-xs font-bold text-white">{pb.label}</p>
+                        <p className="text-[11px] text-gray-400 leading-snug">{pb.description}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleApplyPlaybook(pb)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-300 hover:text-teal-200 pt-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Play className="w-3 h-3" />
+                        Terapkan
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Kontrol Tambahan & Integrasi */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
               {/* Admin Bypass */}
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-cyan-300 text-sm font-bold">
                     <Shield className="w-4 h-4" />
-                    <span>Admin Bypass Otomatis</span>
+                    <span>Bypass Role Otomatis</span>
                   </div>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    ADMIN/SUPER_ADMIN yang sedang login tetap dapat membuka seluruh halaman meski Maintenance aktif.
+                    Role terpilih tetap dapat mengakses situs saat maintenance aktif.
                   </p>
                 </div>
                 <button
@@ -518,7 +1360,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                       : 'bg-white/5 text-gray-300 border border-white/10'
                   }`}
                 >
-                  {draftConfig.allowAdminBypass ? 'Aktif (Admin Bisa Bypass)' : 'Nonaktif'}
+                  {draftConfig.allowAdminBypass ? 'Aktif (Bypass Diizinkan)' : 'Nonaktif'}
                 </button>
               </div>
 
@@ -527,10 +1369,10 @@ export default function MaintenanceDashboard({ adminUser }) {
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-teal-300 text-sm font-bold">
                     <HelpCircle className="w-4 h-4" />
-                    <span>Tombol Bantuan & SaipulAI</span>
+                    <span>Tombol Bantuan (HelpButton)</span>
                   </div>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    Mengaktifkan status maintenance khusus tombol bantuan melayang (HelpButton) di semua halaman.
+                    Mengontrol status maintenance tombol bantuan melayang di semua halaman.
                   </p>
                 </div>
                 <button
@@ -553,6 +1395,37 @@ export default function MaintenanceDashboard({ adminUser }) {
                 </button>
               </div>
 
+              {/* Chatbot SaipulAI */}
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-indigo-300 text-sm font-bold">
+                    <Bot className="w-4 h-4" />
+                    <span>Chatbot SaipulAI</span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">
+                    Matikan sementara tombol Chatbot SaipulAI di dalam menu HelpButton.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    handleToggleBooleanOption(
+                      'chatbotEnabled',
+                      'Chatbot SaipulAI',
+                      'TOGGLE_CHATBOT_ENABLED'
+                    )
+                  }
+                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    draftConfig.chatbotEnabled !== false
+                      ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                      : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                  }`}
+                >
+                  {draftConfig.chatbotEnabled !== false ? 'Chatbot Aktif' : 'Chatbot Dinonaktifkan'}
+                </button>
+              </div>
+
               {/* Integrasi Live Discussion */}
               <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
                 <div className="space-y-1.5">
@@ -561,7 +1434,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                     <span>Live Discussion Chat Lockdown</span>
                   </div>
                   <p className="text-xs text-gray-400 leading-relaxed">
-                    Mengontrol kunci chat <code className="text-purple-300">system_config.maintenance_mode</code> pada ruang Live Discussion.
+                    Mengontrol kunci chat <code className="text-purple-300">maintenance_mode</code> pada Live Discussion.
                   </p>
                 </div>
                 <button
@@ -576,6 +1449,81 @@ export default function MaintenanceDashboard({ adminUser }) {
                 >
                   {liveChatMaintenance ? 'Chat Terkunci (Lockdown)' : 'Chat Terbuka (Online)'}
                 </button>
+              </div>
+
+              {/* Visibilitas Menu Room Diskusi di HelpMenu */}
+              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-emerald-300 text-sm font-bold">
+                    <MessageSquare className="w-4 h-4" />
+                    <span>Menu Room Diskusi (HelpMenu)</span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">
+                    Mengaktifkan/menonaktifkan tombol Room Diskusi (<code className="text-emerald-300">roomDiscussionEnabled</code>) di menu bantuan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() =>
+                    handleToggleBooleanOption(
+                      'roomDiscussionEnabled',
+                      'Menu Room Diskusi',
+                      'TOGGLE_ROOM_DISCUSSION'
+                    )
+                  }
+                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    draftConfig.roomDiscussionEnabled !== false
+                      ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                      : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                  }`}
+                >
+                  {draftConfig.roomDiscussionEnabled !== false ? 'Menu Aktif' : 'Menu Dinonaktifkan'}
+                </button>
+              </div>
+            </div>
+
+            {/* Kontrol Mode Read-Only Interaksi */}
+            <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
+              <div className="flex items-center gap-2.5">
+                <Lock className="w-4 h-4 text-amber-300" />
+                <div>
+                  <h3 className="text-sm font-bold text-white">
+                    Mode Read-Only Interaksi (Tanpa Menutup Halaman)
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    Nonaktifkan sementara aksi kirim data pada modul tertentu sambil tetap mengizinkan pengunjung membaca konten.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {[
+                  { key: 'contactFormDisabled', label: 'Formulir Kontak (/contact)' },
+                  { key: 'blogCommentsDisabled', label: 'Komentar Artikel (/blog/*)' },
+                  { key: 'authRegistrationDisabled', label: 'Pendaftaran Akun (/register)' },
+                  { key: 'authLoginDisabled', label: 'Login Pengguna (/login)' },
+                ].map((item) => {
+                  const locked = Boolean(readOnly[item.key]);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleToggleReadOnly(item.key, item.label)}
+                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer disabled:opacity-50 ${
+                        locked
+                          ? 'bg-amber-500/15 border-amber-400/35 text-amber-100'
+                          : 'bg-slate-950/70 border-white/10 text-gray-300 hover:border-white/25'
+                      }`}
+                    >
+                      <p className="text-xs font-bold text-white">{item.label}</p>
+                      <p className={`text-[11px] font-semibold mt-1 ${locked ? 'text-amber-300' : 'text-emerald-300'}`}>
+                        {locked ? 'Terkunci (Read-Only)' : 'Normal (Terbuka)'}
+                      </p>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -620,6 +1568,7 @@ export default function MaintenanceDashboard({ adminUser }) {
         {activeTab === 'pages' && (
           <PagesControlTab
             draftConfig={draftConfig}
+            scheduleState={scheduleState}
             saving={saving}
             onTogglePage={handleTogglePage}
             onBulkTogglePages={handleBulkTogglePages}
@@ -630,16 +1579,54 @@ export default function MaintenanceDashboard({ adminUser }) {
           />
         )}
 
+        {activeTab === 'schedule' && (
+          <ScheduleAnnouncementTab
+            draftConfig={draftConfig}
+            setDraftConfig={setDraftConfig}
+            scheduleState={scheduleState}
+            isDirty={isDirty}
+            saving={saving}
+            adminUser={adminUser}
+            webhookConfig={webhookConfig}
+            webhookSource={webhookSource}
+            webhookTableMissing={webhookTableMissing}
+            onDiscardDraft={() => setDraftConfig(normalizedLiveConfig)}
+            onSaveSettings={() =>
+              commitConfig(
+                draftConfig,
+                { action: 'UPDATE_SCHEDULE_ANNOUNCEMENT', scope: 'schedule' },
+                'Jadwal otomatis, agenda window, dan pengumuman disimpan ke database!'
+              )
+            }
+            onSaveWebhook={handleSaveWebhook}
+            onTestWebhook={handleTestWebhook}
+          />
+        )}
+
+        {activeTab === 'access' && (
+          <AccessBypassTab
+            draftConfig={draftConfig}
+            setDraftConfig={setDraftConfig}
+            isDirty={isDirty}
+            saving={saving}
+            adminUser={adminUser}
+            onDiscardDraft={() => setDraftConfig(normalizedLiveConfig)}
+            onCommitConfig={commitConfig}
+          />
+        )}
+
         {activeTab === 'appearance' && (
           <AppearanceTab
             draftConfig={draftConfig}
             setDraftConfig={setDraftConfig}
+            isDirty={isDirty}
             saving={saving}
+            onDiscardDraft={() => setDraftConfig(normalizedLiveConfig)}
             onSaveTextSettings={() =>
               commitConfig(
                 draftConfig,
                 { action: 'UPDATE_APPEARANCE', scope: 'appearance' },
-                'Tampilan, jadwal, dan pesan Maintenance global berhasil disimpan ke database!'
+                'Tampilan, tema, jadwal, dan pesan Maintenance global berhasil disimpan!'
               )
             }
           />
@@ -649,22 +1636,85 @@ export default function MaintenanceDashboard({ adminUser }) {
           <div className="space-y-4">
             <div className="bg-slate-900/80 border border-white/10 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
-                <label className="text-xs text-gray-300 font-medium">Simulasikan Halaman:</label>
-                <select
-                  value={previewRouteKey}
-                  onChange={(e) => {
-                    setPreviewRouteKey(e.target.value);
-                    setPreviewPageOverride(null);
-                  }}
-                  className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
-                >
-                  <option value="__global__">Mode Global (Seluruh Website)</option>
-                  {allPreviewEntries.map((p) => (
-                    <option key={p.key} value={p.key}>
-                      {p.label} ({p.key})
-                    </option>
-                  ))}
-                </select>
+                <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-1">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewModeType('screen')}
+                    className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                      previewModeType === 'screen'
+                        ? 'bg-teal-500 text-slate-950 font-bold'
+                        : 'text-gray-300 hover:text-white'
+                    }`}
+                  >
+                    Layar Penuh Maintenance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewModeType('notification')}
+                    className={`px-3 py-1.5 rounded-lg text-xs cursor-pointer transition-colors ${
+                      previewModeType === 'notification'
+                        ? 'bg-teal-500 text-slate-950 font-bold'
+                        : 'text-gray-300 hover:text-white'
+                    }`}
+                  >
+                    Banner & Toast Notifikasi
+                  </button>
+                </div>
+
+                {previewModeType === 'screen' && (
+                  <>
+                    <label className="text-xs text-gray-300 font-medium">Simulasikan Halaman:</label>
+                    <select
+                      value={previewRouteKey}
+                      onChange={(e) => {
+                        setPreviewRouteKey(e.target.value);
+                        setPreviewPageOverride(null);
+                      }}
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
+                    >
+                      <option value="__global__">Mode Global (Seluruh Website)</option>
+                      {allPreviewEntries.map((p) => (
+                        <option key={p.key} value={p.key}>
+                          {p.label} ({p.key})
+                        </option>
+                      ))}
+                    </select>
+
+                    <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-gray-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={previewSimulateExpired}
+                        onChange={(e) => setPreviewSimulateExpired(e.target.checked)}
+                        className="accent-teal-400"
+                      />
+                      <span>Simulasikan Waktu Selesai</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={
+                        !(
+                          scheduleState?.effectiveGlobalEnabled ||
+                          (previewRouteKey !== '__global__' && effectiveOverrides[previewRouteKey])
+                        )
+                      }
+                      title={
+                        scheduleState?.effectiveGlobalEnabled ||
+                        (previewRouteKey !== '__global__' && effectiveOverrides[previewRouteKey])
+                          ? 'Buka rute asli dalam Mode Preview Pengunjung'
+                          : 'Aktifkan Maintenance pada rute ini dulu untuk menguji tampilan langsung di rute asli'
+                      }
+                      onClick={() => {
+                        setPreviewMode(true);
+                        navigate(previewRouteKey === '__global__' ? '/' : previewRouteKey);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-xs text-amber-200 font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      Uji Tampilan Pengunjung di Rute Asli
+                    </button>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -695,46 +1745,91 @@ export default function MaintenanceDashboard({ adminUser }) {
               </div>
             </div>
 
-            <div className={previewViewport === 'mobile' ? 'max-w-sm mx-auto' : 'w-full'}>
-              <Maintenance
-                isPreview
-                previewConfig={{
-                  ...draftConfig,
-                  globalEnabled: previewRouteKey === '__global__',
-                }}
-                scope={previewRouteKey === '__global__' ? 'global' : 'page'}
-                matchedPage={selectedPreviewEntry}
-                pageNote={
-                  selectedPreviewEntry
-                    ? draftConfig.pageNotes?.[selectedPreviewEntry.key] || ''
-                    : ''
-                }
-                pageConfig={
-                  previewPageOverride ||
-                  (selectedPreviewEntry
-                    ? draftConfig.pageConfigs?.[selectedPreviewEntry.key] || null
-                    : null)
-                }
+            {previewModeType === 'notification' ? (
+              <NotificationPreviewPanel
+                draftConfig={draftConfig}
+                liveChatMaintenance={liveChatMaintenance}
+                viewport={previewViewport}
               />
-            </div>
+            ) : (
+              <div className={previewViewport === 'mobile' ? 'max-w-sm mx-auto' : 'w-full'}>
+                <Suspense
+                  fallback={
+                    <div className="min-h-[420px] flex items-center justify-center rounded-2xl bg-slate-900/70 border border-white/10">
+                      <div className="w-8 h-8 border-4 border-teal-500/30 border-t-teal-400 rounded-full animate-spin" />
+                    </div>
+                  }
+                >
+                  <Maintenance
+                    isPreview
+                    simulateExpired={previewSimulateExpired}
+                    previewConfig={{
+                      ...draftConfig,
+                      globalEnabled: previewRouteKey === '__global__',
+                    }}
+                    scope={previewRouteKey === '__global__' ? 'global' : 'page'}
+                    matchedPage={selectedPreviewEntry}
+                    pageNote={
+                      selectedPreviewEntry
+                        ? draftConfig.pageNotes?.[selectedPreviewEntry.key] || ''
+                        : ''
+                    }
+                    pageConfig={
+                      previewPageOverride ||
+                      (selectedPreviewEntry
+                        ? draftConfig.pageConfigs?.[selectedPreviewEntry.key] || null
+                        : null)
+                    }
+                  />
+                </Suspense>
+              </div>
+            )}
           </div>
         )}
 
         {activeTab === 'database' && (
           <LogsDatabaseTab
+            draftConfig={draftConfig}
             syncSource={syncSource}
             realtimeStatus={realtimeStatus}
             lastSyncedAt={lastSyncedAt}
             logs={logs}
             logsTableMissing={logsTableMissing}
             loadingLogs={loadingLogs}
+            hasMoreLogs={hasMoreLogs}
+            saving={saving}
             onRefreshAll={() => {
               refreshMaintenance();
               loadLogs();
             }}
+            onLoadMoreLogs={() => {
+              const nextLimit = Math.min(200, logsLimit + 50);
+              setLogsLimit(nextLimit);
+              loadLogs(nextLimit);
+            }}
+            onForceSyncClients={handleForceSyncClients}
+            onRollbackSnapshot={handleRollbackSnapshot}
+            onImportConfig={handleImportConfig}
+            onPruneLogs={handlePruneLogs}
+            onShowToast={showToast}
           />
         )}
       </main>
+
+      <ConfirmActionModal
+        open={confirmModal.open}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        details={confirmModal.details}
+        severity={confirmModal.severity}
+        confirmLabel={confirmModal.confirmLabel}
+        cancelLabel={confirmModal.cancelLabel}
+        requireKeyword={confirmModal.requireKeyword}
+        reasonConfig={confirmModal.reasonConfig}
+        loading={saving}
+        onConfirm={executeConfirm}
+        onCancel={closeConfirm}
+      />
     </div>
   );
 }
