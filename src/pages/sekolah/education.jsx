@@ -3,6 +3,7 @@ import { GraduationCap, Award, BookOpen, Star, Calendar, MapPin, Clock, Users } 
 import { useRef } from "react";
 import educationData from "../../data/pendidikan/data.json";
 import certificatesData from "../../data/sertif/certificates.json";
+import SEO from "../../components/SEO";
 
 export default function Education() {
   const ref = useRef(null);
@@ -23,6 +24,12 @@ export default function Education() {
       ref={ref}
       className="relative min-h-screen bg-[var(--color-gray-900)] text-white flex flex-col items-center px-6 py-24 overflow-hidden"
     >
+      <SEO
+        title="Riwayat Pendidikan"
+        description="Perjalanan akademik formal, kursus, dan pengembangan profesional Muhammad Syaiful Mukmin."
+        keywords="Pendidikan, Education, Akademik, Syaiful Mukmin"
+        canonicalPath="/education"
+      />
       {/* === Scroll Progress Bar === */}
       <motion.div
         style={{ scaleX: scrollYProgress }}

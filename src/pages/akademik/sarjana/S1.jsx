@@ -1,9 +1,16 @@
 import React from 'react';
 import SmartBackgroundVideo from '../../../components/media/SmartBackgroundVideo';
+import SEO from '../../../components/SEO';
 
 const S1 = () => {
   return (
     <>
+      <SEO
+        title="Akademik S1 PGMI"
+        description="Portal perjalanan akademik S1 Pendidikan Guru Madrasah Ibtidaiyah (PGMI) Muhammad Syaiful Mukmin."
+        keywords="S1 PGMI, Akademik, Kuliah, Syaiful Mukmin"
+        canonicalPath="/S1-PGMI"
+      />
       {/* Inject custom keyframes dan style tambahan */}
       <style>
         {`

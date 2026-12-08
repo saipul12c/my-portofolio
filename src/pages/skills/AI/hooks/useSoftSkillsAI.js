@@ -1,7 +1,7 @@
 // useSoftSkillsAI.js
 import { useState, useCallback, useMemo } from 'react';
 import nlp from 'compromise';
-import Sentiment from 'sentiment';
+import { analyzeSentiment } from '../../../../components/helpbutton/chat/components/logic/utils/nluProcessing';
 import { fetchAllPosts } from '../../../blog/services/blogSupabase';
 
 // Dynamic blog data cache for SoftSkills AI from Supabase
@@ -14,18 +14,12 @@ fetchAllPosts().then((posts) => {
 import faqsData from '../../../../data/helpbutton/faq/faqs.json';
 import commitmentsData from '../../../../data/helpbutton/komit/commitments.json';
 import { recordAITopic, getCrossAgentGreeting } from '../../../../utils/ai/sessionMemory';
-
-const sentimentAnalyzer = new Sentiment();
+import { SYNONYM_MAP as CORE_SYNONYM_MAP } from '../../../../utils/ai/nlpCore';
 
 // --- CONFIG & CONSTANTS ---
 
 const SYNONYM_MAP = {
-  'keahlian': 'skill',
-  'kemampuan': 'skill',
-  'penguasaan': 'experience',
-  'kemahiran': 'experience',
-  'tingkat': 'level',
-  'lvl': 'level',
+  ...CORE_SYNONYM_MAP,
   'sulit': 'difficulty',
   'paling': 'tertinggi',
   'terbaik': 'tertinggi',
@@ -43,9 +37,6 @@ const SYNONYM_MAP = {
   'fungsi': 'why',
   'guna': 'why',
   'manfaat': 'why',
-  'saipul': 'owner',
-  'pemilik': 'owner',
-  'pencipta': 'owner',
   'siapa': 'who',
   'anda': 'ai',
   'kamu': 'ai',
@@ -335,23 +326,8 @@ const getSingleResponse = (querySegment, context, skills = []) => {
   const scores = calculateIntentScores(normalizedQuery, doc);
   const bestIntent = Object.keys(scores).reduce((a, b) => scores[a] > scores[b] ? a : b);
 
-  // --- PREDICTIVE CONTEXT (Lazy Trigger) ---
-  let predictivePrefix = "";
-  if (!context?.history || context.history.length === 0) {
-    const lastTopicStr = localStorage.getItem('saipul_ai_last_topic');
-    if (lastTopicStr) {
-      try {
-        const lastTopic = JSON.parse(lastTopicStr);
-        const fiveMinutes = 5 * 60 * 1000;
-        if (Date.now() - lastTopic.timestamp < fiveMinutes) {
-          predictivePrefix = `*Btw, saya lihat Anda baru saja tertarik dengan topik **${lastTopic.name}** di Blog. Senang bisa berdiskusi lebih lanjut!* \n\n`;
-          localStorage.removeItem('saipul_ai_last_topic');
-        }
-      } catch {
-        // ignore invalid JSON
-      }
-    }
-  }
+  // --- PREDICTIVE CONTEXT (Handled via sessionMemory crossGreeting) ---
+  const predictivePrefix = "";
 
   // --- JOB MATCHING ENGINE ---
   if (bestIntent === 'jobMatching' && scores.jobMatching > 0.6) {
@@ -388,11 +364,12 @@ const getSingleResponse = (querySegment, context, skills = []) => {
     return `Saya mengerti Anda ingin mengecualikan **${targets.map(t => t.name).join(', ')}**. Ada yang lain yang ingin ditanyakan?`;
   }
 
-  // Sentiment check
-  const sentiment = sentimentAnalyzer.analyze(normalizedQuery).score;
+  // Sentiment check (Indonesian-aware via nluProcessing)
+  const sentimentResult = analyzeSentiment(normalizedQuery);
+  const sentiment = sentimentResult?.score ?? 0;
   let tonePrefix = "";
-  if (sentiment < -1) tonePrefix = "Saya mengerti ini mungkin membingungkan. ";
-  if (sentiment > 2) tonePrefix = "Wow, saya senang sekali Anda bertanya! ";
+  if (sentiment < -0.5 || sentimentResult?.sentiment === 'negative') tonePrefix = "Saya mengerti ini mungkin membingungkan. ";
+  if (sentiment > 1.0 || sentimentResult?.sentiment === 'positive') tonePrefix = "Wow, saya senang sekali Anda bertanya! ";
 
   // --- PIPELINE HANDLERS ---
   if (bestIntent === 'greeting') return tonePrefix + pickTemplate('greeting');
@@ -502,17 +479,16 @@ export function useSoftSkillsAI(skills = []) {
 
     // Handling "kecuali"
     const exclusionMatch = rawText.match(/kecuali\s+(.+)/i);
-    const excludedNames = exclusionMatch ? exclusionMatch[1].split(/,|dan/).map(n => n.trim().toLowerCase()) : [];
+    const excludedNames = exclusionMatch ? exclusionMatch[1].split(/,|dan/).map(n => n.trim().toLowerCase()).filter(Boolean) : [];
+    const activeSkills = excludedNames.length > 0
+      ? skills.filter(s => !excludedNames.some(name => s.name.toLowerCase().includes(name)))
+      : skills;
 
     // 2. Iteration
     segments.forEach(segment => {
-      let targets = resolveEntities(segment, { entities: currentEntities }, skills);
+      const targets = resolveEntities(segment, { entities: currentEntities }, activeSkills);
 
-      if (excludedNames.length > 0) {
-        targets = targets.filter(t => !excludedNames.some(name => t.name.toLowerCase().includes(name)));
-      }
-
-      const res = getSingleResponse(segment, { entities: currentEntities, history: sessionContext.historyLog || [] }, skills);
+      const res = getSingleResponse(segment, { entities: currentEntities, history: sessionContext.historyLog || [] }, activeSkills);
       if (res) {
         results.push(res);
         currentEntities = Array.from(new Set([...currentEntities, ...targets])).slice(-10);
@@ -524,7 +500,7 @@ export function useSoftSkillsAI(skills = []) {
     }
 
     // 3. Sentiment Update
-    const sent = sentimentAnalyzer.analyze(rawText).score;
+    const sent = analyzeSentiment(rawText)?.score ?? 0;
 
     // 4. Update Context
     setSessionContext(prev => ({
@@ -541,8 +517,8 @@ export function useSoftSkillsAI(skills = []) {
 
   const sendMessage = useCallback((text) => {
     if (!text.trim()) return;
-    recordAITopic(text, 'SoftSkillsAI');
     const crossGreeting = getCrossAgentGreeting('SoftSkillsAI');
+    recordAITopic(text, 'SoftSkillsAI');
 
     setMessages(prev => [...prev, { id: `user-${Date.now()}`, from: 'user', text, timestamp: new Date().toISOString() }]);
     setIsTyping(true);

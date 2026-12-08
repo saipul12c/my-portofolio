@@ -6,6 +6,9 @@ export const SITE_MAINTENANCE_KEY = 'site_maintenance';
 export const LIVE_MAINTENANCE_KEY = 'maintenance_mode';
 export const CACHE_STORAGE_KEY = 'saipul_site_maintenance_cache_v1';
 export const BYPASS_SESSION_KEY = 'saipul_maintenance_bypass_token_v1';
+export const CLIENT_ERRORS_STORAGE_KEY = 'saipul_client_runtime_errors_v1';
+export const MAINTENANCE_METRICS_STORAGE_KEY = 'saipul_maintenance_metrics_v1';
+export const EMERGENCY_BROADCAST_CHANNEL = 'public:maintenance:broadcast';
 export const PRIVATE_WEBHOOK_KEY = 'webhook_config';
 const LOCAL_WEBHOOK_STORAGE_KEY = 'saipul_m_private_webhook_v1';
 const ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN']);
@@ -41,7 +44,12 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
     blogCommentsDisabled: false,
     authRegistrationDisabled: false,
     authLoginDisabled: false,
+    testimonialsDisabled: false,
+    communityDisabled: false,
+    streamingDisabled: false,
   },
+  updateNotificationEnabled: true,
+  forceVersionCheckAt: '',
   launchGuardConfig: {
     enabled: false,
     launchDate: '',
@@ -70,16 +78,27 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
   ctaLinks: [],
   configVersion: 1,
   title: 'Situs Sedang Dalam Perawatan',
+  titleEn: 'Site Under Maintenance',
   description:
     'Kami sedang memperbarui sistem agar lebih cepat, aman, dan nyaman untuk semua pengunjung 🌍 Terima kasih sudah menunggu dengan sabar 🙏',
+  descriptionEn:
+    'We are upgrading our system to be faster, safer, and more comfortable for everyone. Thank you for your patience.',
   startedAt: '',
   targetTime: '',
   footerNote: 'Kami berusaha agar semuanya siap sebelum kamu sempat refill kopi ☕',
+  footerNoteEn: 'We are working hard to get everything back online shortly.',
+  languageMode: 'id',
   contactEmail: '',
   showHomeButton: true,
   showProgressBar: true,
   showCountdown: true,
   messages: [...FALLBACK_MESSAGES],
+  messagesEn: [
+    'Checking network connections...',
+    'Updating system configurations...',
+    'Ensuring all data remains safe...',
+    'Almost done, applying final touches...',
+  ],
   updatedAt: '',
   updatedBy: '',
 };
@@ -127,6 +146,7 @@ function normalizeBypassTokens(rawTokens) {
 function normalizeScheduledWindows(rawWindows) {
   if (!Array.isArray(rawWindows)) return [];
   const validStatuses = new Set(['scheduled', 'active', 'completed', 'cancelled']);
+  const validRecurrences = new Set(['none', 'daily', 'weekly', 'monthly']);
   return rawWindows
     .filter((w) => w && typeof w === 'object' && String(w.title || '').trim())
     .map((w, idx) => ({
@@ -136,6 +156,7 @@ function normalizeScheduledWindows(rawWindows) {
       pageKeys: Array.isArray(w.pageKeys) ? w.pageKeys.map(String).filter(Boolean) : [],
       startAt: typeof w.startAt === 'string' ? w.startAt : '',
       endAt: typeof w.endAt === 'string' ? w.endAt : '',
+      recurrence: validRecurrences.has(w.recurrence) ? w.recurrence : 'none',
       badge: typeof w.badge === 'string' ? w.badge : '',
       description: typeof w.description === 'string' ? w.description : '',
       status: validStatuses.has(w.status) ? w.status : 'scheduled',
@@ -249,7 +270,12 @@ export function normalizeMaintenanceConfig(raw) {
       blogCommentsDisabled: Boolean(readOnlySrc.blogCommentsDisabled),
       authRegistrationDisabled: Boolean(readOnlySrc.authRegistrationDisabled),
       authLoginDisabled: Boolean(readOnlySrc.authLoginDisabled),
+      testimonialsDisabled: Boolean(readOnlySrc.testimonialsDisabled),
+      communityDisabled: Boolean(readOnlySrc.communityDisabled),
+      streamingDisabled: Boolean(readOnlySrc.streamingDisabled),
     },
+    updateNotificationEnabled: source.updateNotificationEnabled !== false,
+    forceVersionCheckAt: typeof source.forceVersionCheckAt === 'string' ? source.forceVersionCheckAt : '',
     launchGuardConfig: {
       enabled: Boolean(launchSrc.enabled),
       launchDate: typeof launchSrc.launchDate === 'string' ? launchSrc.launchDate : '',
@@ -304,18 +330,32 @@ export function normalizeMaintenanceConfig(raw) {
       typeof source.currentIncidentReason === 'string' ? source.currentIncidentReason : '',
     incidentHistory: normalizeIncidentHistory(source.incidentHistory),
     title: typeof source.title === 'string' && source.title.trim() ? source.title : DEFAULT_MAINTENANCE_CONFIG.title,
+    titleEn: typeof source.titleEn === 'string' && source.titleEn.trim() ? source.titleEn : DEFAULT_MAINTENANCE_CONFIG.titleEn,
     description:
       typeof source.description === 'string' && source.description.trim()
         ? source.description
         : DEFAULT_MAINTENANCE_CONFIG.description,
+    descriptionEn:
+      typeof source.descriptionEn === 'string' && source.descriptionEn.trim()
+        ? source.descriptionEn
+        : DEFAULT_MAINTENANCE_CONFIG.descriptionEn,
     startedAt: typeof source.startedAt === 'string' ? source.startedAt : '',
     targetTime: typeof source.targetTime === 'string' ? source.targetTime : '',
     footerNote:
       typeof source.footerNote === 'string'
         ? source.footerNote
         : DEFAULT_MAINTENANCE_CONFIG.footerNote,
+    footerNoteEn:
+      typeof source.footerNoteEn === 'string'
+        ? source.footerNoteEn
+        : DEFAULT_MAINTENANCE_CONFIG.footerNoteEn,
+    languageMode: ['id', 'en', 'auto'].includes(source.languageMode) ? source.languageMode : 'id',
     contactEmail: typeof source.contactEmail === 'string' ? source.contactEmail : '',
     messages: messages.length > 0 ? messages : [...FALLBACK_MESSAGES],
+    messagesEn:
+      Array.isArray(source.messagesEn) && source.messagesEn.map((m) => String(m || '').trim()).filter(Boolean).length > 0
+        ? source.messagesEn.map((m) => String(m || '').trim()).filter(Boolean)
+        : [...DEFAULT_MAINTENANCE_CONFIG.messagesEn],
     updatedAt: typeof source.updatedAt === 'string' ? source.updatedAt : '',
     updatedBy: typeof source.updatedBy === 'string' ? source.updatedBy : '',
   };
@@ -1256,6 +1296,36 @@ export async function runMaintenanceDiagnostics({ customPaths = [], realtimeStat
         detail: err?.message || 'Belum tersedia (webhook disimpan lokal; jalankan supabase-maintenance.sql)',
       });
     }
+
+    // 2c. Lintas Modul: users, live_discussion, blogs/comments
+    const crossTables = [
+      { id: 'tbl_users', table: 'users', label: 'Modul Akun & Role (public.users)' },
+      { id: 'tbl_live', table: 'messages', label: 'Modul Live Discussion (public.messages)' },
+      { id: 'tbl_blogs', table: 'blogs', label: 'Modul Blog & Artikel (public.blogs)' },
+    ];
+    for (const item of crossTables) {
+      const tx = performance.now();
+      try {
+        const { error } = await supabase.from(item.table).select('id').limit(1);
+        const latencyMs = Math.round(performance.now() - tx);
+        if (error) throw error;
+        checks.push({
+          id: item.id,
+          name: item.label,
+          status: latencyMs > 1500 ? 'warn' : 'ok',
+          latencyMs,
+          detail: `Terhubung & responsif (${latencyMs} ms)`,
+        });
+      } catch (err) {
+        checks.push({
+          id: item.id,
+          name: item.label,
+          status: 'warn',
+          latencyMs: Math.round(performance.now() - tx),
+          detail: err?.message || `Tabel ${item.table} tidak dapat diakses / belum dibuat`,
+        });
+      }
+    }
   }
 
   // 3. Realtime subscription check
@@ -1353,4 +1423,146 @@ export function validateImportedMaintenanceJson(rawText) {
     throw new Error('File JSON tidak memiliki properti konfigurasi Maintenance yang valid.');
   }
   return normalizeMaintenanceConfig(source);
+}
+
+/**
+ * Mencatat error runtime klien dari GlobalErrorBoundary agar bisa dipantau dari Dashboard.
+ */
+export function recordClientRuntimeError({ message, stack = '', path = '', source = 'GlobalErrorBoundary' } = {}) {
+  if (typeof window === 'undefined' || !message) return;
+  try {
+    const current = readClientRuntimeErrors();
+    const entry = {
+      id: `err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      message: String(message).slice(0, 300),
+      stack: String(stack || '').slice(0, 600),
+      path: path || window.location.pathname || '/',
+      source,
+      timestamp: new Date().toISOString(),
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 120) : '',
+    };
+    const next = [entry, ...current].slice(0, 30);
+    localStorage.setItem(CLIENT_ERRORS_STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent('saipul_client_error_logged', { detail: entry }));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+export function readClientRuntimeErrors() {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CLIENT_ERRORS_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function clearClientRuntimeErrors() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(CLIENT_ERRORS_STORAGE_KEY);
+    window.dispatchEvent(new CustomEvent('saipul_client_error_logged'));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+/**
+ * Mencatat statistik hit maintenance (layar blokir vs bypass token/admin).
+ */
+export function recordMaintenanceMetric(type = 'blocked', path = '/') {
+  if (typeof window === 'undefined') return;
+  try {
+    const current = readMaintenanceMetrics();
+    const key = type === 'bypass' ? 'bypassHits' : type === 'adminBypass' ? 'adminBypassHits' : 'blockedHits';
+    const next = {
+      ...current,
+      [key]: (current[key] || 0) + 1,
+      lastHitAt: new Date().toISOString(),
+      byPath: {
+        ...(current.byPath || {}),
+        [path || '/']: ((current.byPath || {})[path || '/'] || 0) + 1,
+      },
+    };
+    localStorage.setItem(MAINTENANCE_METRICS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+export function readMaintenanceMetrics() {
+  const empty = { blockedHits: 0, bypassHits: 0, adminBypassHits: 0, lastHitAt: null, byPath: {} };
+  if (typeof window === 'undefined') return empty;
+  try {
+    const raw = localStorage.getItem(MAINTENANCE_METRICS_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? { ...empty, ...parsed } : empty;
+  } catch {
+    return empty;
+  }
+}
+
+export function resetMaintenanceMetrics() {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(MAINTENANCE_METRICS_STORAGE_KEY);
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+/**
+ * Mengirim siaran toast darurat real-time ke seluruh pengunjung aktif via Supabase Realtime Broadcast.
+ */
+export async function broadcastEmergencyToast({ title, message, severity = 'warning', durationSec = 12, sender = 'Admin' } = {}) {
+  const payload = {
+    id: `bc-${Date.now()}`,
+    title: String(title || 'Pemberitahuan Sistem').trim(),
+    message: String(message || '').trim(),
+    severity: ['info', 'warning', 'danger', 'success'].includes(severity) ? severity : 'warning',
+    durationSec: Math.max(5, Math.min(60, Number(durationSec) || 12)),
+    sender,
+    sentAt: new Date().toISOString(),
+  };
+
+  if (!payload.message) {
+    throw new Error('Pesan siaran darurat tidak boleh kosong.');
+  }
+
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('saipul_emergency_broadcast', { detail: payload }));
+  }
+
+  if (!isSupabaseConfigured || !supabase) {
+    return { sent: true, mode: 'local', payload };
+  }
+
+  const channel = supabase.channel(EMERGENCY_BROADCAST_CHANNEL);
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timeout koneksi saluran broadcast.')), 5000);
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          clearTimeout(timeout);
+          resolve();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          clearTimeout(timeout);
+          reject(new Error(`Gagal terhubung ke saluran broadcast (${status}).`));
+        }
+      });
+    });
+
+    const resp = await channel.send({
+      type: 'broadcast',
+      event: 'emergency_toast',
+      payload,
+    });
+    return { sent: resp === 'ok', mode: 'supabase', payload };
+  } finally {
+    supabase.removeChannel(channel).catch(() => {});
+  }
 }

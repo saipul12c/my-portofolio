@@ -8,6 +8,7 @@ import SocialLinks from "./components/SocialLinks";
 import BackgroundEffects from "./components/BackgroundEffects";
 import { useScrollReveal } from "./hooks/useScrollReveal";
 import { SPARKLES_ICON } from "./utils/constants";
+import SEO from "../../components/SEO";
 
 export default function Contact() {
   const headerAnim = useScrollReveal(0);
@@ -17,6 +18,12 @@ export default function Contact() {
 
   return (
     <main className="min-h-screen flex flex-col items-center justify-start px-3 sm:px-4 md:px-6 lg:px-8 xl:px-16 py-6 sm:py-10 bg-[#0f172a] text-white relative overflow-hidden">
+      <SEO
+        title="Kontak"
+        description="Hubungi Muhammad Syaiful Mukmin untuk kolaborasi proyek web, pengembangan AI, atau diskusi profesional."
+        keywords="Kontak, Hubungi Syaiful Mukmin, Kolaborasi Web Developer"
+        canonicalPath="/contact"
+      />
       
       {/* Lightweight GPU-friendly background */}
       <BackgroundEffects />

@@ -1,7 +1,7 @@
 // SoftSkills.jsx
 import { useState, useMemo, useCallback, lazy, Suspense } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { Helmet } from "react-helmet";
+import SEO from "../../components/SEO";
 import SoftSkillsHeader from "./components/SoftSkillsHeader";
 import SoftSkillsSearch from "./components/SoftSkillsSearch";
 import SoftSkillsCardGrid from "./components/SoftSkillsCardGrid";
@@ -143,21 +143,12 @@ export default function SoftSkills() {
         <div className="absolute bottom-10 right-10 w-80 h-80 bg-purple-500/10 rounded-full blur-3xl animate-pulse" />
       </div>
 
-      <Helmet>
-        <title>{fallbackSkillsData.sectionTitle || "Soft Skills"} | Portofolio Muhammad Syaiful Mukmin</title>
-        <meta
-          name="description"
-          content="Eksplorasi nilai profesional, kompetensi interpersonal, dan soft skills yang dimiliki oleh Muhammad Syaiful Mukmin."
-        />
-        <meta
-          property="og:title"
-          content={`${fallbackSkillsData.sectionTitle || "Soft Skills"} | Portofolio Muhammad Syaiful Mukmin`}
-        />
-        <meta
-          property="og:description"
-          content="Eksplorasi nilai profesional, kompetensi interpersonal, dan soft skills yang dimiliki oleh Muhammad Syaiful Mukmin."
-        />
-      </Helmet>
+      <SEO
+        title={fallbackSkillsData.sectionTitle || "Soft Skills"}
+        description="Eksplorasi nilai profesional, kompetensi interpersonal, dan soft skills yang dimiliki oleh Muhammad Syaiful Mukmin."
+        keywords="Soft Skills, Kompetensi, Kepemimpinan, Syaiful Mukmin"
+        canonicalPath="/softskills"
+      />
 
       {/* Header */}
       <SoftSkillsHeader title={fallbackSkillsData.sectionTitle} />

@@ -384,6 +384,62 @@ export default function AppearanceTab({
           </div>
         </div>
 
+        {/* Dukungan Multi-Bahasa (ID / EN) */}
+        <div className="pt-4 border-t border-white/10 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 className="text-xs font-bold text-cyan-300">Dukungan Multi-Bahasa (Indonesia / English)</h4>
+              <p className="text-[11px] text-gray-400">
+                Pilih bahasa default layar Maintenance atau gunakan deteksi otomatis browser pengunjung.
+              </p>
+            </div>
+            <select
+              value={draftConfig.languageMode || 'id'}
+              onChange={(e) => updateField('languageMode', e.target.value)}
+              className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+            >
+              <option value="id">Bahasa Indonesia (Default)</option>
+              <option value="en">English Only</option>
+              <option value="auto">Otomatis Sesuai Browser</option>
+            </select>
+          </div>
+
+          {(draftConfig.languageMode === 'en' || draftConfig.languageMode === 'auto') && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-950/70 border border-cyan-500/20">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-gray-300 mb-1">English Title</label>
+                <input
+                  type="text"
+                  value={draftConfig.titleEn || ''}
+                  onChange={(e) => updateField('titleEn', e.target.value)}
+                  placeholder="Site Under Maintenance"
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-gray-300 mb-1">English Description</label>
+                <textarea
+                  rows={2}
+                  value={draftConfig.descriptionEn || ''}
+                  onChange={(e) => updateField('descriptionEn', e.target.value)}
+                  placeholder="We are upgrading our system..."
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-gray-300 mb-1">English Footer Note</label>
+                <input
+                  type="text"
+                  value={draftConfig.footerNoteEn || ''}
+                  onChange={(e) => updateField('footerNoteEn', e.target.value)}
+                  placeholder="We will be back shortly."
+                  className="w-full px-3.5 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Toggle Elemen Tampilan */}
         <div className="pt-3 border-t border-white/10 grid grid-cols-1 sm:grid-cols-3 gap-3">
           {[

@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from "react";
-import { Helmet } from "react-helmet";
+import SEO from "../../../../components/SEO";
 
 // Subkomponen Modular KKN
 import KKNHero from "./components/KKNHero";
@@ -64,18 +64,12 @@ export default function KKN() {
 
   return (
     <>
-      <Helmet>
-        <title>Kuliah Kerja Nyata (KKN) Tematik | S1 PGMI - Muhammad Syaiful Mukmin</title>
-        <meta
-          name="description"
-          content="Dokumentasi lengkap Kuliah Kerja Nyata (KKN) Tematik mahasiswa S1 PGMI: 4 pilar program kerja, linimasa mingguan, digitalisasi UMKM, posyandu, dan galeri pengabdian masyarakat."
-        />
-        <meta property="og:title" content="Kuliah Kerja Nyata (KKN) Tematik - Muhammad Syaiful Mukmin" />
-        <meta
-          property="og:description"
-          content="Bakti nyata mahasiswa untuk kemandirian desa melalui sinergi pendidikan, UMKM, kesehatan lingkungan, dan sosial budaya."
-        />
-      </Helmet>
+      <SEO
+        title="Kuliah Kerja Nyata (KKN) Tematik | S1 PGMI"
+        description="Dokumentasi lengkap Kuliah Kerja Nyata (KKN) Tematik mahasiswa S1 PGMI di Desa Kundan: 4 pilar program kerja, linimasa mingguan, digitalisasi UMKM, posyandu, dan galeri pengabdian masyarakat."
+        keywords="KKN Tematik, Desa Kundan, Haruyan Dayak, S1 PGMI, Syaiful Mukmin"
+        canonicalPath="/kkn"
+      />
 
       <main className="min-h-screen bg-[#0b1120] text-white selection:bg-cyan-500/30 selection:text-cyan-200 overflow-x-hidden">
         {/* 1. Hero Section */}

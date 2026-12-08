@@ -6,6 +6,7 @@ import GalleryShareBar from "./gallery/GalleryShareBar";
 import GalleryRecommendations from "./gallery/GalleryRecommendations";
 import OptimizedImage from "./components/OptimizedImage";
 import { sanitizeUrl, generateAltText } from "./utils/sanitizers";
+import SEO from "../../components/SEO";
 
 export default function AlbumDetail() {
   const { id } = useParams();
@@ -27,6 +28,13 @@ export default function AlbumDetail() {
 
   return (
     <div className="min-h-screen p-4 sm:p-6 md:p-10 bg-[var(--color-gray-900)] text-white">
+      <SEO
+        title={item.title || "Detail Album"}
+        description={item.desc || `Album dokumentasi ${item.title || ""} di galeri Syaiful Mukmin.`}
+        image={Array.isArray(item.src) && item.src[0] ? (typeof item.src[0] === "string" ? item.src[0] : item.src[0]?.src) : undefined}
+        canonicalPath={`/gallery/albums/${id}`}
+        noindex={true}
+      />
       <div className="max-w-5xl mx-auto">
         <div className="mb-6">
           <Link

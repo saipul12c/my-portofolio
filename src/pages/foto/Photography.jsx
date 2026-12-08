@@ -12,6 +12,7 @@ import PhotoRelatedContent from "./foto/PhotoRelatedContent";
 import PhotoSearchRelated from "./foto/PhotoSearchRelated";
 import Pagination from "./foto/Pagination";
 import PhotoStats from "./foto/PhotoStats";
+import SEO from "../../components/SEO";
 
 const loadPhotoModal = () => import("./foto/PhotoModal");
 const PhotoModal = lazy(loadPhotoModal);
@@ -192,6 +193,12 @@ export default function Photography() {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-white flex flex-col items-center px-4 sm:px-6 md:px-8 lg:px-20 py-6 md:py-10 lg:py-16 relative overflow-x-clip">
+      <SEO
+        title="Fotografi"
+        description="Showcase karya fotografi, potret alam, human interest, dan dokumentasi visual oleh Muhammad Syaiful Mukmin."
+        keywords="Fotografi, Photography, Portfolio Foto, Syaiful Mukmin"
+        canonicalPath="/photography"
+      />
       <BackgroundGlow />
 
       <div className="w-full max-w-7xl">

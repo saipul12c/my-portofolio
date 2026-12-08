@@ -7,6 +7,7 @@ import TestimoniSearchFilter from "./components/pencarian/TestimoniSearchFilter"
 import TestimoniGrid from "./components/grid/TestimoniGrid";
 import TestimoniModal from "./components/popup/TestimoniModal";
 import { formatTanggal, similarity } from "./components/utilsTestimoni";
+import SEO from "../../components/SEO";
 
 // Constants
 const ITEMS_PER_PAGE = 6;
@@ -199,6 +200,12 @@ export default function Testimoni() {
 
   return (
     <main className="min-h-screen bg-[var(--color-gray-900)] text-white flex flex-col items-center px-3 sm:px-6 md:px-10 lg:px-12 py-8 sm:py-12 md:py-16 lg:py-24 relative overflow-hidden">
+      <SEO
+        title="Testimoni & Ulasan Mitra"
+        description="Ulasan klien, rekan kolaborasi, dan perusahaan mitra terhadap karya pengembangan web dan AI Syaiful Mukmin."
+        keywords="Testimoni, Review Klien, Portofolio Syaiful Mukmin"
+        canonicalPath="/testimoni"
+      />
       {/* Background Glow */}
       <div className="absolute inset-0 -z-10 pointer-events-none">
         <div className="absolute top-10 left-10 w-72 h-72 bg-cyan-500/15 rounded-full blur-3xl animate-pulse" />

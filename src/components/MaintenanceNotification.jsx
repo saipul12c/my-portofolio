@@ -17,9 +17,11 @@ import {
   Bot,
 } from 'lucide-react';
 import { useMaintenanceCheck } from '../hooks/useMaintenanceCheck';
+import { useMaintenance } from '../context/useMaintenance';
 import { SYSTEM_STATUS_PATH } from '../config/maintenanceRoutes';
 
 export default function MaintenanceNotification() {
+  const { emergencyBroadcast, dismissEmergencyBroadcast } = useMaintenance();
   const {
     config,
     isChecking,
@@ -77,6 +79,52 @@ export default function MaintenanceNotification() {
 
   return (
     <div className="fixed top-20 right-4 sm:right-6 z-[9997] flex flex-col gap-3 max-w-sm w-[calc(100%-2rem)] sm:w-[375px] pointer-events-none">
+      {/* Siaran Toast Darurat Real-Time */}
+      <AnimatePresence>
+        {emergencyBroadcast && (
+          <motion.aside
+            role="alert"
+            aria-live="assertive"
+            initial={{ opacity: 0, y: -16, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10, scale: 0.95 }}
+            transition={{ duration: 0.25 }}
+            className={`pointer-events-auto relative rounded-2xl border p-3.5 shadow-2xl backdrop-blur-xl ${
+              emergencyBroadcast.severity === 'danger'
+                ? 'bg-rose-950/95 border-rose-500/50 text-rose-100'
+                : emergencyBroadcast.severity === 'success'
+                  ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'
+                  : emergencyBroadcast.severity === 'info'
+                    ? 'bg-cyan-950/95 border-cyan-500/50 text-cyan-100'
+                    : 'bg-amber-950/95 border-amber-500/50 text-amber-100'
+            }`}
+          >
+            <div className="flex items-start gap-3 pr-6">
+              <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                <Megaphone className="w-4 h-4 animate-pulse" />
+              </div>
+              <div className="flex-1 text-xs space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-bold uppercase tracking-wide">
+                    Siaran Langsung
+                  </span>
+                  <p className="font-bold leading-snug">{emergencyBroadcast.title}</p>
+                </div>
+                <p className="opacity-95 leading-relaxed">{emergencyBroadcast.message}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={dismissEmergencyBroadcast}
+              className="absolute top-2.5 right-2.5 p-1 rounded-lg hover:bg-white/10 opacity-75 hover:opacity-100 cursor-pointer"
+              aria-label="Tutup siaran"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.aside>
+        )}
+      </AnimatePresence>
+
       {/* Pengumuman Pra-Maintenance / Banner Global */}
       <AnimatePresence>
         {shouldShowAnnouncement && (

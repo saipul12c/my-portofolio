@@ -18,6 +18,7 @@ import testimonialsData from '../../data/testimoni/testimonials.json';
 import certificatesData from '../../data/sertif/certificates.json';
 import dataBahasa from '../../data/bahasa/data.json';
 import educationData from '../../data/pendidikan/data.json';
+import SEO from '../../components/SEO';
 
 const CVsaya = () => {
   const { isCopied, copyEmail } = useCopyToClipboard();
@@ -63,6 +64,12 @@ const CVsaya = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900/20 to-slate-900 py-8 px-4 sm:px-6 lg:px-8">
+      <SEO
+        title="CV Digital Interaktif"
+        description="Curriculum Vitae interaktif Muhammad Syaiful Mukmin: ringkasan profesional, pengalaman, proyek unggulan, dan sertifikasi."
+        keywords="CV, Curriculum Vitae, Resume, Syaiful Mukmin"
+        canonicalPath="/cv-saya"
+      />
       <div className="max-w-7xl mx-auto">
         <Header isCopied={isCopied} copyEmail={copyEmail} metrics={metrics} />
 

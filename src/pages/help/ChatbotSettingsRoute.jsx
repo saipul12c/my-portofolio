@@ -1,5 +1,6 @@
 import { useParams, useNavigate } from "react-router-dom";
 import { ChatbotSettings } from "../../components/helpbutton/chat/components/ChatbotSettings";
+import SEO from "../../components/SEO";
 
 const TAB_MAP = {
   general: 'umum',
@@ -35,6 +36,7 @@ export default function ChatbotSettingsRoute() {
 
   return (
     <div className="fixed bottom-24 right-80 z-[10000]">
+      <SEO title="Pengaturan SaipulAI" noindex={true} />
       <ChatbotSettings 
         onClose={handleClose} 
         initialTab={initialTab}

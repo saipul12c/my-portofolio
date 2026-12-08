@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/useAuth';
+import SEO from '../../components/SEO';
 
 const Profile = () => {
   const { user, logout, updateProfile } = useAuth();
@@ -46,6 +47,7 @@ const Profile = () => {
 
   return (
     <div className="max-w-3xl mx-auto p-6 sm:p-8 bg-slate-900/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl my-8 text-white">
+      <SEO title="Profil Akun" noindex={true} />
       <div className="flex items-center gap-4">
         <img src={user.avatar_url || '/avatar/default.png'} alt="avatar" className="w-20 h-20 rounded-full object-cover border-2 border-cyan-400/40" />
         <div>

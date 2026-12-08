@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Lock, Unlock, LogIn, Mail } from "lucide-react";
 import { motion } from "framer-motion";
+import SEO from "../../components/SEO";
 
 export default function Unauthorized() {
   const [message, setMessage] = useState("");
@@ -69,6 +70,7 @@ export default function Unauthorized() {
 
   return (
     <div className="relative flex flex-col items-center justify-center min-h-[100vh] text-center px-6 bg-gradient-to-br from-slate-950 via-slate-900 to-gray-900 text-white overflow-hidden">
+      <SEO title="401 - Akses Tidak Sah" noindex={true} />
       
       {/* Efek latar belakang */}
       <div className="absolute inset-0 pointer-events-none">

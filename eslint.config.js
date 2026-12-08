@@ -47,6 +47,8 @@ export default defineConfig([
       'update-role.js',
       'test-supabase.js',
       'api/**/*.js',
+      'netlify/**/*.js',
+      'scripts/**/*.{js,mjs}',
       'bin/**/*.js',
       'server/**/*.js',
       'test/**/*.js',

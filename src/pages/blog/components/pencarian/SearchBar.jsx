@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { Bot, History, Sparkles, Send } from "lucide-react";
+import { Bot, History, Sparkles, Loader2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 export default function SearchBar({
@@ -7,7 +7,8 @@ export default function SearchBar({
   searchTerm,
   setSearchTerm,
   setCurrentPage,
-  onAiClick // New prop if we want to trigger something specific
+  onAiClick, // New prop if we want to trigger something specific
+  isAiLoading = false
 }) {
   const [localSearchValue, setLocalSearchValue] = useState(searchTerm);
   const [predictedTerm, setPredictedTerm] = useState("");
@@ -136,6 +137,17 @@ export default function SearchBar({
 
   // === ⌨️ Keyboard navigation ===
   const handleKeyDown = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (showSuggestions && suggestions.length > 0 && highlightIndex >= 0) {
+        const selected = suggestions[highlightIndex].text;
+        handleSelectSuggestion(selected);
+      } else if (localSearchValue.trim()) {
+        handleAiAsk();
+      }
+      return;
+    }
+
     if (!showSuggestions || suggestions.length === 0) return;
 
     if (e.key === "ArrowDown") {
@@ -148,14 +160,6 @@ export default function SearchBar({
       setHighlightIndex((prev) =>
         prev > 0 ? prev - 1 : suggestions.length - 1
       );
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (highlightIndex >= 0) {
-        const selected = suggestions[highlightIndex].text;
-        handleSelectSuggestion(selected);
-      } else if (predictedTerm) {
-        handleSelectSuggestion(predictedTerm);
-      }
     } else if (e.key === "Escape") {
       setShowSuggestions(false);
       setHighlightIndex(-1);
@@ -206,13 +210,15 @@ export default function SearchBar({
   }, [blogs]);
 
   const handleAiAsk = () => {
-    if (localSearchValue) {
+    const trimmed = localSearchValue.trim();
+    if (trimmed) {
       // Trigger AI search
-      saveToHistory(localSearchValue);
-      setSearchTerm(localSearchValue);
+      saveToHistory(trimmed);
+      setSearchTerm(trimmed);
       setCurrentPage(1);
+      setShowSuggestions(false);
       // Trigger AI visibility
-      if (typeof onAiClick === "function") onAiClick();
+      if (typeof onAiClick === "function") onAiClick(trimmed);
     } else {
       // Maybe focus input?
       inputRef.current?.focus();
@@ -389,14 +395,26 @@ export default function SearchBar({
 
         {/* --- Tanya AI Button --- */}
         <button
+          type="button"
           onClick={handleAiAsk}
-          className="flex items-center justify-center gap-2 px-6 py-3 bg-gray-900/60 border border-gray-700/50 
-          hover:border-cyan-500/50 rounded-xl text-gray-300 hover:text-white transition-all 
-          duration-300 group relative overflow-hidden backdrop-blur-md shadow-lg"
+          disabled={isAiLoading}
+          aria-busy={isAiLoading}
+          className={`flex items-center justify-center gap-2 px-6 py-3 border rounded-xl transition-all 
+          duration-300 group relative overflow-hidden backdrop-blur-md shadow-lg ${
+            isAiLoading
+              ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-200 cursor-wait"
+              : "bg-gray-900/60 border-gray-700/50 hover:border-cyan-500/50 text-gray-300 hover:text-white cursor-pointer"
+          }`}
         >
           <div className="absolute inset-0 bg-gradient-to-r from-cyan-500/10 to-purple-500/10 opacity-0 group-hover:opacity-100 transition-opacity" />
-          <Bot className="w-5 h-5 text-cyan-400 group-hover:animate-pulse" />
-          <span className="text-sm font-medium">Tanya AI</span>
+          {isAiLoading ? (
+            <Loader2 className="w-5 h-5 text-cyan-400 animate-spin" />
+          ) : (
+            <Bot className="w-5 h-5 text-cyan-400 group-hover:animate-pulse" />
+          )}
+          <span className="text-sm font-medium whitespace-nowrap">
+            {isAiLoading ? "Menjawab..." : "Tanya AI"}
+          </span>
         </button>
       </div>
 

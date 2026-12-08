@@ -31,6 +31,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import { ACHIEVEMENTS } from '../hooks/useAchievements';
+import SEO from '../../../components/SEO';
 
 const Dashboard = () => {
   const navigate = useNavigate();
@@ -799,6 +800,7 @@ const Dashboard = () => {
   if (loading) {
     return (
       <div className="min-h-screen bg-gray-900 flex items-center justify-center">
+        <SEO title="Dashboard Live Discussion" noindex={true} />
         <div className="text-center">
           <div className="inline-block animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-cyan-400 mb-4"></div>
           <p className="text-cyan-300 text-lg">Loading Dashboard...</p>
@@ -809,6 +811,7 @@ const Dashboard = () => {
 
   return (
     <div className={`theme-${theme} min-h-screen bg-[var(--theme-bg)] text-[var(--theme-text)] font-sans selection:bg-[var(--theme-accent)]/30 flex flex-col md:flex-row overflow-hidden`}>
+      <SEO title="Dashboard Live Discussion" noindex={true} />
       {/* Background Decor */}
       <div className="fixed inset-0 pointer-events-none z-0">
         <div className="absolute top-[-10%] right-[-5%] w-[600px] h-[600px] bg-[var(--theme-accent)]/5 rounded-full blur-[120px]" />

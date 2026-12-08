@@ -52,6 +52,23 @@ export default function Maintenance({
     [previewConfig, liveConfig]
   );
 
+  const [visitorLang, setVisitorLang] = useState(() => {
+    if (activeConfig.languageMode === 'en') return 'en';
+    if (activeConfig.languageMode === 'id') return 'id';
+    if (typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().startsWith('en')) {
+      return 'en';
+    }
+    return 'id';
+  });
+
+  useEffect(() => {
+    if (activeConfig.languageMode === 'en' || activeConfig.languageMode === 'id') {
+      setVisitorLang(activeConfig.languageMode);
+    }
+  }, [activeConfig.languageMode]);
+
+  const useEn = visitorLang === 'en';
+
   const isGlobalScope = Boolean(
     scope === "global" ||
       (previewConfig ? previewConfig.globalEnabled : scheduleState?.effectiveGlobalEnabled)
@@ -68,14 +85,14 @@ export default function Maintenance({
 
     if (isGlobalScope) {
       return {
-        badge: customPageInfo.badge?.trim() || "Pemeliharaan Sistem Global",
-        title: customPageInfo.title?.trim() || activeConfig.title,
-        description: customPageInfo.description?.trim() || activeConfig.description,
-        footerNote: customPageInfo.footerNote?.trim() || activeConfig.footerNote,
+        badge: customPageInfo.badge?.trim() || (useEn ? "Global System Maintenance" : "Pemeliharaan Sistem Global"),
+        title: customPageInfo.title?.trim() || (useEn ? activeConfig.titleEn || activeConfig.title : activeConfig.title),
+        description: customPageInfo.description?.trim() || (useEn ? activeConfig.descriptionEn || activeConfig.description : activeConfig.description),
+        footerNote: customPageInfo.footerNote?.trim() || (useEn ? activeConfig.footerNoteEn || activeConfig.footerNote : activeConfig.footerNote),
         contactEmail: customPageInfo.contactEmail?.trim() || activeConfig.contactEmail,
         theme: customPageInfo.theme || activeConfig.theme || "teal",
         iconName: customPageInfo.iconName || activeConfig.iconName || "Wrench",
-        messages: activeConfig.messages,
+        messages: useEn && Array.isArray(activeConfig.messagesEn) && activeConfig.messagesEn.length > 0 ? activeConfig.messagesEn : activeConfig.messages,
         progressSteps: activeConfig.progressSteps || [],
         ctaLinks: customCtas.length > 0 ? customCtas : activeConfig.ctaLinks || [],
         startedAt: customPageInfo.startedAt || activeConfig.startedAt,
@@ -93,6 +110,7 @@ export default function Maintenance({
       ? customPageInfo.progressSteps
       : [];
 
+    const activeMsgs = useEn && Array.isArray(activeConfig.messagesEn) && activeConfig.messagesEn.length > 0 ? activeConfig.messagesEn : activeConfig.messages;
     return {
       badge:
         customPageInfo.badge?.trim() ||
@@ -103,16 +121,16 @@ export default function Maintenance({
         defaultPageInfo.title ||
         (matchedPage?.label
           ? `${matchedPage.label} Sedang Dalam Perawatan`
-          : activeConfig.title),
+          : (useEn ? activeConfig.titleEn || activeConfig.title : activeConfig.title)),
       description:
         customPageInfo.description?.trim() ||
         legacyNote ||
         defaultPageInfo.description ||
-        activeConfig.description,
+        (useEn ? activeConfig.descriptionEn || activeConfig.description : activeConfig.description),
       footerNote:
         customPageInfo.footerNote?.trim() ||
         defaultPageInfo.footerNote ||
-        activeConfig.footerNote,
+        (useEn ? activeConfig.footerNoteEn || activeConfig.footerNote : activeConfig.footerNote),
       contactEmail: customPageInfo.contactEmail?.trim() || activeConfig.contactEmail,
       theme: customPageInfo.theme || activeConfig.theme || "teal",
       iconName: customPageInfo.iconName || activeConfig.iconName || "Wrench",
@@ -121,14 +139,14 @@ export default function Maintenance({
           ? customMessages
           : defaultMessages.length > 0
             ? defaultMessages
-            : activeConfig.messages,
+            : activeMsgs,
       progressSteps:
         customSteps.length > 0 ? customSteps : activeConfig.progressSteps || [],
       ctaLinks: customCtas.length > 0 ? customCtas : activeConfig.ctaLinks || [],
       startedAt: customPageInfo.startedAt || activeConfig.startedAt,
       targetTime: customPageInfo.targetTime || activeConfig.targetTime,
     };
-  }, [activeConfig, isGlobalScope, matchedPage, pageConfig, pageNote]);
+  }, [activeConfig, isGlobalScope, matchedPage, pageConfig, pageNote, useEn]);
 
   const theme = useMemo(() => getMaintenanceTheme(resolvedInfo.theme), [resolvedInfo.theme]);
   const HeroIcon = ICON_MAP[resolvedInfo.iconName] || Wrench;

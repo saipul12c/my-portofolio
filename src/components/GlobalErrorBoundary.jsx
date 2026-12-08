@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
+import { recordClientRuntimeError } from '../services/maintenanceService';
 
 /**
  * 🛡️ GlobalErrorBoundary
@@ -29,6 +30,12 @@ class GlobalErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     console.error('🛡️ [GlobalErrorBoundary] Error tertangkap:', error, errorInfo);
     this.setState({ errorInfo });
+    recordClientRuntimeError({
+      message: error?.message || String(error || 'Unknown Runtime Error'),
+      stack: errorInfo?.componentStack || error?.stack || '',
+      path: typeof window !== 'undefined' ? window.location.pathname : '/',
+      source: 'GlobalErrorBoundary',
+    });
   }
 
   handleReset = () => {

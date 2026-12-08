@@ -18,6 +18,7 @@ import askAI, {
   AI_SEARCH_HISTORY_COLORS
 } from "../faq/AI/Bot";
 import { Link, useNavigate } from "react-router-dom";
+import SEO from "../../SEO";
 
 // Update iconMap untuk mendukung semua ikon
 const iconMap = {
@@ -484,6 +485,12 @@ export default function HelpCommitmentItem() {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-white py-8 px-4 relative overflow-hidden">
+      <SEO
+        title="Komitmen & Prinsip Kerja"
+        description="Komitmen kualitas, nilai profesional, dan standar pengembangan perangkat lunak oleh Muhammad Syaiful Mukmin."
+        keywords="Komitmen, Prinsip Kerja, Kualitas, Syaiful Mukmin"
+        canonicalPath="/help/commitment"
+      />
       {/* Background */}
       <div className="absolute inset-0 bg-gradient-to-br from-cyan-500/5 via-transparent to-purple-500/5 pointer-events-none" />
 

@@ -17,6 +17,7 @@ import { useProfileData } from "./hooks/useProfileData";
 import { useDataProcessing } from "./hooks/useDataProcessing";
 import { getInitials } from "./utils/helpers";
 import { OWNER_FACTS } from "./utils/constants";
+import SEO from "../../components/SEO";
 
 // Sections
 import { ProfileSidebar } from "./components/sections/ProfileSidebar";
@@ -110,6 +111,12 @@ export default function ProfileAdmin() {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-white py-8 sm:py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+      <SEO
+        title="Profil Owner"
+        description="Profil lengkap pemilik portofolio Muhammad Syaiful Mukmin beserta ringkasan proyek, blog, sertifikat, dan ekosistem digital."
+        keywords="Profil Owner, Syaiful Mukmin, EduTech Innovator"
+        canonicalPath="/owner"
+      />
       {/* Background Subtle Gradient Blobs */}
       <div className="absolute top-10 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute top-1/2 right-10 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none" />

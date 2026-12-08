@@ -14,10 +14,16 @@ export function getKnowledgeResponse(userInput, safeKnowledgeBase, settings) {
   try {
     const targetLang = (settings?.language === 'en') ? 'en' : (settings?.language === 'id' ? 'id' : 'auto');
 
+    const model = settings?.aiModel || 'enhanced';
+    const searchDepth = settings?.creativeMode || model === 'advanced' || model === 'expert'
+      ? 'comprehensive'
+      : (model === 'basic' ? 'quick' : 'standard');
+    const threshold = model === 'basic' ? 0.55 : (model === 'advanced' || model === 'expert' ? 0.3 : 0.4);
+
     // Gunakan Smart KB Query (Advanced Fuzzy Search) sebagai prioritas utama
     const smartResults = smartKBQuery(userInput, safeKnowledgeBase, {
-      searchDepth: settings?.creativeMode ? 'comprehensive' : 'standard',
-      threshold: 0.4, // Threshold lebih rendah untuk fuzzy matching
+      searchDepth,
+      threshold, // Disesuaikan dengan Tingkat Model AI
       maxResults: 1,
       targetLanguage: targetLang,
       language: settings?.language || 'auto'
@@ -177,24 +183,27 @@ export function getKnowledgeResponse(userInput, safeKnowledgeBase, settings) {
     }
 
     // Fallback: Direct Deep Neural Pipeline Query (Level 1 + Level 2)
-    try {
-      const neuralResult = processDeepNeuralQuery(userInput, safeKnowledgeBase);
-      if (neuralResult && neuralResult.isHighConfidenceSemantic) {
-        const neuralAnswer = formatNeuralAnswer(neuralResult);
-        if (neuralAnswer) {
-          return {
-            text: neuralAnswer,
-            source: {
-              type: 'deep_neural_fallback',
-              id: neuralResult.topClass,
-              score: neuralResult.bestMatch.score
-            },
-            confidence: Math.min(0.95, 0.70 + (neuralResult.bestMatch.score * 0.25))
-          };
+    // Hanya aktif pada mode enhanced/advanced/expert (bukan basic)
+    if (model !== 'basic') {
+      try {
+        const neuralResult = processDeepNeuralQuery(userInput, safeKnowledgeBase);
+        if (neuralResult && neuralResult.isHighConfidenceSemantic) {
+          const neuralAnswer = formatNeuralAnswer(neuralResult);
+          if (neuralAnswer) {
+            return {
+              text: neuralAnswer,
+              source: {
+                type: 'deep_neural_fallback',
+                id: neuralResult.topClass,
+                score: neuralResult.bestMatch.score
+              },
+              confidence: Math.min(0.95, 0.70 + (neuralResult.bestMatch.score * 0.25))
+            };
+          }
         }
+      } catch (e) {
+        console.warn('Direct neural query fallback failed:', e);
       }
-    } catch (e) {
-      console.warn('Direct neural query fallback failed:', e);
     }
 
     // No match found

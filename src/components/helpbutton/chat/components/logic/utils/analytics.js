@@ -112,48 +112,86 @@ function extractDataFromUploadedFiles(kb = {}) {
 }
 
 /**
- * Logika Prediksi & Prakiraan Cerdas (Harga, Cuaca, Penjualan, & Topik Umum)
+ * Regresi Linear Sederhana (Ordinary Least Squares) untuk proyeksi deret angka nyata
+ */
+function computeLinearForecast(values = []) {
+  const n = values.length;
+  if (n < 2) return null;
+
+  let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += i;
+    sumY += values[i];
+    sumXY += i * values[i];
+    sumXX += i * i;
+  }
+
+  const denom = (n * sumXX) - (sumX * sumX);
+  const slope = denom === 0 ? 0 : ((n * sumXY) - (sumX * sumX === 0 ? 0 : sumX * sumY)) / denom;
+  const intercept = (sumY - slope * sumX) / n;
+  const nextValue = intercept + slope * n;
+  const meanY = sumY / n;
+
+  // Hitung R-squared untuk mengukur kecocokan tren
+  let ssTot = 0, ssRes = 0;
+  for (let i = 0; i < n; i++) {
+    const pred = intercept + slope * i;
+    ssTot += Math.pow(values[i] - meanY, 2);
+    ssRes += Math.pow(values[i] - pred, 2);
+  }
+  const r2 = ssTot === 0 ? 1 : Math.max(0, 1 - (ssRes / ssTot));
+
+  return {
+    n,
+    slope,
+    intercept,
+    nextValue,
+    meanY,
+    r2,
+    trendLabel: slope > 0.01 ? 'Naik (Positif)' : (slope < -0.01 ? 'Turun (Negatif)' : 'Stabil (Datar)')
+  };
+}
+
+/**
+ * Logika Prediksi & Prakiraan Berbasis Data (Regresi Linear / Data Dokumen)
+ * Tidak mengarang angka cuaca/saham real-time jika tidak ada data masukan.
  * @param {string} dataType - 'harga' | 'cuaca' | 'penjualan' | 'umum'
  * @param {string|object} opts - string query pengguna atau opsi tambahan
  * @param {object} kb - basis pengetahuan untuk integrasi data kontekstual
  */
 export function generatePrediction(dataType = 'umum', opts = {}, kb = {}) {
   const queryStr = typeof opts === 'string' ? opts.toLowerCase() : (opts.query || '').toLowerCase();
+  const rawQuery = typeof opts === 'string' ? opts : (opts.query || '');
 
-  const predictions = {
-    harga: {
-      defaultItems: ['saham sektor teknologi', 'emas batangan', 'aset kripto (BTC/ETH)', 'properti residensial', 'kurs valas (USD/IDR)'],
-      trends: ['mengalami kenaikan moderat 3-12%', 'bergerak dalam tren koreksi 3-8%', 'stabil dengan volatilitas terukur', 'dalam fase konsolidasi'],
-      factors: ['tingkat suku bunga acuan', 'inflasi global dan domestik', 'volume permintaan pasar', 'sentimen makroekonomi'],
-      timeframes: ['1-2 minggu ke depan', 'bulan depan', '3-6 bulan mendatang', 'semester depan'],
-      confidence: [72, 78, 85, 90]
-    },
-    cuaca: {
-      defaultLocations: ['wilayah Anda', 'area perkotaan', 'kawasan sekitar'],
-      conditions: ['cerah berawan dengan potensi angin sejuk', 'hujan ringan pada sore hari', 'mendung berawan', 'hujan sedang disertai kilat sesaat', 'cerah terik'],
-      temperatures: ['24-29°C', '26-32°C', '22-27°C', '28-34°C'],
-      advice: ['siapkan payung atau jas hujan untuk antisipasi', 'gunakan tabir surya jika beraktivitas di luar ruangan', 'pastikan ventilasi ruangan memadai', 'kondisi cuaca sangat mendukung aktivitas luar ruang'],
-      confidence: [75, 82, 88, 92]
-    },
-    penjualan: {
-      defaultItems: ['produk utama', 'kategori terlaris', 'layanan digital'],
-      trends: ['meningkat signifikan berkat ekspansi kanal', 'stabil dengan repeat order konsisten', 'potensi kenaikan musiman 10-25%', 'dalam tren pertumbuhan bertahap'],
-      factors: ['efektivitas kampanye promosi', 'retensi pelanggan aktif', 'daya beli segmen pasar', 'diferensiasi layanan'],
-      recommendations: ['perkuat retensi pelanggan setia', 'optimalkan ketersediaan stok & inventori', 'tingkatkan efektivitas pemasaran digital', 'perluas kolaborasi dan kanal distribusi'],
-      confidence: [70, 80, 85, 90]
-    },
-    umum: {
-      trends: ['menunjukkan tren pertumbuhan positif dan bertahap', 'mengalami stabilisasi setelah fase akselerasi', 'memerlukan penyesuaian strategi mitigasi', 'berada dalam momentum peluang yang menjanjikan'],
-      factors: ['kualitas eksekusi strategi', 'adaptabilitas terhadap dinamika kebutuhan pengguna', 'efisiensi alokasi sumber daya', 'konsistensi evaluasi berkala'],
-      recommendations: ['lakukan evaluasi metrik secara berkala', 'utamakan mitigasi risiko terukur', 'optimalkan komunikasi dan kolaborasi tim'],
-      confidence: [75, 80, 85, 88]
+  // 1. Cek apakah pengguna menyertakan deret angka atau file CSV/Excel terunggah
+  const queryNumbers = extractNumbersFromText(rawQuery);
+  const uploadedTable = extractDataFromUploadedFiles(kb);
+  const series = queryNumbers.length >= 3
+    ? queryNumbers
+    : (uploadedTable && uploadedTable.values.length >= 3 ? uploadedTable.values : null);
+
+  if (series) {
+    const forecast = computeLinearForecast(series);
+    if (forecast) {
+      const sourceLabel = queryNumbers.length >= 3
+        ? `input deret angka Anda (${forecast.n} titik data)`
+        : `dokumen **${uploadedTable.fileName}** kolom \`${uploadedTable.columnName}\` (${forecast.n} baris)`;
+      const confPct = clampConfidence(Math.round(forecast.r2 * 100));
+
+      return `📈 **Proyeksi Regresi Linear (On-Device)**\n\n` +
+        `• **Sumber Data**: ${sourceLabel}\n` +
+        `• **Arah Tren**: ${forecast.trendLabel} (kemiringan/slope: \`${forecast.slope.toFixed(2)}\` per periode)\n` +
+        `• **Rata-rata Historis**: **${forecast.meanY.toFixed(2)}**\n` +
+        `• **Estimasi Nilai Periode Berikutnya**: **${forecast.nextValue.toFixed(2)}**\n` +
+        `• **Kecocokan Tren ($R^2$)**: **${confPct}%**\n\n` +
+        `💡 *Dihitung secara deterministik menggunakan Ordinary Least Squares (OLS) tanpa tebakan acak.*`;
     }
-  };
+  }
 
   // Normalisasi dataType
   let targetType = dataType;
-  if (!predictions[targetType]) {
-    if (queryStr.includes('harga') || queryStr.includes('saham') || queryStr.includes('emas') || queryStr.includes('crypto') || queryStr.includes('kripto')) {
+  if (!['harga', 'cuaca', 'penjualan', 'umum'].includes(targetType)) {
+    if (queryStr.includes('harga') || queryStr.includes('saham') || queryStr.includes('emas') || queryStr.includes('crypto') || queryStr.includes('kripto') || queryStr.includes('kurs')) {
       targetType = 'harga';
     } else if (queryStr.includes('cuaca') || queryStr.includes('weather') || queryStr.includes('hujan') || queryStr.includes('suhu')) {
       targetType = 'cuaca';
@@ -164,106 +202,33 @@ export function generatePrediction(dataType = 'umum', opts = {}, kb = {}) {
     }
   }
 
-  const pred = predictions[targetType] || predictions.umum;
-
-  // 1. Tangani Prediksi Cuaca Khusus
+  // 2. Penolakan jujur untuk data real-time eksternal (cuaca / harga pasar) tanpa input data
   if (targetType === 'cuaca') {
-    // Ekstraksi nama kota jika ada di kueri
-    const cities = ['jakarta', 'bandung', 'surabaya', 'medan', 'semarang', 'yogyakarta', 'bali', 'makassar', 'bogor', 'bekasi', 'tangerang', 'depok'];
-    const foundCity = cities.find(c => queryStr.includes(c));
-    const locationName = foundCity ? foundCity.charAt(0).toUpperCase() + foundCity.slice(1) : choose(pred.defaultLocations, 'wilayah Anda');
-
-    const condition = choose(pred.conditions, 'cerah berawan');
-    const temp = choose(pred.temperatures, '25-30°C');
-    const advice = choose(pred.advice, 'pantau kondisi langit sebelum bepergian');
-    const conf = clampConfidence(choose(pred.confidence, 82));
-
-    return `🌤️ **Prakiraan Cuaca: ${locationName}**\n\n` +
-      `• **Kondisi Cuaca**: ${condition}\n` +
-      `• **Perkiraan Suhu**: ${temp}\n` +
-      `• **Tingkat Akurasi Model**: ±${conf}%\n\n` +
-      `💡 **Saran Praktis**: ${advice}.\n` +
-      `*Prakiraan cuaca lokal dihitung berdasarkan estimasi pola meteorologis terintegrasi.*`;
+    return `🌤️ **Batas Layanan Prakiraan Cuaca**\n\n` +
+      `SaipulAI berjalan **100% lokal (on-device)** tanpa koneksi ke sensor meteorologi atau API cuaca real-time, sehingga saya tidak dapat memprediksi suhu atau hujan secara langsung agar tidak mengarang data.\n\n` +
+      `💡 **Alternatif**: Anda dapat memasukkan deret suhu/curah hujan historis (minimal 3 angka, contoh: \`prediksi tren suhu 28, 29, 31, 30\`) untuk saya hitung proyeksinya dengan regresi linear.`;
   }
 
-  // 2. Tangani Prediksi Harga / Finansial
   if (targetType === 'harga') {
-    // Deteksi subjek spesifik dari kueri
-    let subject = 'Aset instrumen pasar';
-    if (queryStr.includes('emas')) subject = 'Emas batangan (Logam Mulia)';
-    else if (queryStr.includes('bitcoin') || queryStr.includes('btc')) subject = 'Bitcoin (BTC)';
-    else if (queryStr.includes('saham')) subject = 'Indeks saham terindeks';
-    else if (queryStr.includes('dolar') || queryStr.includes('usd')) subject = 'Nilai tukar USD/IDR';
-    else if (queryStr.includes('properti')) subject = 'Sektor properti residensial';
-    else subject = choose(pred.defaultItems, 'Portofolio aset terpilih');
-
-    const trend = choose(pred.trends, 'stabil dengan pergerakan terukur');
-    const factor = choose(pred.factors, 'faktor makroekonomi dan likuiditas pasar');
-    const timeframe = choose(pred.timeframes, '1-3 bulan ke depan');
-    const conf = clampConfidence(choose(pred.confidence, 80));
-
-    let trendIcon = '📈';
-    let analysisNote = 'Tren mengarah pada akumulasi positif. Pastikan diversifikasi tetap terjaga.';
-    if (/turun|koreksi|penurunan/i.test(trend)) {
-      trendIcon = '📉';
-      analysisNote = 'Tren menunjukkan fase konsolidasi atau koreksi wajar. Pertimbangkan strategi dollar-cost averaging (DCA).';
-    }
-
-    return `🔮 **Prediksi & Analisis Finansial: ${subject}**\n\n` +
-      `• **Proyeksi Tren**: ${trend} dalam rentang **${timeframe}**\n` +
-      `• **Faktor Penggerak Utama**: ${factor}\n` +
-      `• **Tingkat Keyakinan Model**: ${conf}%\n\n` +
-      `${trendIcon} **Analisis Pasar**: ${analysisNote}\n\n` +
-      `⚠️ *Catatan: Proyeksi ini merupakan estimasi berbasis pola data historis dan bukan merupakan nasihat finansial mutlak. Selalu terapkan manajemen risiko.*`;
+    return `📊 **Batas Proyeksi Harga & Pasar Real-Time**\n\n` +
+      `SaipulAI tidak terhubung ke feed bursa saham, harga emas, atau kurs valuta real-time.\n\n` +
+      `💡 **Cara Menggunakan Proyeksi Nyata**:\n` +
+      `1. Ketikkan minimal 3 angka historis langsung di chat (misal: \`prediksi harga 100, 105, 112, 118\`).\n` +
+      `2. Atau unggah file **CSV/Excel** berisi kolom angka di menu upload, lalu minta saya memproyeksikannya.`;
   }
 
-  // 3. Tangani Prediksi Penjualan (Mendukung data file yang diunggah)
-  if (targetType === 'penjualan') {
-    const uploadedData = extractDataFromUploadedFiles(kb);
-    let dataSourceNote = '';
-    let growthEst = '8-18%';
-
-    if (uploadedData) {
-      const avg = uploadedData.values.reduce((a, b) => a + b, 0) / uploadedData.values.length;
-      dataSourceNote = ` *(Berdasarkan data dokumen **${uploadedData.fileName}**, kolom \`${uploadedData.columnName}\` dengan rerata ${avg.toFixed(1)})*`;
-      growthEst = '12-24%';
-    }
-
-    const item = choose(pred.defaultItems, 'Penjualan produk/layanan');
-    const trend = choose(pred.trends, 'tumbuh stabil');
-    const factor = choose(pred.factors, 'efektivitas strategi pemasaran dan loyalitas pelanggan');
-    const rec = choose(pred.recommendations, 'optimalkan saluran konversi utama');
-    const conf = clampConfidence(choose(pred.confidence, 82));
-
-    return `📊 **Proyeksi Kinerja Penjualan**${dataSourceNote}\n\n` +
-      `• **Fokus Kategori**: ${item}\n` +
-      `• **Estimasi Pertumbuhan**: ${growthEst} (${trend})\n` +
-      `• **Katalis Pertumbuhan**: ${factor}\n` +
-      `• **Akurasi Analitik**: ${conf}%\n\n` +
-      `💡 **Rekomendasi Strategis**: ${rec}.\n` +
-      `*Gunakan data historis untuk memvalidasi laju inventori dan proyeksi anggaran secara berkala.*`;
-  }
-
-  // 4. Tangani Prediksi Umum
-  // Ekstrak topik umum dari kueri jika ada
+  // 3. Proyeksi penjualan / umum tanpa deret angka
   const cleanTopic = queryStr
     .replace(/(?:prediksi|forecast|ramalan|proyeksi|bagaimana|tentang|apakah|kira-kira)\b/gi, '')
     .trim();
   const topicTitle = cleanTopic.length > 2
     ? cleanTopic.charAt(0).toUpperCase() + cleanTopic.slice(1)
-    : 'Perkembangan Tren & Proyeksi';
+    : (targetType === 'penjualan' ? 'Penjualan' : 'Tren Data');
 
-  const trend = choose(pred.trends, 'berkembang stabil ke arah positif');
-  const factor = choose(pred.factors, 'konsistensi eksekusi dan adopsi strategi yang tepat');
-  const rec = choose(pred.recommendations, 'tetapkan metrik evaluasi bertahap');
-  const conf = clampConfidence(choose(pred.confidence, 80));
-
-  return `🔮 **Analisis Proyeksi: ${topicTitle}**\n\n` +
-    `• **Arah Proyeksi**: Diperkirakan ${trend} dalam jangka menengah.\n` +
-    `• **Faktor Kunci Penentu**: ${factor}.\n` +
-    `• **Tingkat Keyakinan Analitis**: ${conf}%\n\n` +
-    `💡 **Langkah Rekomendasi**: ${rec}.\n` +
-    `⚠️ *Catatan: Proyeksi ini merupakan analisis probabilitas berbasis logika sistem dan dinamika konteks.*`;
+  return `🔮 **Butuh Data Historis untuk Proyeksi: ${topicTitle}**\n\n` +
+    `Agar hasil proyeksi akurat dan tidak bersifat tebakan acak, SaipulAI membutuhkan minimal **3 titik data angka**.\n\n` +
+    `• **Contoh cepat**: *"Prediksi penjualan 120, 135, 150, 162"*\n` +
+    `• **Atau unggah dokumen**: Upload file **CSV / XLSX** di tombol 📎 untuk dianalisis dengan regresi linear otomatis.`;
 }
 
 /**

@@ -9,6 +9,7 @@ import DesktopLayout from './components/DesktopLayout';
 import { platformData, initialCheckedItems, statsData, addStyles } from './modules';
 import { useProfileData } from '../owner/hooks/useProfileData';
 import CertificateModal from '../sertif/components/CertificateModal';
+import SEO from '../../components/SEO';
 
 const CERT_TAG_COLORS = [
   "bg-cyan-500/20 text-cyan-300",
@@ -101,6 +102,12 @@ const SocialPortal = () => {
 
   return (
     <>
+      <SEO
+        title="Portal Hub"
+        description="Portal tautan cepat, profil ekosistem, sertifikat, dan statistik proyek Muhammad Syaiful Mukmin."
+        keywords="Portal Hub, Linktree Syaiful Mukmin, Portofolio"
+        canonicalPath="/portal"
+      />
       {isMobile ? (
         <MobileLayout
           platformData={platformData}

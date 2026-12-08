@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import { Helmet } from "react-helmet";
+import SEO from "../../../components/SEO";
 import { motion } from "framer-motion";
 import { ArrowLeft, Building2 } from "lucide-react";
 
@@ -100,15 +100,13 @@ export default function DetailPerusahaanPage() {
 
   return (
     <ErrorBoundary>
-      <Helmet>
-        <title>{info.name} - Detail Perusahaan & Portfolio | Syaiful Dev</title>
-        <meta name="description" content={`Lihat detail lengkap tentang ${info.name}, termasuk portfolio proyek, testimoni klien, dan metrik kinerja perusahaan.`} />
-        <meta name="keywords" content={`${info.name}, perusahaan teknologi, portfolio, testimoni, ${info.technologies.join(', ')}`} />
-        <meta property="og:title" content={`${info.name} - Portfolio & Testimoni`} />
-        <meta property="og:description" content={`Jelajahi proyek-proyek dan testimoni dari ${info.name}. Rating ${info.avgRating}/5 dari ${info.totalTestimonials} testimoni.`} />
-        <meta property="og:type" content="website" />
-        <link rel="canonical" href={`https://syaiful.dev/testimoni/perusahaan/${slug}`} />
-      </Helmet>
+      <SEO
+        title={`${info.name} - Detail Perusahaan & Portfolio`}
+        description={`Lihat detail lengkap tentang ${info.name}, termasuk portfolio proyek, testimoni klien, dan metrik kinerja perusahaan.`}
+        keywords={`${info.name}, perusahaan teknologi, portfolio, testimoni, ${info.technologies.join(', ')}`}
+        canonicalPath={`/testimoni/perusahaan/${slug}`}
+        noindex={true}
+      />
 
       <main className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white relative overflow-x-hidden">
         {/* Ambient Background Glows */}

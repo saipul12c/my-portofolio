@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { Heart, X, Circle, Volume2, VolumeX, Mail } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import SEO from '../../../components/SEO';
 
 /* ============================================================
    CONFIG — ubah bagian ini saja untuk personalisasi
@@ -405,6 +406,13 @@ const BuatKamu = () => {
   /* ---------- Render ---------- */
   return (
     <div className="relative min-h-screen bg-gradient-to-b from-[#1a0b2e] to-[#0f0510] text-white flex items-center justify-center font-sans overflow-hidden px-4 py-8">
+      <SEO
+        title="Buat Kamu"
+        description="Halaman interaktif spesial dengan animasi dan pesan personal."
+        keywords="Buat Kamu, Interaktif, Syaiful Mukmin"
+        canonicalPath="/buat-kamu"
+        noindex={true}
+      />
       {/* Audio background */}
       <audio ref={audioRef} src={CONFIG.musicSrc} loop preload="auto" />
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Clock, RefreshCcw, Mail } from "lucide-react";
 import { motion } from "framer-motion";
+import SEO from "../../components/SEO";
 
 export default function Timeout() {
   const [message, setMessage] = useState("");
@@ -56,6 +57,7 @@ export default function Timeout() {
 
   return (
     <div className="relative flex flex-col items-center justify-center min-h-[100vh] text-center px-6 bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 text-white overflow-hidden">
+      <SEO title="408 - Waktu Habis" noindex={true} />
       
       {/* Efek latar belakang */}
       <div className="absolute inset-0 pointer-events-none">

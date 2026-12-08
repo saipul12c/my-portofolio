@@ -26,6 +26,7 @@ import {
 
 import plannedVersions from "../../../data/helpbutton/docs/plannedVersions.json";
 import HelpSubNav from "../HelpSubNav";
+import SEO from "../../SEO";
 const PLANNED_VERSIONS = plannedVersions;
 
 export default function HelpVersionInfo() {
@@ -229,6 +230,12 @@ export default function HelpVersionInfo() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[var(--color-gray-900)] via-[#0f1d32] to-[var(--color-gray-900)] text-white p-4 md:p-6 relative overflow-hidden">
+      <SEO
+        title="Riwayat Versi Website"
+        description="Catatan rilis, changelog, pembaruan fitur, dan roadmap pengembangan website portofolio Syaiful Mukmin."
+        keywords="Changelog, Versi Website, Release History, Syaiful Mukmin"
+        canonicalPath="/help/version"
+      />
       {/* Header */}
       <div className="max-w-7xl mx-auto mb-8">
         <HelpSubNav active="version" />

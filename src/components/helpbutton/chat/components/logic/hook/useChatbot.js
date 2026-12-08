@@ -58,41 +58,6 @@ const FRIENDLY_MESSAGES = {
 };
 
 export function useChatbot(knowledgeBase, knowledgeStats) {
-  // Integrasi Gemini: update pesan bot jika event Gemini diterima
-  useEffect(() => {
-    const handleGeminiResponse = (event) => {
-      const { input, response } = event.detail || {};
-      if (input && response) {
-        setMessages((prev) => {
-          // Cari pesan bot yang placeholder/fallback (cocokkan dengan output responseGenerator)
-          const idx = prev.findIndex(m => m.from === 'bot' && (
-            m.text.includes('Maaf, saya belum punya jawaban spesifik') ||
-            m.text.includes('Maaf, aku belum sepenuhnya mengerti') ||
-            m.text.includes('Hmm, ada sesuatu yang tidak jelas')
-          ));
-          if (idx !== -1) {
-            const updated = [...prev];
-            updated[idx] = {
-              ...updated[idx],
-              text: response,
-              type: 'response-gemini'
-            };
-            return updated;
-          }
-          // Jika tidak ada, tambahkan sebagai pesan baru
-          return [...prev, {
-            id: `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
-            from: 'bot',
-            text: response,
-            timestamp: new Date().toISOString(),
-            type: 'response-gemini'
-          }];
-        });
-      }
-    };
-    window.addEventListener('saipul_chat_gemini', handleGeminiResponse);
-    return () => window.removeEventListener('saipul_chat_gemini', handleGeminiResponse);
-  }, []);
   const [kbState, setKbState] = useState(() => {
     const stored = readStoredUploadedData();
     return {
@@ -768,7 +733,9 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
           s = s.replace(/([([ ])\s+/g, '$1');
 
           // trim long inline code fences or stack traces to keep preview readable
-          const maxPreview = (settings && settings.previewLength) ? Number(settings.previewLength) : 1200;
+          // Sinkronkan dengan pengaturan maxTokens (1 token ~ 4 karakter)
+          const tokenCharLimit = settings?.maxTokens ? Math.max(200, Number(settings.maxTokens) * 4) : 1200;
+          const maxPreview = (settings && settings.previewLength) ? Math.min(Number(settings.previewLength), tokenCharLimit) : tokenCharLimit;
           const meta = {};
           if (s.length > maxPreview) {
             meta.truncated = true;

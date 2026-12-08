@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Eye, EyeOff, Mail, Lock, AlertCircle, LogIn, ArrowLeft } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
+import SEO from '../../../components/SEO';
 
 const Login = () => {
   const navigate = useNavigate();
@@ -325,6 +326,7 @@ const Login = () => {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] flex items-center justify-center p-4 sm:p-8 relative overflow-y-auto">
+      <SEO title="Masuk Live Discussion" noindex={true} />
       {/* Immersive Background Orbs - Hardware Accelerated */}
       <div 
         className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-cyan-500/10 rounded-full mix-blend-screen filter blur-[120px] pointer-events-none animate-pulse will-change-transform"

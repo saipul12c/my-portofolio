@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useDeviceCapability } from "../../utils/deviceProfiler";
 import visiData from "../../data/visi/data.json";
+import SEO from "../../components/SEO";
 
 const CORE_VALUE_ICONS = {
   Heart: <Heart className="w-8 h-8 text-pink-400 mx-auto mb-3 animate-pulse" />,
@@ -48,6 +49,12 @@ export default function VisiMisi() {
 
   return (
     <section className="relative min-h-screen bg-[var(--color-gray-900)] text-gray-100 flex flex-col items-center px-6 py-20 overflow-hidden">
+      <SEO
+        title="Visi & Misi"
+        description="Visi, misi, filosofi kreatif, dan arah pengembangan karya Muhammad Syaiful Mukmin."
+        keywords="Visi, Misi, Filosofi, Syaiful Mukmin"
+        canonicalPath="/visi"
+      />
       {/* 🌌 Background Particle & Gradient */}
       <div className="absolute inset-0 -z-20 overflow-hidden">
         {particles.map((p) => (

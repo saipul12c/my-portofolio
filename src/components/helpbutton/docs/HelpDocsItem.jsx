@@ -47,6 +47,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import docsData from "../../../data/helpbutton/docs/docsSections.json";
 import HelpSubNav from "../HelpSubNav";
+import SEO from "../../SEO";
 
 const Icons = {
   Activity,
@@ -671,6 +672,12 @@ export default function Doct() {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-gray-100 flex flex-col items-center py-12 sm:py-20 px-4 sm:px-6 relative overflow-hidden font-sans selection:bg-cyan-500 selection:text-white">
+      <SEO
+        title="Dokumentasi Sistem & Panduan"
+        description="Pusat dokumentasi teknis, arsitektur sistem, dan panduan penggunaan portofolio serta fitur interaktif Syaiful Mukmin."
+        keywords="Dokumentasi, Docs, Panduan, Syaiful Mukmin"
+        canonicalPath="/help/docs"
+      />
 
       {/* Background Glows */}
       <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none z-0">

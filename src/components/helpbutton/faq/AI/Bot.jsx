@@ -10,6 +10,7 @@ import softSkillsData from "../../../../data/skills/softskills.json";
 import { compileAuthorProfiles, findAuthorByName } from "../../../../pages/blog/utils/authorUtils";
 import { extractKeywords } from "../../../../utils/ai/nlpCore";
 import { recordAITopic } from "../../../../utils/ai/sessionMemory";
+import { getUnifiedKnowledgeBase } from "../../../../utils/ai/knowledgeBase";
 import { getSmartReply } from "../../chat/components/logic/utils/responseGenerator";
 
 // Dynamic blog data cache from Supabase
@@ -285,7 +286,7 @@ const generateAIResponse = async (query, filteredFaqs = []) => {
   // No good FAQ match found, try to fallback to main Robot logic if possible
   try {
     // Signature: (msg, settings, conversationContext, safeKnowledgeBase, knowledgeStats, intent)
-    const chatResponse = getSmartReply(query, { memoryContext: false, aiModel: 'expert' }, [], {}, {}, {});
+    const chatResponse = getSmartReply(query, { memoryContext: false, aiModel: 'expert' }, [], getUnifiedKnowledgeBase(), {}, {});
     if (chatResponse && chatResponse.confidence > 0.6) {
       return {
         text: `Saya tidak menemukan jawaban persis di FAQ, tetapi berdasarkan basis pengetahuan SaipulAI:\n\n${chatResponse.text}\n\n*Jawaban ini dihasilkan oleh mesin NLP Live Chat kami.*`,

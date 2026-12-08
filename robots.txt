@@ -18,6 +18,16 @@ Disallow: /blog/admin
 Disallow: /blog/secret-login
 Disallow: /Live-Discussion/dashboard
 Disallow: /Live-Discussion/login
+Disallow: /Live-Discussion/daftar
+Disallow: /Live-Discussion/profile
+Disallow: /profile
+Disallow: /launching
+Disallow: /coming-soon
+Disallow: /401
+Disallow: /403
+Disallow: /408
+Disallow: /500
+Disallow: /502
 Disallow: /503
 
 # Lokasi Peta Situs (Sitemap)

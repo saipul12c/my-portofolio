@@ -12,6 +12,7 @@ import askAI, {
   getAISearchHistory,
   AI_SEARCH_HISTORY_COLORS
 } from "./AI/Bot";
+import SEO from "../../SEO";
 
 export default function HelpFAQItem() {
   // State management
@@ -216,6 +217,12 @@ export default function HelpFAQItem() {
   return (
     <LazyMotion features={domAnimation}>
       <main className="relative min-h-screen flex flex-col items-center justify-start px-4 md:px-6 py-20 bg-gradient-to-b from-[#071428] via-[#071a2a] to-[#061024] text-white overflow-visible scroll-smooth font-inter">
+        <SEO
+          title="FAQ & Tanya SaipulAI"
+          description="Pertanyaan yang sering diajukan (FAQ) seputar portofolio, layanan, proyek, dan asisten cerdas SaipulAI."
+          keywords="FAQ, Bantuan, SaipulAI, Syaiful Mukmin"
+          canonicalPath="/help/faq"
+        />
         {/* === Background Glow === */}
         <div className="absolute inset-0 -z-10 pointer-events-none select-none overflow-hidden">
           <div className="absolute top-1/4 left-[10%] w-60 h-60 bg-cyan-400/10 rounded-full blur-[80px] animate-pulse" />

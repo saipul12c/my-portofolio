@@ -11,13 +11,14 @@ const AUTH_STORAGE_KEY = 'blog_admin_session';
 const CREDENTIALS_KEY = 'blog_admin_credentials';
 const ATTEMPTS_KEY = 'blog_admin_login_attempts';
 const ADMIN_ROLES = new Set(['ADMIN', 'SUPER_ADMIN']);
+const isDevMode = Boolean(import.meta.env?.DEV);
 
-// Kredensial bawaan yang aman & mudah digunakan
+// Kredensial fallback hanya aktif di mode pengembangan lokal (DEV)
 const DEFAULT_CREDENTIALS = {
-  username: 'admin',
-  email: 'admin@blog.id',
-  password: 'admin123',
-  pin: '2026',
+  username: isDevMode ? 'admin' : '',
+  email: isDevMode ? 'admin@blog.id' : '',
+  password: isDevMode ? 'admin123' : '',
+  pin: isDevMode ? '2026' : '',
   displayName: 'Blog Administrator',
   avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
   role: 'Super Admin Blog'
@@ -77,6 +78,11 @@ export const getAdminSession = () => {
     
     // Cek kadaluarsa sesi (default 7 hari jika remember, atau validasi timestamp)
     if (session && session.expiresAt && Date.now() > session.expiresAt) {
+      logoutAdmin();
+      return null;
+    }
+    // Di production, hanya izinkan sesi yang terverifikasi Supabase Auth
+    if (session && !isDevMode && session.authMode !== 'supabase') {
       logoutAdmin();
       return null;
     }
@@ -153,8 +159,11 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
   let sessionData = null;
   let customAuthError = null;
 
-  // Login via Secret PIN (mode lokal)
+  // Login via Secret PIN (hanya tersedia di mode DEV lokal)
   if (pin) {
+    if (!isDevMode) {
+      throw new Error('Mode login PIN dinonaktifkan di production. Gunakan akun Admin Supabase.');
+    }
     if (pin.trim() === credentials.pin) {
       sessionData = {
         token: 'bat_' + Math.random().toString(36).substring(2) + Date.now().toString(36),
@@ -171,6 +180,10 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
   } else if (identifier && password) {
     const rawIdentifier = identifier.trim();
     const id = rawIdentifier.toLowerCase();
+
+    if (!isDevMode && (!isSupabaseConfigured || !supabase)) {
+      throw new Error('Autentikasi Supabase belum dikonfigurasi untuk mode production.');
+    }
 
     // 1. Jika identifier berupa email & Supabase aktif, verifikasi via Supabase Auth terlebih dahulu
     if (rawIdentifier.includes('@') && isSupabaseConfigured && supabase) {
@@ -210,8 +223,8 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
       }
     }
 
-    // 2. Fallback ke kredensial lokal (untuk mode demo / offline)
-    if (!sessionData && !customAuthError) {
+    // 2. Fallback ke kredensial lokal (hanya untuk mode pengembangan DEV)
+    if (isDevMode && !sessionData && !customAuthError) {
       const isUserMatch = id === credentials.username.toLowerCase() || id === credentials.email.toLowerCase();
       const isPassMatch = password === credentials.password;
 

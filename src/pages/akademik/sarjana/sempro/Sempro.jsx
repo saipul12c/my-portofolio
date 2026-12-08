@@ -1,9 +1,16 @@
 import React from 'react';
 import SmartBackgroundVideo from '../../../../components/media/SmartBackgroundVideo';
+import SEO from '../../../../components/SEO';
 
 const Sempro = () => {
   return (
     <>
+      <SEO
+        title="Seminar Proposal Skripsi"
+        description="Dokumentasi Seminar Proposal Skripsi S1 PGMI Muhammad Syaiful Mukmin."
+        keywords="Sempro, Seminar Proposal, Skripsi, S1 PGMI, Syaiful Mukmin"
+        canonicalPath="/sempro-skripsi"
+      />
       <style>
         {`
           @keyframes float {

@@ -5,6 +5,7 @@ import HobbyHeader from "./components/hobbies/HobbyHeader";
 import HobbyFilter from "./components/hobbies/HobbyFilter";
 import HobbyGrid from "./components/hobbies/HobbyGrid";
 import BackgroundGlow from "./components/shared/BackgroundGlow";
+import SEO from "../../components/SEO";
 
 export default function Hobbies() {
   const {
@@ -28,6 +29,12 @@ export default function Hobbies() {
   return (
     <LazyMotion features={domAnimation}>
       <main className="relative min-h-screen flex flex-col items-center justify-start px-4 sm:px-6 py-20 md:py-24 bg-gradient-to-b from-[var(--color-gray-900)] via-[#111726] to-[var(--color-gray-900)] text-white overflow-hidden scroll-smooth">
+        <SEO
+          title="Hobi & Minat"
+          description="Eksplorasi hobi kreatif, minat teknologi, dan aktivitas personal Muhammad Syaiful Mukmin."
+          keywords="Hobi, Minat, Aktivitas, Syaiful Mukmin"
+          canonicalPath="/hobbies"
+        />
         <BackgroundGlow />
         
         <HobbyHeader />

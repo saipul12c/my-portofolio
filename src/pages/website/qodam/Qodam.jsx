@@ -22,6 +22,7 @@ import {
   Info,
 } from "lucide-react";
 import qodamData from "../../../data/qodam/data.json";
+import SEO from "../../../components/SEO";
 
 // Konfigurasi tema visual berdasarkan elemen khodam
 const ELEMENT_CONFIG = {
@@ -363,6 +364,12 @@ export default function Qodam() {
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-b from-gray-950 via-slate-950 to-black text-white font-sans antialiased relative overflow-x-hidden flex flex-col justify-between py-6 px-4 sm:px-6 md:px-8">
+      <SEO
+        title="Cek Qodam"
+        description="Mini-app hiburan interaktif Cek Qodam dengan elemen visual dan hasil kreatif."
+        keywords="Cek Qodam, Mini App, Hiburan, Syaiful Mukmin"
+        canonicalPath="/qodam"
+      />
       {/* 🌌 Efek Bintang & Latar Kosmik */}
       <div className="fixed inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-violet-900/20 via-transparent to-transparent pointer-events-none"></div>
       <div className="fixed inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,255,255,0.08)_1px,transparent_1px)] bg-[length:28px_28px] opacity-40 pointer-events-none"></div>

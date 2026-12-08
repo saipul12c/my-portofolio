@@ -97,10 +97,29 @@ export const summarizeMessages = (messages = []) => {
     .slice(0, 5)
     .map(([kw]) => kw);
 
+  // Extractive Summarization: pilih 2 pesan paling representatif berdasarkan bobot kata kunci
+  const scoredMessages = messages
+    .slice(-20)
+    .filter(m => m.content && m.content.trim().length > 12)
+    .map(m => {
+      const kws = extractKeywords(m.content);
+      const score = kws.reduce((sum, kw) => sum + (keywordFreq[kw] || 0), 0);
+      return {
+        username: m.username || 'Member',
+        snippet: m.content.trim().length > 110 ? `${m.content.trim().slice(0, 107)}...` : m.content.trim(),
+        score
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 2);
+
   const points = [];
   if (topKeywords.length > 0) {
     points.push(`Kata kunci utama yang sering dibahas: ${topKeywords.join(', ')}.`);
   }
+  scoredMessages.forEach(item => {
+    points.push(`Sorotan dari ${item.username}: "${item.snippet}"`);
+  });
   if (codeMentions > 0) {
     points.push(`Terdapat ${codeMentions} diskusi teknis atau potongan kode program yang dibagikan.`);
   }

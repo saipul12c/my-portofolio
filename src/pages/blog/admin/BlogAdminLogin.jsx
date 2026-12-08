@@ -17,6 +17,9 @@ import {
   Terminal
 } from 'lucide-react';
 import { loginAdmin, isAdminAuthenticated, getRateLimitStatus, getAdminCredentials } from './services/blogAdminAuth';
+import SEO from '../../../components/SEO';
+
+const isDevMode = Boolean(import.meta.env?.DEV);
 
 export default function BlogAdminLogin() {
   const navigate = useNavigate();
@@ -76,10 +79,11 @@ export default function BlogAdminLogin() {
     }
   };
 
-  const defaultCreds = getAdminCredentials();
+  const defaultCreds = isDevMode ? getAdminCredentials() : null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-center items-center px-4 py-12 relative overflow-hidden selection:bg-cyan-500/30 selection:text-cyan-200">
+      <SEO title="Blog Admin Login" noindex={true} />
       {/* 🌌 Background Glow & Grid Ornaments */}
       <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-cyan-950/40 via-slate-950 to-slate-950 pointer-events-none" />
       <div className="absolute top-1/4 -left-32 w-96 h-96 bg-cyan-600/10 rounded-full blur-3xl pointer-events-none" />
@@ -128,33 +132,35 @@ export default function BlogAdminLogin() {
             </p>
           </div>
 
-          {/* Toggle Tab Mode Login (Password vs Secret PIN) */}
-          <div className="flex p-1 mb-6 rounded-xl bg-slate-950/70 border border-white/10 text-xs">
-            <button
-              type="button"
-              onClick={() => { setLoginMode('credentials'); setError(null); }}
-              className={`flex-1 py-2 px-3 rounded-lg font-medium transition-all flex items-center justify-center gap-2 ${
-                loginMode === 'credentials'
-                  ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              <User className="w-3.5 h-3.5" />
-              Username & Password
-            </button>
-            <button
-              type="button"
-              onClick={() => { setLoginMode('pin'); setError(null); }}
-              className={`flex-1 py-2 px-3 rounded-lg font-medium transition-all flex items-center justify-center gap-2 ${
-                loginMode === 'pin'
-                  ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              Secret PIN
-            </button>
-          </div>
+          {/* Toggle Tab Mode Login (Password vs Secret PIN khusus mode DEV) */}
+          {isDevMode && (
+            <div className="flex p-1 mb-6 rounded-xl bg-slate-950/70 border border-white/10 text-xs">
+              <button
+                type="button"
+                onClick={() => { setLoginMode('credentials'); setError(null); }}
+                className={`flex-1 py-2 px-3 rounded-lg font-medium transition-all flex items-center justify-center gap-2 ${
+                  loginMode === 'credentials'
+                    ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <User className="w-3.5 h-3.5" />
+                Username & Password
+              </button>
+              <button
+                type="button"
+                onClick={() => { setLoginMode('pin'); setError(null); }}
+                className={`flex-1 py-2 px-3 rounded-lg font-medium transition-all flex items-center justify-center gap-2 ${
+                  loginMode === 'pin'
+                    ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Secret PIN
+              </button>
+            </div>
+          )}
 
           {/* Alert Error / Lockout */}
           <AnimatePresence>
@@ -189,16 +195,16 @@ export default function BlogAdminLogin() {
               <>
                 <div>
                   <label className="block text-xs font-medium text-gray-300 mb-1.5 flex items-center justify-between">
-                    <span>Username atau Email</span>
-                    <span className="text-[10px] text-gray-500 font-mono">admin@blog.id</span>
+                    <span>{isDevMode ? 'Username atau Email' : 'Email Administrator'}</span>
+                    {isDevMode && <span className="text-[10px] text-gray-500 font-mono">admin@blog.id</span>}
                   </label>
                   <div className="relative">
                     <User className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
-                      type="text"
+                      type={isDevMode ? "text" : "email"}
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder="Username atau email"
+                      placeholder={isDevMode ? "Username atau email" : "admin@domain.com"}
                       required
                       autoFocus
                       disabled={rateLimit.isLocked || isSubmitting}
@@ -273,14 +279,16 @@ export default function BlogAdminLogin() {
                 <span>Simpan sesi (14 hari)</span>
               </label>
 
-              <button
-                type="button"
-                onClick={() => setShowHint(!showHint)}
-                className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition-colors"
-              >
-                <Info className="w-3.5 h-3.5" />
-                <span>Petunjuk Akses</span>
-              </button>
+              {isDevMode && (
+                <button
+                  type="button"
+                  onClick={() => setShowHint(!showHint)}
+                  className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 transition-colors"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  <span>Petunjuk Akses</span>
+                </button>
+              )}
             </div>
 
             {/* Tombol Submit */}
@@ -303,9 +311,9 @@ export default function BlogAdminLogin() {
             </button>
           </form>
 
-          {/* Modal Petunjuk Akses / Hint */}
+          {/* Modal Petunjuk Akses / Hint (khusus mode DEV lokal) */}
           <AnimatePresence>
-            {showHint && (
+            {isDevMode && showHint && defaultCreds && (
               <motion.div
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}

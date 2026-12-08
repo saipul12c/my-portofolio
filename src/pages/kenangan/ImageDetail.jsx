@@ -6,6 +6,7 @@ import GalleryShareBar from "./gallery/GalleryShareBar";
 import GalleryRecommendations from "./gallery/GalleryRecommendations";
 import OptimizedImage from "./components/OptimizedImage";
 import { sanitizeUrl, generateAltText } from "./utils/sanitizers";
+import SEO from "../../components/SEO";
 
 export default function ImageDetail() {
   const { id } = useParams();
@@ -27,6 +28,13 @@ export default function ImageDetail() {
 
   return (
     <div className="min-h-screen p-4 sm:p-6 md:p-10 bg-[var(--color-gray-900)] text-white">
+      <SEO
+        title={item.title || "Detail Foto"}
+        description={item.desc || `Foto dokumentasi ${item.title || ""} di galeri Syaiful Mukmin.`}
+        image={typeof item.src === "string" ? item.src : undefined}
+        canonicalPath={`/gallery/images/${id}`}
+        noindex={true}
+      />
       <div className="max-w-5xl mx-auto">
         <div className="mb-6">
           <Link

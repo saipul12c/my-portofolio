@@ -497,8 +497,8 @@ export const useProjectAI = (searchTerm, debounceDelay = 300) => {
   const generateResponse = useCallback(async (term, state) => {
     if (!term || term.trim().length < 2) return null;
 
-    recordAITopic(term, 'ProjectAI');
     const crossGreeting = getCrossAgentGreeting('ProjectAI');
+    recordAITopic(term, 'ProjectAI');
     let relatedEntities = { keyword: term, hasMatches: false, projects: [], blogs: [], skills: [], certificates: [], testimonials: [], education: [], faq: [] };
     try {
       const { findRelatedEntities } = await import("../../../../../utils/ai/knowledgeBase");

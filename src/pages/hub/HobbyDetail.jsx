@@ -1,3 +1,4 @@
+import { useParams } from "react-router-dom";
 import { LazyMotion, m, domAnimation } from "framer-motion";
 import useHobbyDetail from "./hooks/useHobbyDetail";
 import DetailHeader from "./components/hobby-detail/DetailHeader";
@@ -8,8 +9,10 @@ import DetailActions from "./components/hobby-detail/DetailActions";
 import BackgroundGlow from "./components/shared/BackgroundGlow";
 import NavigationButton from "./components/shared/NavigationButton";
 import NotFound from "./components/shared/NotFound";
+import SEO from "../../components/SEO";
 
 export default function HobbyDetail() {
+  const { slug } = useParams();
   const {
     hobby,
     handleBack,
@@ -25,6 +28,13 @@ export default function HobbyDetail() {
   return (
     <LazyMotion features={domAnimation}>
       <main className="relative min-h-screen bg-gradient-to-b from-[var(--color-gray-900)] via-[#111726] to-[var(--color-gray-900)] text-white overflow-hidden">
+        <SEO
+          title={hobby?.title || hobby?.name || "Detail Hobi"}
+          description={hobby?.description || `Eksplorasi hobi ${hobby?.title || hobby?.name || ""} oleh Muhammad Syaiful Mukmin.`}
+          keywords={`${hobby?.title || hobby?.name || "Hobi"}, Minat, Syaiful Mukmin`}
+          canonicalPath={`/hobbies/${slug || ""}`}
+          noindex={true}
+        />
         <BackgroundGlow />
         
         <NavigationButton onBack={handleBack} />

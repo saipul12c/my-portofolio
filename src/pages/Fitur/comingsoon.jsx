@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles } from 'lucide-react';
-import { Helmet } from 'react-helmet';
+import SEO from '../../components/SEO';
 
 // Hooks
 import useCountdown from './hooks/useCountdown';
@@ -72,13 +72,11 @@ const ComingSoon = () => {
 
   return (
     <div className="min-h-screen bg-[#0f172a] text-slate-100 flex flex-col px-4 sm:px-6 md:px-10 lg:px-16 relative overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-200 pt-6 pb-16 sm:pb-20">
-      <Helmet>
-        <title>{`${currentConfig.brand.name} | Coming Soon 2030`}</title>
-        <meta
-          name="description"
-          content={currentConfig.brand.tagline || currentConfig.brand.slogan}
-        />
-      </Helmet>
+      <SEO
+        title={`${currentConfig.brand.name} | Coming Soon`}
+        description={currentConfig.brand.tagline || currentConfig.brand.slogan}
+        noindex={true}
+      />
 
       {/* Dynamic Cosmic Background */}
       <BackgroundEffects themeColor={currentConfig.themeColor} />

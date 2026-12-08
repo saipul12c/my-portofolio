@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import { useAchievements, ACHIEVEMENTS } from '../hooks/useAchievements';
+import SEO from '../../../components/SEO';
 
 const Profile = () => {
   const navigate = useNavigate();
@@ -184,6 +185,7 @@ const Profile = () => {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-white selection:bg-cyan-500/30 font-sans antialiased overflow-hidden selection:text-cyan-200">
+      <SEO title="Profil Pengguna Live Discussion" noindex={true} />
       {/* Immersive Decor */}
       <div className="fixed inset-0 pointer-events-none">
         <div className="absolute top-[-20%] left-[-10%] w-[60%] h-[60%] bg-cyan-600/10 rounded-full blur-[120px] animate-pulse" />

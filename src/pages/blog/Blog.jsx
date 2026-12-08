@@ -30,6 +30,8 @@ export default function Blog() {
   const blogGridRef = useRef(null);
 
   const [isAiActive, setIsAiActive] = useState(false);
+  const [aiQuery, setAiQuery] = useState("");
+  const [isAiThinking, setIsAiThinking] = useState(false);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -96,14 +98,21 @@ export default function Blog() {
   // Debounce search term to prevent heavy calculations on every keystroke
   const debouncedSearchTerm = useDebounce(searchTerm, 400);
 
-  // Sync with AI toggle: Close AI if search term changes or is cleared
+  // Close AI panel only when search term is cleared
   useEffect(() => {
-    setIsAiActive(false);
-  }, [debouncedSearchTerm]);
+    if (!searchTerm.trim()) {
+      setIsAiActive(false);
+      setAiQuery("");
+      setIsAiThinking(false);
+    }
+  }, [searchTerm]);
+
+  // Use immediate aiQuery when AI is active so results don't lag behind debounce
+  const effectiveSearchTerm = isAiActive && aiQuery ? aiQuery : debouncedSearchTerm;
 
   // Custom hooks untuk data processing
   const processedBlogs = useBlogData(blogList);
-  const filteredBlogs = useBlogFilters(processedBlogs, debouncedSearchTerm, selectedCategory, sortBy, showBookmarkedOnly);
+  const filteredBlogs = useBlogFilters(processedBlogs, effectiveSearchTerm, selectedCategory, sortBy, showBookmarkedOnly);
 
   // Pagination
   const indexOfLast = currentPage * POSTS_PER_PAGE;
@@ -217,8 +226,15 @@ export default function Blog() {
     navigate(`/blog?search=${encodeURIComponent(text)}`);
   };
 
-  const handleAiToggle = () => {
+  const handleAiToggle = (queryText) => {
+    const q = (typeof queryText === "string" ? queryText : searchTerm).trim();
+    if (!q) return;
+    if (q !== searchTerm) {
+      setSearchTerm(q);
+    }
+    setAiQuery(q);
     setIsAiActive(true);
+    setIsAiThinking(true);
   };
 
   return (
@@ -242,19 +258,21 @@ export default function Blog() {
           setSortBy={setSortBy}
           categories={categories}
           onAiClick={handleAiToggle}
+          isAiLoading={isAiActive && isAiThinking}
           showBookmarkedOnly={showBookmarkedOnly}
           setShowBookmarkedOnly={setShowBookmarkedOnly}
           bookmarkedCount={bookmarkedCount}
         />
 
         {/* AI Overview */}
-        {isAiActive && debouncedSearchTerm && (
+        {isAiActive && (aiQuery || debouncedSearchTerm) && (
           <div className="mb-8 sm:mb-10">
             <AiOverview
-              searchTerm={debouncedSearchTerm}
+              searchTerm={aiQuery || debouncedSearchTerm}
               filteredBlogs={filteredBlogs}
               allBlogs={processedBlogs}
               onSearch={handleAiSearch}
+              onThinkingChange={setIsAiThinking}
             />
           </div>
         )}

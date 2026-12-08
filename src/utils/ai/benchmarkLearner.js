@@ -85,6 +85,7 @@ export const shouldRunMonthlyBenchmark = () => {
  */
 export const scheduleSilentBenchmarkLearning = (currentKnowledgeBase) => {
   if (typeof window === 'undefined') return;
+  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD) return;
   if (!shouldRunMonthlyBenchmark()) return;
 
   // Proteksi ponsel & perangkat hemat daya: jangan jalankan jika RAM <= 3GB atau mode hemat kuota aktif

@@ -1,9 +1,16 @@
 import React from 'react';
 import SmartBackgroundVideo from '../../../../components/media/SmartBackgroundVideo';
+import SEO from '../../../../components/SEO';
 
 const Sidang = () => {
   return (
     <>
+      <SEO
+        title="Sidang Skripsi"
+        description="Dokumentasi Sidang Skripsi (Munaqasyah) S1 PGMI Muhammad Syaiful Mukmin."
+        keywords="Sidang Skripsi, Munaqasyah, S1 PGMI, Syaiful Mukmin"
+        canonicalPath="/sidang-skripsi"
+      />
       <style>
         {`
           @keyframes float {

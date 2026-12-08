@@ -1,158 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <!-- ============================== -->
-  <!-- 1. Halaman Utama & Navigasi Inti -->
-  <!-- ============================== -->
   <url>
     <loc>https://syaiful-mukmin.netlify.app/</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>1.00</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/about</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/projects</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.90</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/blog</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>daily</changefreq>
     <priority>0.90</priority>
   </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/gallery</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.84</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/photography</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/contact</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.70</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/testimoni</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.70</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/portal</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-
-  <!-- ============================== -->
-  <!-- 2. Perjalanan Akademik (S1 PGMI) -->
-  <!-- ============================== -->
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/S1-PGMI</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.80</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/kkn</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/kkn-desa-kundan-haruyan-dayak</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.70</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/sempro-skripsi</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/sidang-skripsi</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/wisuda</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-
-  <!-- ============================== -->
-  <!-- 3. Profil, Karir, & Keahlian   -->
-  <!-- ============================== -->
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/education</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/certificates</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/cv-saya</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.75</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/softskills</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/visi</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.50</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/hobbies</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.55</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/bahasa</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.55</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/owner</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.60</priority>
-  </url>
-
-  <!-- ============================== -->
-  <!-- 4. Katalog & Detail Proyek     -->
-  <!-- ============================== -->
   <url>
     <loc>https://syaiful-mukmin.netlify.app/apps</loc>
     <lastmod>2026-11-27</lastmod>
@@ -160,216 +31,489 @@
     <priority>0.80</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/1</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/gallery</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/photography</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/cv-saya</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/contact</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.70</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/2</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/testimoni</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.70</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/3</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/owner</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.70</priority>
+    <priority>0.60</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/4</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/portal</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.70</priority>
+    <priority>0.75</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/5</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/visi</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
-    <priority>0.70</priority>
+    <priority>0.50</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/6</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/hobbies</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.55</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/S1-PGMI</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/kkn</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/sempro-skripsi</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/sidang-skripsi</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/wisuda</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.75</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/education</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.65</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/7</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/certificates</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.65</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/8</loc>
-    <lastmod>2026-11-22</lastmod>
+    <loc>https://syaiful-mukmin.netlify.app/softskills</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.65</priority>
   </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/9</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/10</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/11</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/12</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/13</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/14</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/15</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/16</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/17</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/18</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/19</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/20</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/project-detail/21</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-
-  <!-- ============================== -->
-  <!-- 5. Dokumentasi & SaipulAI      -->
-  <!-- ============================== -->
   <url>
     <loc>https://syaiful-mukmin.netlify.app/help/docs</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/help/docs/ai</loc>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/help/docs/ai</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>weekly</changefreq>
-    <priority>0.90</priority>
+    <loc>https://syaiful-mukmin.netlify.app/help/faq</loc>
+    <lastmod>2026-11-27</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/help/version</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.75</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/help/commitment</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.70</priority>
   </url>
   <url>
-    <loc>https://syaiful-mukmin.netlify.app/help/faq</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/help/faq/riwayat/ai</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.65</priority>
-  </url>
-  <!-- Rute Resmi Panduan Keamanan & Privasi -->
-  <url>
     <loc>https://syaiful-mukmin.netlify.app/live-cs/security</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.60</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/live-cs/privacy</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.60</priority>
   </url>
-
-  <!-- ============================== -->
-  <!-- 6. Fitur Interaktif & Komunitas-->
-  <!-- ============================== -->
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/Live-Discussion</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>daily</changefreq>
-    <priority>0.75</priority>
-  </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/qodam</loc>
-    <lastmod>2026-11-22</lastmod>
+    <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.50</priority>
   </url>
   <url>
     <loc>https://syaiful-mukmin.netlify.app/zodiak</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.50</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/buat-kamu</loc>
-    <lastmod>2026-11-22</lastmod>
-    <changefreq>monthly</changefreq>
-    <priority>0.50</priority>
-  </url>
-  <url>
-    <loc>https://syaiful-mukmin.netlify.app/year-end</loc>
     <lastmod>2026-11-27</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.50</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/1</loc>
+    <lastmod>2024-04-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.70</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/2</loc>
+    <lastmod>2023-12-12</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.70</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/3</loc>
+    <lastmod>2024-05-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.70</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/4</loc>
+    <lastmod>2024-02-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.70</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/5</loc>
+    <lastmod>2024-07-12</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.70</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/6</loc>
+    <lastmod>2024-06-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/7</loc>
+    <lastmod>2024-08-03</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/8</loc>
+    <lastmod>2024-09-22</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/9</loc>
+    <lastmod>2024-10-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/10</loc>
+    <lastmod>2024-10-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/11</loc>
+    <lastmod>2024-11-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/12</loc>
+    <lastmod>2024-11-10</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/13</loc>
+    <lastmod>2024-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/14</loc>
+    <lastmod>2024-12-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/15</loc>
+    <lastmod>2025-01-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/16</loc>
+    <lastmod>2025-01-20</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/17</loc>
+    <lastmod>2025-02-02</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/18</loc>
+    <lastmod>2025-02-15</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/project-detail/19</loc>
+    <lastmod>2025-03-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.65</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/filosofi-pendidikan-game</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/assessment-abad-21</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/game-dan-kreativitas</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/inklusivitas-pendidikan-digital</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/neurosains-pembelajaran-game</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/etika-teknologi-pendidikan</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/kurikulum-abad-21</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/game-development-edukasi</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/profesi-guru-masa-depan</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/psikologi-game-dan-pembelajaran</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/revolusi-pendidikan-digital</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/game-based-learning-sekolah</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/pentingnya-pendidikan-karakter</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/esports-sebagai-karier</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/kreativitas-guru-mengajar</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/game-dan-kesehatan-mental</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/teknologi-virtual-classroom</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/game-buatan-indonesia</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/strategi-belajar-efektif</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/game-edukasi-anak</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/peran-guru-era-digital</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/tips-fotografi-pemula</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/cara-mengelola-proyek-digital</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/mengenal-ui-ux-design</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/strategi-branding-di-media-sosial</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/refleksi-batin-aktor-suara-pemain-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/strategi-komunikasi-visual-promosi-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/filosofi-busana-tata-rias-tradisi-banjar-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/estetika-scenografi-tata-panggung-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/dampak-sosial-karakter-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/etika-visual-dan-fotografi-panggung-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/aransemen-musik-tata-suara-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/manajemen-produksi-dan-logistik-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/harmoni-gerak-tari-kolosal-pagelaran-seni-2024</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/teater-dramaturgi-pagelaran-seni-2024-uin-antasari</loc>
+    <lastmod>2026-11-18</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.80</priority>
+  </url>
+  <url>
+    <loc>https://syaiful-mukmin.netlify.app/blog/authors/m-syaiful-mukmin</loc>
+    <lastmod>2026-11-26</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.60</priority>
   </url>
 </urlset>

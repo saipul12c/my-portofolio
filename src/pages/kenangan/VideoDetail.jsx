@@ -7,6 +7,7 @@ import GalleryRecommendations from "./gallery/GalleryRecommendations";
 import UniversalMediaPlayer from "./components/UniversalMediaPlayer";
 import { sanitizeUrl } from "./utils/sanitizers";
 import { getMediaPoster } from "./utils/mediaEmbed";
+import SEO from "../../components/SEO";
 
 export default function VideoDetail() {
   const { id } = useParams();
@@ -28,6 +29,13 @@ export default function VideoDetail() {
 
   return (
     <div className="min-h-screen p-4 sm:p-6 md:p-10 bg-[var(--color-gray-900)] text-white">
+      <SEO
+        title={item.title || "Detail Video"}
+        description={item.desc || `Video dokumentasi ${item.title || ""} di galeri Syaiful Mukmin.`}
+        image={getMediaPoster(item)}
+        canonicalPath={`/gallery/videos/${id}`}
+        noindex={true}
+      />
       <div className="max-w-5xl mx-auto">
         <div className="mb-6">
           <Link

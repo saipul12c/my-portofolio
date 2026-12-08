@@ -6,6 +6,7 @@ import {
   BYPASS_SESSION_KEY,
   CACHE_STORAGE_KEY,
   DEFAULT_MAINTENANCE_CONFIG,
+  EMERGENCY_BROADCAST_CHANNEL,
   LIVE_MAINTENANCE_KEY,
   SITE_MAINTENANCE_KEY,
   fetchMaintenanceState,
@@ -31,6 +32,7 @@ export function MaintenanceProvider({ children }) {
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [bypassTokenInfo, setBypassTokenInfo] = useState(null);
+  const [emergencyBroadcast, setEmergencyBroadcast] = useState(null);
   const [liveVisitors, setLiveVisitors] = useState({
     totalCount: 0,
     publicCount: 0,
@@ -367,6 +369,49 @@ export function MaintenanceProvider({ children }) {
     }).catch(() => {});
   }, [location.pathname]);
 
+  // Dengarkan siaran toast darurat real-time (Supabase Broadcast + fallback window event)
+  useEffect(() => {
+    let autoHideTimer = null;
+    const handlePayload = (payload) => {
+      if (!payload || !payload.message) return;
+      setEmergencyBroadcast(payload);
+      if (autoHideTimer) clearTimeout(autoHideTimer);
+      const ms = Math.max(5, Number(payload.durationSec) || 12) * 1000;
+      autoHideTimer = setTimeout(() => {
+        setEmergencyBroadcast(null);
+      }, ms);
+    };
+
+    const onLocalBroadcast = (e) => handlePayload(e?.detail);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('saipul_emergency_broadcast', onLocalBroadcast);
+    }
+
+    let bcChannel = null;
+    if (isSupabaseConfigured && supabase) {
+      bcChannel = supabase
+        .channel(EMERGENCY_BROADCAST_CHANNEL)
+        .on('broadcast', { event: 'emergency_toast' }, ({ payload }) => {
+          handlePayload(payload);
+        })
+        .subscribe();
+    }
+
+    return () => {
+      if (autoHideTimer) clearTimeout(autoHideTimer);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('saipul_emergency_broadcast', onLocalBroadcast);
+      }
+      if (bcChannel && supabase) {
+        supabase.removeChannel(bcChannel).catch(() => {});
+      }
+    };
+  }, []);
+
+  const dismissEmergencyBroadcast = useCallback(() => {
+    setEmergencyBroadcast(null);
+  }, []);
+
   return (
     <MaintenanceContext.Provider
       value={{
@@ -384,6 +429,8 @@ export function MaintenanceProvider({ children }) {
         bypassTokenInfo,
         clearBypassToken,
         liveVisitors,
+        emergencyBroadcast,
+        dismissEmergencyBroadcast,
       }}
     >
       {children}

@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useMemo } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ShieldAlert, Eye, Settings, KeyRound, X } from 'lucide-react';
 import { useMaintenance } from '../context/useMaintenance';
@@ -7,6 +7,7 @@ import {
   MAINTENANCE_ADMIN_DASHBOARD_PATH,
   resolveRouteMaintenance,
 } from '../config/maintenanceRoutes';
+import { recordMaintenanceMetric } from '../services/maintenanceService';
 import GlobalErrorBoundary from './GlobalErrorBoundary';
 
 const Maintenance = lazy(() => import('../pages/errors/Maintenance'));
@@ -43,6 +44,17 @@ export default function MaintenanceGuard({ children }) {
   );
 
   const canBypass = canBypassByRole || canBypassByToken;
+
+  useEffect(() => {
+    if (!resolution.isUnderMaintenance) return;
+    if (canBypassByRole) {
+      recordMaintenanceMetric('adminBypass', location.pathname);
+    } else if (canBypassByToken) {
+      recordMaintenanceMetric('bypass', location.pathname);
+    } else {
+      recordMaintenanceMetric('blocked', location.pathname);
+    }
+  }, [resolution.isUnderMaintenance, canBypassByRole, canBypassByToken, location.pathname]);
 
   const maintenanceElement = (
     <Suspense

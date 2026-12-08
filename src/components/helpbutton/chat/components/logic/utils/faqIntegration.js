@@ -2,22 +2,12 @@
  * faqIntegration.js
  * Bridge for sharing FAQ data and logic with Live Chat system.
  */
-import faqsData from "../../../../../../data/helpbutton/faq/faqs.json";
-import commitmentsData from "../../../../../../data/helpbutton/komit/commitments.json";
+import { faqsData, commitmentsData } from "#kb-datasets";
+import { extractKeywords } from "../../../../../../utils/ai/nlpCore.js";
 
 const faqCache = new Map();
 
-/**
- * Extract meaningful keywords from text
- */
-export const extractKeywords = (text) => {
-  if (!text) return [];
-  const words = (text || '').toLowerCase().split(/[^a-z0-9]+/)
-    .filter(word => word.length > 2)
-    .filter(word => !['yang', 'dengan', 'dalam', 'untuk', 'dari', 'pada', 'ke', 'di'].includes(word));
-
-  return [...new Set(words)];
-};
+export { extractKeywords };
 
 /**
  * Preprocess FAQ data with keywords and categories for efficient matching

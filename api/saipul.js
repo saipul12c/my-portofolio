@@ -25,6 +25,7 @@ import { recognizeGreeting } from '../src/components/helpbutton/chat/components/
 import { getUnifiedKnowledgeBase } from '../src/utils/ai/knowledgeBase.js';
 import { smartKBQuery } from '../src/components/helpbutton/chat/components/logic/utils/smartKBQuery.js';
 import { getKnowledgeResponse } from '../src/components/helpbutton/chat/components/logic/utils/knowledgeBase.js';
+import { getSmartReply } from '../src/components/helpbutton/chat/components/logic/utils/responseGenerator.js';
 import { processDeepNeuralQuery, formatNeuralAnswer } from '../src/utils/ai/neural/deepNeuralPipeline.js';
 
 // Konfigurasi Batas Keamanan & Rate Limiting
@@ -342,15 +343,37 @@ export function generateResponse(query, opts = 'friendly') {
     return { reply, intent: 'thanks', sentiment: sentimentAnalysis, emotion: 'grateful', language: lang };
   }
 
-  // 11. Penelusuran Pengetahuan Terpadu (Unified Knowledge Base & Mesin Pencari Cerdas)
-  // Mengharmonisasi REST API & CLI dengan wawasan yang 100% identik dengan Chatbot HelpButton
+  // 11. Penelusuran Pengetahuan Terpadu (Unified Engine bersama Chatbot HelpButton)
   try {
     const kb = getKnowledgeBase();
 
-    // 11a. Eksekusi getKnowledgeResponse (Metode Utama Chatbot HelpButton: Smart Fuzzy + Category + Direct Deep Neural Fallback)
+    // 11a. Panggil getSmartReply (Engine Utama Chatbot HelpButton) agar UI & API 100% sinkron
+    const unifiedRes = getSmartReply(
+      rawText,
+      { responseStyle: style, aiModel: 'expert', language: 'auto', enforcePIIProtection: true, memoryContext: true },
+      contextManager ? contextManager.getContext() : [],
+      kb,
+      null,
+      intentClassification
+    );
+
+    if (unifiedRes && unifiedRes.text && (unifiedRes.confidence === undefined || unifiedRes.confidence >= 0.45)) {
+      return {
+        reply: unifiedRes.text,
+        intent: unifiedRes.source?.type || intentClassification?.intent || intentClassification?.type || 'knowledge_base',
+        source: unifiedRes.source || { type: 'unified_smart_reply' },
+        confidence: unifiedRes.confidence || 0.9,
+        sentiment: sentimentAnalysis,
+        emotion: unifiedRes.emotion || detectedEmotion,
+        language: unifiedRes.language || lang
+      };
+    }
+
+    // 11b. Eksekusi getKnowledgeResponse (Fallback langsung KB)
     const kbRes = getKnowledgeResponse(rawText, kb, {
       creativeMode: style === 'creative' || style === 'detailed',
-      responseStyle: style
+      responseStyle: style,
+      aiModel: 'expert'
     });
 
     if (kbRes && kbRes.text) {

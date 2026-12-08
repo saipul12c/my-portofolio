@@ -32,7 +32,11 @@ import {
 } from 'recharts';
 import {
   clearCachedMaintenanceState,
+  clearClientRuntimeErrors,
   computeConfigDiff,
+  readClientRuntimeErrors,
+  readMaintenanceMetrics,
+  resetMaintenanceMetrics,
   runMaintenanceDiagnostics,
   validateImportedMaintenanceJson,
 } from '../../../../services/maintenanceService';
@@ -65,6 +69,8 @@ export default function LogsDatabaseTab({
   const [logDateTo, setLogDateTo] = useState('');
   const [pruneDays, setPruneDays] = useState(30);
   const [diffLog, setDiffLog] = useState(null);
+  const [clientErrors, setClientErrors] = useState(() => readClientRuntimeErrors());
+  const [metrics, setMetrics] = useState(() => readMaintenanceMetrics());
 
   const handleRunDiagnostics = async () => {
     setDiagLoading(true);
@@ -655,6 +661,100 @@ export default function LogsDatabaseTab({
             )}
           </div>
         )}
+      </div>
+
+      {/* Statistik Hit Maintenance & Monitor Error Runtime Klien */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white">Statistik Blokir & Bypass Lokal</h3>
+              <p className="text-xs text-gray-400">
+                Menghitung berapa kali layar maintenance tampil vs penggunaan bypass pada sesi/browser ini.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetMaintenanceMetrics();
+                setMetrics(readMaintenanceMetrics());
+                onShowToast?.('success', 'Statistik hit lokal direset.');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 cursor-pointer"
+            >
+              Reset
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="p-3 rounded-2xl bg-slate-950/75 border border-white/10">
+              <p className="text-[11px] text-gray-400">Diblokir (Publik)</p>
+              <p className="text-xl font-black text-amber-300 mt-1">{metrics.blockedHits || 0}</p>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-950/75 border border-white/10">
+              <p className="text-[11px] text-gray-400">Bypass Token QA</p>
+              <p className="text-xl font-black text-cyan-300 mt-1">{metrics.bypassHits || 0}</p>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-950/75 border border-white/10">
+              <p className="text-[11px] text-gray-400">Bypass Admin</p>
+              <p className="text-xl font-black text-emerald-300 mt-1">{metrics.adminBypassHits || 0}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                Monitor Error Runtime Klien ({clientErrors.length})
+              </h3>
+              <p className="text-xs text-gray-400">
+                Log crash/error komponen yang tertangkap oleh GlobalErrorBoundary.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setClientErrors(readClientRuntimeErrors())}
+                className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 cursor-pointer"
+              >
+                Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearClientRuntimeErrors();
+                  setClientErrors([]);
+                  onShowToast?.('success', 'Log error runtime dibersihkan.');
+                }}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs text-rose-200 cursor-pointer"
+              >
+                Bersihkan
+              </button>
+            </div>
+          </div>
+          {clientErrors.length === 0 ? (
+            <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-xl px-3.5 py-2.5">
+              Tidak ada error runtime yang tercatat. Semua halaman berjalan normal.
+            </p>
+          ) : (
+            <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
+              {clientErrors.slice(0, 10).map((errItem) => (
+                <div
+                  key={errItem.id}
+                  className="p-2.5 rounded-xl bg-rose-950/40 border border-rose-500/25 text-xs space-y-0.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-rose-300">{errItem.path}</span>
+                    <span className="text-[10px] text-gray-400">
+                      {new Date(errItem.timestamp).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <p className="text-rose-100 truncate">{errItem.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Modal Diff Snapshot Viewer */}

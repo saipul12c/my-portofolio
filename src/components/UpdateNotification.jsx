@@ -1,11 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { RefreshCw, Sparkles, X, ArrowRight } from 'lucide-react';
 import { useVersionCheck } from '../hooks/useVersionCheck';
+import { useMaintenance } from '../context/useMaintenance';
 
 export default function UpdateNotification() {
-  const { hasUpdate, newVersion, currentVersion, reloadApp, dismissUpdate } = useVersionCheck();
+  const { hasUpdate, newVersion, currentVersion, reloadApp, dismissUpdate, checkVersion } = useVersionCheck();
+  const { config } = useMaintenance();
   const [isReloading, setIsReloading] = useState(false);
+
+  const isEnabled = config?.updateNotificationEnabled !== false;
+
+  useEffect(() => {
+    if (!isEnabled || !config?.forceVersionCheckAt) return;
+    if (typeof checkVersion === 'function') {
+      checkVersion();
+    }
+  }, [config?.forceVersionCheckAt, isEnabled, checkVersion]);
+
+  if (!isEnabled) return null;
 
   const handleReload = () => {
     setIsReloading(true);

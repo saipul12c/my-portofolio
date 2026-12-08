@@ -295,41 +295,38 @@ export default function BlogDetail() {
   const { config: maintenanceConfig } = useMaintenance();
   const isCommentsDisabled = Boolean(maintenanceConfig?.readOnlyControls?.blogCommentsDisabled);
 
-  // 1. Dynamic SEO & Meta tags
-  useEffect(() => {
-    if (post) {
-      const originalTitle = document.title;
-      document.title = `${post.title} | Blog Syaiful`;
-
-      const setMeta = (name, content, isProperty = false) => {
-        const attr = isProperty ? 'property' : 'name';
-        let meta = document.querySelector(`meta[${attr}="${name}"]`);
-        if (!meta) {
-          meta = document.createElement('meta');
-          meta.setAttribute(attr, name);
-          document.head.appendChild(meta);
-        }
-        meta.setAttribute('content', content);
-      };
-
-      if (post.excerpt) {
-        setMeta('description', post.excerpt);
-        setMeta('og:description', post.excerpt, true);
-        setMeta('twitter:description', post.excerpt);
-      }
-      setMeta('og:title', post.title, true);
-      setMeta('twitter:title', post.title);
-      if (post.imageFull || post.thumbnail) {
-        setMeta('og:image', post.imageFull || post.thumbnail, true);
-        setMeta('twitter:image', post.imageFull || post.thumbnail);
-      }
-      setMeta('og:type', 'article', true);
-      setMeta('og:url', window.location.href, true);
-
-      return () => {
-        document.title = originalTitle;
-      };
-    }
+  // 1. Metadata & JSON-LD dikelola terpusat oleh komponen <SEO /> di JSX
+  const blogPostingJsonLd = useMemo(() => {
+    if (!post) return null;
+    const articleTitle = post.metaTitle || post.title;
+    const articleDesc = post.metaDescription || post.excerpt || post.summary || post.description || "";
+    const articleImage = post.imageFull || post.thumbnail;
+    const articleKeywords = Array.isArray(post.keywords) && post.keywords.length > 0
+      ? post.keywords
+      : (Array.isArray(post.tags) ? post.tags : []);
+    return {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      headline: articleTitle,
+      description: articleDesc,
+      ...(articleImage ? { image: articleImage } : {}),
+      ...(post.date ? { datePublished: post.date } : {}),
+      ...(post.updatedAt || post.date ? { dateModified: post.updatedAt || post.date } : {}),
+      ...(articleKeywords.length > 0 ? { keywords: articleKeywords.join(", ") } : {}),
+      author: {
+        "@type": "Person",
+        name: post.author || "Syaiful Mukmin",
+      },
+      publisher: {
+        "@type": "Person",
+        name: "Syaiful Mukmin",
+        url: "https://syaiful-mukmin.netlify.app/",
+      },
+      mainEntityOfPage: {
+        "@type": "WebPage",
+        "@id": `https://syaiful-mukmin.netlify.app/blog/${post.slug}`,
+      },
+    };
   }, [post]);
 
   // 2. Daftar Isi Otomatis (Table of Contents)
@@ -540,6 +537,7 @@ export default function BlogDetail() {
   if (!post) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center px-4">
+        <SEO title="Artikel Tidak Ditemukan" noindex={true} />
         <section className="max-w-3xl mx-auto text-center">
           <div className="bg-gradient-to-br from-gray-900/80 to-gray-800/60 rounded-2xl sm:rounded-3xl p-8 sm:p-12 border border-gray-700/50 backdrop-blur-lg">
             <div className="text-6xl mb-6">📝</div>
@@ -680,11 +678,17 @@ export default function BlogDetail() {
     <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 relative">
       {post && (
         <SEO
-          title={post.title}
-          description={post.excerpt || post.summary || post.description}
+          title={post.metaTitle || post.title}
+          description={post.metaDescription || post.excerpt || post.summary || post.description}
+          keywords={
+            Array.isArray(post.keywords) && post.keywords.length > 0
+              ? post.keywords.join(", ")
+              : (Array.isArray(post.tags) && post.tags.length > 0 ? post.tags.join(", ") : undefined)
+          }
           image={post.imageFull || post.thumbnail}
           type="article"
           canonicalPath={`/blog/${post.slug}`}
+          jsonLd={blogPostingJsonLd}
         />
       )}
       {/* 🚀 Reading Progress Bar */}

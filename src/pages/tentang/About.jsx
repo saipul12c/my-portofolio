@@ -1,6 +1,6 @@
 // About.jsx
 import React, { useMemo } from "react";
-import { Helmet } from "react-helmet";
+import SEO from "../../components/SEO";
 import LoadingScreen from "./components/LoadingScreen";
 
 import AboutHeader from "./components/AboutHeader";
@@ -42,26 +42,16 @@ export default function About() {
 
   return (
     <>
-      <Helmet>
-        <title>{`${profile.name || "Tentang"} | Portfolio & Profile`}</title>
-        <meta
-          name="description"
-          content={
-            profile.description ||
-            "Profil profesional, sertifikat, keterampilan, dan kolaborasi Muhammad Syaiful Mukmin."
-          }
-        />
-        <meta
-          name="keywords"
-          content="Muhammad Syaiful Mukmin, About, Portfolio, Web Developer, Pendidikan, PGMI, Fotografi, Soft Skills"
-        />
-        <meta property="og:title" content={`${profile.name || "Tentang"} - Portfolio`} />
-        <meta
-          property="og:description"
-          content={profile.description || "Profil profesional dan portofolio."}
-        />
-        <meta property="og:type" content="profile" />
-      </Helmet>
+      <SEO
+        title={profile.name || "Tentang Saya"}
+        description={
+          profile.description ||
+          "Profil profesional, sertifikat, keterampilan, dan kolaborasi Muhammad Syaiful Mukmin."
+        }
+        keywords="Muhammad Syaiful Mukmin, About, Portfolio, Web Developer, Pendidikan, PGMI, Fotografi, Soft Skills"
+        type="profile"
+        canonicalPath="/about"
+      />
 
       <main className="min-h-screen bg-[#0f172a] text-slate-100 flex flex-col items-center px-4 sm:px-8 md:px-16 lg:px-20 pt-0 pb-16 sm:pb-20 relative overflow-hidden selection:bg-cyan-500/30 selection:text-cyan-200">
         {/* Ambient Gradient Background Glow */}

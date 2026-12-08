@@ -18,6 +18,7 @@ import {
 import dataBahasa from "../../../data/bahasa/data.json";
 import { motion } from "framer-motion";
 import { getRelatedProjectsAndApps } from "../../../utils/techRouteHelper";
+import SEO from "../../../components/SEO";
 
 const slugify = (text = "") =>
   text
@@ -149,6 +150,13 @@ const DetailBahasa = () => {
       transition={{ duration: 0.5 }}
       className="min-h-screen bg-gradient-to-br from-[#0f172a] to-[#1e293b] text-white py-6 sm:py-8 px-4 sm:px-6 lg:px-8"
     >
+      <SEO
+        title={`${item.nama} - Kemampuan & Teknologi`}
+        description={item.deskripsi || `Detail penguasaan ${item.nama} dan proyek terkait oleh Muhammad Syaiful Mukmin.`}
+        keywords={`${item.nama}, Bahasa, Teknologi, Syaiful Mukmin`}
+        canonicalPath={`/bahasa/detail/${slug}`}
+        noindex={true}
+      />
       <div className="max-w-6xl mx-auto">
         {/* Header & Navigation */}
         <div className="mb-8">

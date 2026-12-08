@@ -40,6 +40,7 @@ import {
   bulkUpdatePostCategory
 } from './services/blogAdminService';
 import { getAdminSession, logoutAdmin } from './services/blogAdminAuth';
+import SEO from '../../../components/SEO';
 
 export default function BlogAdminDashboard() {
   const navigate = useNavigate();
@@ -266,6 +267,7 @@ export default function BlogAdminDashboard() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-white selection:bg-cyan-500/30 selection:text-cyan-200 flex">
+      <SEO title="Dashboard Manajemen Blog" noindex={true} />
       
       {/* 🧭 Sidebar Navigasi Independen */}
       <DashboardSidebar 

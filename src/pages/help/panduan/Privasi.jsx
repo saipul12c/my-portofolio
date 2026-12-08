@@ -30,6 +30,7 @@ import {
 import { useAuth } from '../../../context/useAuth';
 import { DEFAULT_SETTINGS } from '../../../components/helpbutton/chat/config';
 import { SETTINGS_KEY } from '../../../components/helpbutton/chat/components/logic/utils/fileProcessor';
+import SEO from '../../../components/SEO';
 
 const ACCENTS = {
 	cyan: {
@@ -726,6 +727,12 @@ export default function Privasi() {
 			transition={{ duration: 0.35, ease: 'easeOut' }}
 			className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 sm:py-10 lg:pb-24 min-h-screen"
 		>
+			<SEO
+				title="Kebijakan Privasi"
+				description="Kebijakan privasi, pengelolaan data lokal, dan perlindungan informasi pengguna di portofolio Syaiful Mukmin."
+				keywords="Privasi, Kebijakan Privasi, Privacy Policy, Syaiful Mukmin"
+				canonicalPath="/live-cs/privacy"
+			/>
 			{/* Breadcrumb & Cross-Navigation Bar */}
 			<nav
 				aria-label="Breadcrumb"

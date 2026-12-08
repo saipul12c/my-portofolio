@@ -5,8 +5,24 @@ import { generatePrediction, analyzeData, calculateStatistics } from './analytic
 import { simpleNER } from './helpers';
 import { getFileIcon } from './fileIcons';
 import { CHATBOT_VERSION, LIVE_CS_PATH } from '../../../config.js';
-import aiDocData from '../../../../../../data/AIDoc/data.json';
-import riwayatData from '../../../../../../data/AIDoc/riwayat/riwayat.json';
+import { aiDocData, riwayatData } from '#kb-datasets';
+
+const safeStorage = {
+  getItem: (key) => {
+    try {
+      return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    } catch {
+      return null;
+    }
+  },
+  setItem: (key, val) => {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(key, val);
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+};
 import { 
   detectEmotion, 
   detectCharacter, 
@@ -92,7 +108,7 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     const maxReq = (settings?.maxRequestsPerWindow) || 20; // default
     let entries = [];
     try {
-      entries = JSON.parse(localStorage.getItem(rlKey) || '[]');
+      entries = JSON.parse(safeStorage.getItem(rlKey) || '[]');
     } catch (e) {
       console.warn('Failed to parse rate limit entries:', e);
       entries = [];
@@ -101,9 +117,9 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     if (entries.length >= maxReq) {
       // log moderation flag
       try {
-        const flags = JSON.parse(localStorage.getItem('saipul_moderation_flags') || '[]');
+        const flags = JSON.parse(safeStorage.getItem('saipul_moderation_flags') || '[]');
         flags.push({ type: 'rate_limit', ts: new Date().toISOString(), count: entries.length });
-        localStorage.setItem('saipul_moderation_flags', JSON.stringify(flags.slice(-200)));
+        safeStorage.setItem('saipul_moderation_flags', JSON.stringify(flags.slice(-200)));
       } catch (e) {
         console.debug('Failed to log rate limit moderation flag:', e);
       }
@@ -114,7 +130,7 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     }
     entries.push(now);
     try { 
-      localStorage.setItem(rlKey, JSON.stringify(entries)); 
+      safeStorage.setItem(rlKey, JSON.stringify(entries)); 
     } catch (e) { 
       console.warn('Failed to save rate limit entries:', e);
     }
@@ -128,9 +144,9 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     if (Array.isArray(piiDetections) && piiDetections.length > 0) {
       // log moderation flag
       try {
-        const flags = JSON.parse(localStorage.getItem('saipul_moderation_flags') || '[]');
+        const flags = JSON.parse(safeStorage.getItem('saipul_moderation_flags') || '[]');
         flags.push({ type: 'pii_detected', ts: new Date().toISOString(), detections: piiDetections.slice(0,5) });
-        localStorage.setItem('saipul_moderation_flags', JSON.stringify(flags.slice(-200)));
+        safeStorage.setItem('saipul_moderation_flags', JSON.stringify(flags.slice(-200)));
       } catch { /* ignore storage error */ }
 
       // enforce strict PII protection by default
@@ -151,13 +167,13 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   const characterData = detectCharacter(msg);
 
   // ===== NEW: ENHANCED ENTITY RECOGNITION =====
-  const userProfile = JSON.parse(localStorage.getItem('saipul_profile') || '{}');
+  const userProfile = JSON.parse(safeStorage.getItem('saipul_profile') || '{}');
   const entities = extractNamedEntities(msg, { userProfile });
   
   // Update user profile dari detected entities
   const updatedProfile = updateUserProfileFromEntities(entities, userProfile);
   try {
-    localStorage.setItem('saipul_profile', JSON.stringify(updatedProfile));
+    safeStorage.setItem('saipul_profile', JSON.stringify(updatedProfile));
   } catch (e) {
     console.warn('Failed to save user profile:', e);
   }
@@ -166,7 +182,7 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   let cautionNote = '';
   let reportInfluence = { found: false, count: 0, highestSeverity: null, categories: [] };
   try {
-    const reports = JSON.parse(localStorage.getItem('saipul_chat_reports') || '[]');
+    const reports = JSON.parse(safeStorage.getItem('saipul_chat_reports') || '[]');
     if (Array.isArray(reports) && reports.length > 0) {
       // examine recent reports but compute aggregate signals
       const recent = reports.slice(-200);
@@ -552,7 +568,7 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   // lightweight NER: detect basic name/location/datetime and persist to profile
   try {
     const ner = simpleNER(msg);
-    const profileRaw = JSON.parse(localStorage.getItem('saipul_profile') || '{}');
+    const profileRaw = JSON.parse(safeStorage.getItem('saipul_profile') || '{}');
     let wrote = false;
     if (ner.names && ner.names.length > 0) {
       profileRaw.name = profileRaw.name || ner.names[0];
@@ -567,7 +583,7 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
       wrote = true;
     }
     if (wrote) {
-      try { localStorage.setItem('saipul_profile', JSON.stringify(profileRaw)); } catch { /* ignore */ }
+      try { safeStorage.setItem('saipul_profile', JSON.stringify(profileRaw)); } catch { /* ignore */ }
       if (ner.names && ner.names.length > 0) return { text: `Senang bertemu, ${profileRaw.name}! Saya akan mengingat nama Anda untuk percakapan ini.`, source: { type: 'system', id: 'save_name' }, confidence: 0.9 };
       if (ner.locations && ner.locations.length > 0) return { text: `Baik, saya mencatat bahwa Anda dari ${profileRaw.location}. Senang berkenalan!`, source: { type: 'system', id: 'save_location' }, confidence: 0.9 };
     }
@@ -580,7 +596,7 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   if (timeMatch) {
     const loc = timeMatch[1].trim().toLowerCase();
     // prefer user's saved timezone if location matches profile
-    const profileRaw = JSON.parse(localStorage.getItem('saipul_profile') || '{}');
+    const profileRaw = JSON.parse(safeStorage.getItem('saipul_profile') || '{}');
     const gmtMatch = loc.match(/^gmt([+-]?\d+)/i);
     let tz = profileRaw.timezone || timezoneMap[loc] || (gmtMatch ? `Etc/GMT${gmtMatch[1].startsWith('-') ? gmtMatch[1] : `+${gmtMatch[1]}`}` : null);
     const formatted = tz ? formatNowForTimezone(tz) : formatNowForTimezone('UTC');
@@ -1597,18 +1613,18 @@ export function logResponseEvaluation(evaluation, metadata = {}) {
       ...evaluation,
       metadata: {
         ...metadata,
-        userAgent: navigator.userAgent,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'node',
         timestamp: new Date().toISOString()
       }
     };
 
-    // Store in localStorage for analysis
-    const existingLogs = JSON.parse(localStorage.getItem('saipul_response_evaluations') || '[]');
+    // Store in safeStorage for analysis
+    const existingLogs = JSON.parse(safeStorage.getItem('saipul_response_evaluations') || '[]');
     existingLogs.push(logEntry);
 
     // Keep only last 100 evaluations
     const recentLogs = existingLogs.slice(-100);
-    localStorage.setItem('saipul_response_evaluations', JSON.stringify(recentLogs));
+    safeStorage.setItem('saipul_response_evaluations', JSON.stringify(recentLogs));
   } catch (e) {
     console.warn('Failed to log response evaluation:', e);
   }

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import { useMaintenance } from '../../context/useMaintenance';
+import SEO from '../../components/SEO';
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -44,6 +45,7 @@ const Login = () => {
 
   return (
     <div className="max-w-md mx-auto my-16 p-6 sm:p-8 bg-slate-900/80 backdrop-blur-xl border border-white/10 rounded-2xl shadow-2xl text-white">
+      <SEO title="Masuk Akun" noindex={true} />
       <h2 className="text-2xl font-bold mb-4 bg-gradient-to-r from-cyan-400 to-blue-400 bg-clip-text text-transparent">Masuk</h2>
       {isLoginDisabled && (
         <div className="mb-4 text-xs p-3 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200">

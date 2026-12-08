@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, RefreshCcw, Mail } from "lucide-react";
 import { motion } from "framer-motion";
+import SEO from "../../components/SEO";
 
 // 🔧 Pindahkan messages ke luar komponen agar tidak berubah tiap render
 const messages = [
@@ -68,6 +69,7 @@ export default function ServerError() {
 
   return (
     <div className="relative flex flex-col items-center justify-center min-h-[100vh] text-center px-6 bg-gradient-to-br from-black via-gray-900 to-red-950 text-white overflow-hidden">
+      <SEO title="500 - Kesalahan Server" noindex={true} />
       
       {/* Efek latar belakang */}
       <div className="absolute inset-0 pointer-events-none">

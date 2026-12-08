@@ -12,6 +12,7 @@ import { useGalleryData } from "./hooks/useGalleryData";
 import { getMediaPoster } from "./utils/mediaEmbed";
 
 import { Sparkles } from "lucide-react";
+import SEO from "../../components/SEO";
 
 const loadShortModal = () => import("./gallery/modals/GalleryShortModal");
 const loadMediaModal = () => import("./gallery/modals/GalleryMediaModal");
@@ -155,6 +156,12 @@ export default function Gallery() {
 
   return (
     <div className="min-h-screen bg-[#0f172a] text-white flex flex-col items-center px-6 sm:px-10 md:px-20 py-24 relative overflow-x-clip">
+      <SEO
+        title="Galeri Kenangan & Album"
+        description="Koleksi foto, video dokumentasi, shorts, dan album kenangan Muhammad Syaiful Mukmin."
+        keywords="Galeri, Foto, Video, Shorts, Album Kenangan, Syaiful Mukmin"
+        canonicalPath="/gallery"
+      />
       {/* Static single-layer radial ambient glow (zero blur-3xl GPU overhead) */}
       <div
         aria-hidden="true"

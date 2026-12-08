@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import ReactDOM from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import confetti from 'canvas-confetti';
+import SEO from '../../../components/SEO';
 import {
   Sparkles,
   PartyPopper,
@@ -1231,6 +1232,13 @@ export const HappyNewYears = ({ isGlobal = false }) => {
   if (isDirectYearEndRoute) {
     return (
       <main className="min-h-screen bg-slate-950 text-white relative overflow-hidden flex items-center justify-center">
+        <SEO
+          title="Perayaan Tahun Baru"
+          description="Halaman selebrasi akhir tahun dan sambutan tahun baru interaktif."
+          keywords="Tahun Baru, Year End, Selebrasi, Syaiful Mukmin"
+          canonicalPath="/year-end"
+          noindex={true}
+        />
         <HappyNewYearsContent
           isStandalonePage={true}
         />

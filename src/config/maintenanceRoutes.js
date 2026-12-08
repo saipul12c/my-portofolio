@@ -813,6 +813,53 @@ function parseTimestampMs(val) {
   return Number.isNaN(t) ? null : t;
 }
 
+function resolveWindowOccurrence(win, nowMs) {
+  const wStart = parseTimestampMs(win.startAt);
+  const wEnd = parseTimestampMs(win.endAt);
+  if (wStart === null || wEnd === null || wEnd <= wStart) return null;
+
+  const recurrence = win.recurrence || 'none';
+  if (recurrence === 'none') {
+    return { startMs: wStart, endMs: wEnd };
+  }
+
+  const durationMs = wEnd - wStart;
+  if (nowMs < wStart) {
+    return { startMs: wStart, endMs: wEnd };
+  }
+
+  if (recurrence === 'daily' || recurrence === 'weekly') {
+    const stepMs = (recurrence === 'weekly' ? 7 : 1) * 24 * 60 * 60 * 1000;
+    const k = Math.floor((nowMs - wStart) / stepMs);
+    const occStart = wStart + k * stepMs;
+    const occEnd = occStart + durationMs;
+    if (nowMs < occEnd) {
+      return { startMs: occStart, endMs: occEnd };
+    }
+    return { startMs: occStart + stepMs, endMs: occStart + stepMs + durationMs };
+  }
+
+  if (recurrence === 'monthly') {
+    const base = new Date(wStart);
+    const nowDate = new Date(nowMs);
+    let monthDiff =
+      (nowDate.getFullYear() - base.getFullYear()) * 12 + (nowDate.getMonth() - base.getMonth());
+    if (monthDiff < 0) monthDiff = 0;
+
+    for (let offset = Math.max(0, monthDiff - 1); offset <= monthDiff + 2; offset += 1) {
+      const candidate = new Date(base.getTime());
+      candidate.setMonth(base.getMonth() + offset);
+      const occStart = candidate.getTime();
+      const occEnd = occStart + durationMs;
+      if (nowMs < occEnd) {
+        return { startMs: occStart, endMs: occEnd };
+      }
+    }
+  }
+
+  return { startMs: wStart, endMs: wEnd };
+}
+
 /**
  * Menghitung status efektif jadwal otomatis (autoActivate, autoExpire, dan scheduledWindows)
  * pada waktu tertentu.
@@ -849,13 +896,13 @@ export function computeEffectiveScheduleState(config, nowMs = Date.now()) {
 
   for (const win of windows) {
     if (!win || win.status === 'cancelled' || win.status === 'completed') continue;
-    const wStart = parseTimestampMs(win.startAt);
-    const wEnd = parseTimestampMs(win.endAt);
-    if (wStart === null || wEnd === null || wEnd <= wStart) continue;
+    const occ = resolveWindowOccurrence(win, nowMs);
+    if (!occ) continue;
+    const { startMs: wStart, endMs: wEnd } = occ;
 
     if (nowMs >= wStart && nowMs < wEnd) {
-      if (!activeWindow) activeWindow = win;
-      activeWindows.push(win);
+      if (!activeWindow) activeWindow = { ...win, startAt: new Date(wStart).toISOString(), endAt: new Date(wEnd).toISOString() };
+      activeWindows.push({ ...win, startAt: new Date(wStart).toISOString(), endAt: new Date(wEnd).toISOString() });
       if (win.scope === 'global') {
         effectiveGlobalEnabled = true;
         isAutoActivated = true;
@@ -868,7 +915,7 @@ export function computeEffectiveScheduleState(config, nowMs = Date.now()) {
       const winWarnMs = Math.max(5, Number(win.notifyBeforeMinutes) || Number(autoSchedule.preWarningMinutes) || 30) * 60 * 1000;
       if (wStart - nowMs <= winWarnMs) {
         if (!upcomingWindow || wStart < parseTimestampMs(upcomingWindow.startAt)) {
-          upcomingWindow = win;
+          upcomingWindow = { ...win, startAt: new Date(wStart).toISOString(), endAt: new Date(wEnd).toISOString() };
         }
       }
     }

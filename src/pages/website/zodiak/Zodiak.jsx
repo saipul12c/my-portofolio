@@ -18,6 +18,7 @@ import { analisisKepribadian } from "./utils/personality";
 
 import { GridView } from "./components/GridView";
 import { DetailView } from "./components/DetailView";
+import SEO from "../../../components/SEO";
 
 export default function Zodiak() {
   const [input, setInput] = useState("");
@@ -298,6 +299,12 @@ export default function Zodiak() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[#0d051f] via-[#2a0b43] to-[#4a1b6a] flex flex-col items-center justify-start text-white p-4 md:p-6 relative overflow-hidden">
+      <SEO
+        title="Zodiak & Numerologi"
+        description="Aplikasi interaktif Zodiak Intelligence Pro: analisis zodiak, numerologi, dan kompatibilitas."
+        keywords="Zodiak, Numerologi, Astrologi, Syaiful Mukmin"
+        canonicalPath="/zodiak"
+      />
       {/* Background Effects */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,_#ffffff15,_transparent_50%)] opacity-30 pointer-events-none"></div>
       <div className="absolute top-0 right-0 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none"></div>

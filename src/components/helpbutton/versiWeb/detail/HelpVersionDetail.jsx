@@ -26,6 +26,7 @@ import {
 import docsData from "../../../../data/helpbutton/docs/docsSections.json";
 import { getDocBySlug, getLatestVersionInfo } from "../../docs/lib/versionUtils";
 import PLANNED_VERSIONS from "../data/plannedVersions";
+import SEO from "../../../SEO";
 
 export default function HelpVersionDetail() {
   const { slug } = useParams();
@@ -387,6 +388,12 @@ export default function HelpVersionDetail() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-[var(--color-gray-900)] via-[#0f1d32] to-[var(--color-gray-900)] text-white">
+      <SEO
+        title={`${version?.title || version?.version || "Detail Versi"} - Rilis Website`}
+        description={version?.description || `Catatan rilis dan pembaruan versi ${version?.version || ""} website portofolio Syaiful Mukmin.`}
+        canonicalPath={`/help/version/${slug}`}
+        noindex={true}
+      />
       {/* Header */}
       <div className="sticky top-0 z-50 bg-slate-900/80 backdrop-blur-xl border-b border-white/10 shadow-lg">
         <div className="max-w-7xl mx-auto px-4 py-4">

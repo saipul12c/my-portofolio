@@ -13,6 +13,7 @@ export default function BlogControls({
   setSortBy,
   categories,
   onAiClick,
+  isAiLoading = false,
   showBookmarkedOnly,
   setShowBookmarkedOnly,
   bookmarkedCount = 0
@@ -21,9 +22,9 @@ export default function BlogControls({
     <div className="relative mb-10 group z-40">
       {/* Decorative background glow */}
       <div className="absolute -inset-1 bg-gradient-to-r from-cyan-500/20 via-purple-500/20 to-cyan-500/20 rounded-3xl blur-xl opacity-50 group-hover:opacity-70 transition duration-1000"></div>
-      
+
       <div className="relative bg-gray-900/60 backdrop-blur-2xl rounded-2xl sm:rounded-3xl p-5 sm:p-8 border border-white/10 shadow-2xl overflow-visible">
-        
+
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Main Search Area (left 7/12 on XL) */}
           <div className="xl:col-span-7 w-full relative z-30">
@@ -33,6 +34,7 @@ export default function BlogControls({
               setSearchTerm={setSearchTerm}
               setCurrentPage={setCurrentPage}
               onAiClick={onAiClick}
+              isAiLoading={isAiLoading}
             />
           </div>
 
@@ -45,7 +47,7 @@ export default function BlogControls({
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 text-cyan-400 z-10 pointer-events-none">
                   <Filter className="w-4 h-4" />
                 </div>
-                <select 
+                <select
                   value={selectedCategory}
                   onChange={(e) => {
                     setSelectedCategory(e.target.value);
@@ -76,7 +78,7 @@ export default function BlogControls({
                 <div className="absolute left-3 top-1/2 -translate-y-1/2 text-purple-400 z-10 pointer-events-none">
                   <ArrowUpAZ className="w-4 h-4" />
                 </div>
-                <select 
+                <select
                   value={sortBy}
                   onChange={(e) => {
                     setSortBy(e.target.value);
@@ -111,19 +113,17 @@ export default function BlogControls({
                   setShowBookmarkedOnly(!showBookmarkedOnly);
                   setCurrentPage(1);
                 }}
-                className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border text-sm font-medium transition-all backdrop-blur-md shadow-lg ${
-                  showBookmarkedOnly
+                className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border text-sm font-medium transition-all backdrop-blur-md shadow-lg ${showBookmarkedOnly
                     ? 'bg-amber-500/20 text-amber-300 border-amber-500/50 shadow-amber-500/10'
                     : 'bg-gray-800/50 text-gray-300 border-gray-700/50 hover:border-gray-600 hover:text-white'
-                }`}
+                  }`}
                 title="Tampilkan hanya artikel yang disimpan"
               >
                 <Bookmark className={`w-4 h-4 ${showBookmarkedOnly ? 'fill-current text-amber-400' : 'text-gray-400'}`} />
                 <span className="whitespace-nowrap">Tersimpan</span>
                 {bookmarkedCount > 0 && (
-                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                    showBookmarkedOnly ? 'bg-amber-400 text-gray-950' : 'bg-gray-700 text-gray-300'
-                  }`}>
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${showBookmarkedOnly ? 'bg-amber-400 text-gray-950' : 'bg-gray-700 text-gray-300'
+                    }`}>
                     {bookmarkedCount}
                   </span>
                 )}
@@ -134,4 +134,4 @@ export default function BlogControls({
       </div>
     </div>
   );
-}
+}

@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { FaInstagram, FaGithub, FaLinkedin, FaYoutube, FaRocket, FaEye, FaTimes } from "react-icons/fa";
 import { useMaintenance } from "../context/useMaintenance";
+import SEO from "../components/SEO";
 
 // Multi-step loader states untuk launching sequence
 const launchingLoaderStates = [
@@ -328,6 +329,7 @@ export default function LaunchingPage() {
   if (ready) {
     return (
       <div className="relative flex flex-col items-center justify-center min-h-screen overflow-hidden bg-gradient-to-br from-gray-900 via-black to-gray-950 text-white text-center">
+      <SEO title="Persiapan Peluncuran" noindex={true} />
         <div className="absolute inset-0 z-0 overflow-hidden">
           <div className="absolute w-[600px] h-[600px] bg-cyan-500/10 blur-3xl rounded-full -top-48 -left-48" />
           <div className="absolute w-[500px] h-[500px] bg-blue-500/10 blur-3xl rounded-full -bottom-32 -right-32" />
@@ -383,6 +385,7 @@ export default function LaunchingPage() {
   // Render countdown page
   return (
     <div className="relative flex flex-col items-center justify-center min-h-screen overflow-hidden bg-gradient-to-br from-gray-900 via-black to-gray-950 text-white text-center">
+      <SEO title="Persiapan Peluncuran" noindex={true} />
       {/* 🌌 Simplified Background */}
       <div className="absolute inset-0 z-0 overflow-hidden">
         <div className="absolute w-[600px] h-[600px] bg-cyan-500/10 blur-3xl rounded-full -top-48 -left-48" />

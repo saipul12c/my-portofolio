@@ -7,7 +7,6 @@
 
 import { generateEmbedding, semanticSearch, EMBEDDING_DIM } from './semanticEmbeddings.js';
 import { classifyNeuralIntent, NEURAL_CLASSES } from './microNeuralNet.js';
-import { initLargeScaleTransformer, isLargeScaleTransformerReady, getTransformerStatus } from './largeScaleTransformer.js';
 import {
   TECHNICAL_KNOWLEDGE,
   PERSONA_KNOWLEDGE,
@@ -321,22 +320,10 @@ export function processDeepNeuralQuery(query = '', knowledgeBase = {}) {
   // 1. Eksekusi Layer 2: Micro-Neural Network Intent Classifier (0ms)
   const neuralIntent = classifyNeuralIntent(query);
 
-  // 2. Eksekusi Layer 1 & Jalur 3: Native High-Density 256-D Self-Attention Engine (0ms)
+  // 2. Eksekusi Layer 1 & Jalur 3: Native High-Density 256-D Self-Attention Engine (0ms, 100% self-built)
   const indexedEntities = indexKnowledgeBaseEmbeddings(knowledgeBase);
   const semanticResults = semanticSearch(query, indexedEntities, 3);
   const bestSemanticMatch = semanticResults.length > 0 ? semanticResults[0] : null;
-
-  // 3. Trigger Jalur 1 (Large-Scale Transformer) secara non-blocking di latar belakang
-  if (typeof window !== 'undefined' && !isLargeScaleTransformerReady()) {
-    try {
-      // Background lazy download tanpa menghambat respon utama
-      setTimeout(() => {
-        initLargeScaleTransformer().catch(() => { });
-      }, 100);
-    } catch { /* ignore */ }
-  }
-
-  const isTransformerActive = isLargeScaleTransformerReady();
 
   return {
     query,
@@ -346,8 +333,7 @@ export function processDeepNeuralQuery(query = '', knowledgeBase = {}) {
     bestMatch: bestSemanticMatch,
     topSemanticCandidates: semanticResults,
     isHighConfidenceSemantic: bestSemanticMatch && bestSemanticMatch.score > 0.40,
-    engine: isTransformerActive ? 'large_scale_transformer_384d' : 'native_self_attention_256d',
-    embeddingDimensions: isTransformerActive ? 384 : EMBEDDING_DIM,
-    transformerStatus: getTransformerStatus()
+    engine: 'native_self_attention_256d',
+    embeddingDimensions: EMBEDDING_DIM
   };
 }

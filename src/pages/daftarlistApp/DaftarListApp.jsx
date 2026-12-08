@@ -19,6 +19,7 @@ import AppStats from "./components/AppStats";
 import AppFilters from "./components/AppFilters";
 import AppCard from "./components/AppCard";
 import AppModal from "./components/AppModal";
+import SEO from "../../components/SEO";
 
 export default function DaftarListApp() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -29,9 +30,7 @@ export default function DaftarListApp() {
   const [selectedApp, setSelectedApp] = useState(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
-  // Set page document title
   useEffect(() => {
-    document.title = "Daftar Aplikasi & Tools | My Portfolio";
     window.scrollTo({ top: 0, behavior: "smooth" });
 
     const handleScroll = () => {
@@ -87,6 +86,12 @@ export default function DaftarListApp() {
 
   return (
     <div className="min-h-screen bg-[#0a0f1d] text-white pt-24 pb-20 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+      <SEO
+        title="Daftar Aplikasi & Web Tools"
+        description="Direktori aplikasi web interaktif, tools produktivitas, dan mini-apps karya Muhammad Syaiful Mukmin."
+        keywords="Apps Hub, Daftar Aplikasi, Web Tools, Syaiful Mukmin"
+        canonicalPath="/apps"
+      />
       {/* Background ambient decorative glowing orbs */}
       <div className="absolute top-20 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none -z-10 animate-pulse" />
       <div className="absolute top-80 right-1/4 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none -z-10" />

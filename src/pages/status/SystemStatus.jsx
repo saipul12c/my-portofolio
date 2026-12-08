@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Helmet } from 'react-helmet';
+import SEO from '../../components/SEO';
 import {
   Activity,
   CheckCircle2,
@@ -106,9 +106,7 @@ export default function SystemStatus() {
   if (config?.statusPageEnabled === false) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center px-6 py-16 text-center text-white">
-        <Helmet>
-          <title>Status Layanan Tidak Aktif</title>
-        </Helmet>
+        <SEO title="Status Layanan Tidak Aktif" noindex={true} canonicalPath="/status" />
         <Activity className="w-12 h-12 text-gray-500 mb-4" />
         <h1 className="text-2xl font-bold mb-2">Halaman Status Publik Dinonaktifkan</h1>
         <p className="text-sm text-gray-400 max-w-md mb-6">
@@ -129,9 +127,13 @@ export default function SystemStatus() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-white px-4 sm:px-6 py-10">
-      <Helmet>
-        <title>Status Layanan Sistem • My-Portfolio</title>
-      </Helmet>
+      <SEO
+        title="Status Layanan Sistem"
+        description="Pemantauan status layanan, ketersediaan API, dan jadwal pemeliharaan sistem portofolio Syaiful Mukmin."
+        keywords="Status Sistem, Uptime, Maintenance, Syaiful Mukmin"
+        canonicalPath="/status"
+        noindex={true}
+      />
 
       <div className="max-w-5xl mx-auto space-y-8">
         <div className="flex flex-wrap items-center justify-between gap-4">

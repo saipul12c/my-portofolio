@@ -2,14 +2,65 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import nlp from "compromise";
 import faqsData from "../../../../../data/helpbutton/faq/faqs.json";
 import commitmentsData from "../../../../../data/helpbutton/komit/commitments.json";
 import softSkillsData from "../../../../../data/skills/softskills.json";
 import { compileAuthorProfiles, findAuthorByName } from "../../../utils/authorUtils";
 import { recordAITopic, getCrossAgentGreeting } from "../../../../../utils/ai/sessionMemory";
+import { STOP_WORDS } from "../../../../../utils/ai/nlpCore";
 
-export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSearch }) {
+const QUESTION_FILLERS = new Set([
+  "apa", "apakah", "apaan", "bagaimana", "gimana", "cara", "mengapa", "kenapa",
+  "siapa", "kapan", "dimana", "berapa", "sebutkan", "jelaskan", "tolong",
+  "terbaru", "terkini", "terbaik", "soal", "tentang", "mengenai", "menurut",
+  "contoh", "tips", "langkah", "rekomendasi", "saran"
+]);
+
+function cleanMarkdownText(raw = "") {
+  return String(raw)
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[*_~`>]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractQueryTokens(query = "") {
+  const cleaned = query
+    .toLowerCase()
+    .replace(/[?.,!:"'()[\]{}]/g, " ")
+    .trim();
+  const rawTokens = cleaned.split(/\s+/).filter((t) => t.length > 1);
+  const allTokens = rawTokens.filter((t) => !STOP_WORDS.has(t));
+  const coreKeywords = allTokens.filter((t) => !QUESTION_FILLERS.has(t));
+  return {
+    cleanedQuery: cleaned,
+    allTokens: allTokens.length > 0 ? allTokens : rawTokens,
+    coreKeywords: coreKeywords.length > 0 ? coreKeywords : (allTokens.length > 0 ? allTokens : rawTokens)
+  };
+}
+
+function extractTopKeywordsFast(text = "", limit = 5) {
+  const counts = new Map();
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00c0-\u024f\s-]/g, " ")
+    .split(/\s+/);
+
+  for (const w of words) {
+    if (w.length < 4 || STOP_WORDS.has(w) || QUESTION_FILLERS.has(w) || /^\d+$/.test(w)) continue;
+    counts.set(w, (counts.get(w) || 0) + 1);
+  }
+
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([word]) => word);
+}
+
+export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSearch, onThinkingChange }) {
   const [visible, setVisible] = useState(false);
   const [isThinking, setIsThinking] = useState(true);
   const [aiAnalysis, setAiAnalysis] = useState(null);
@@ -31,359 +82,418 @@ export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSear
     }
   };
 
-  // === 🧠 AI Reasoning & Analysis (Optimized for Large Data) ===
+  // === 🧠 AI Reasoning & Analysis (Non-blocking & Content-Aware) ===
   useEffect(() => {
     if (!searchTerm) {
       setAiAnalysis(null);
       setVisible(false);
+      setIsThinking(false);
+      onThinkingChange?.(false);
       return;
     }
 
     setIsThinking(true);
     setVisible(true);
+    onThinkingChange?.(true);
 
     let cancelled = false;
+    let timer = null;
+    let rafId = null;
 
-    // Use a small delay to ensure the browser can render the "Thinking" state first
-    const timer = setTimeout(async () => {
-      recordAITopic(searchTerm, 'BlogAI');
-      const crossGreeting = getCrossAgentGreeting('BlogAI');
-      let relatedEntities = { keyword: searchTerm, hasMatches: false, projects: [], blogs: [], skills: [], certificates: [], testimonials: [], education: [], faq: [] };
-      try {
-        const { findRelatedEntities } = await import("../../../../../utils/ai/knowledgeBase");
-        relatedEntities = findRelatedEntities(searchTerm);
-      } catch {
-        // Ignore dynamic import errors and continue with empty relatedEntities
-      }
-      if (cancelled) return;
+    // Paint the thinking UI first so the button/card never looks frozen
+    rafId = requestAnimationFrame(() => {
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        const crossGreeting = getCrossAgentGreeting("BlogAI");
+        recordAITopic(searchTerm, "BlogAI");
+        let relatedEntities = { keyword: searchTerm, hasMatches: false, projects: [], blogs: [], skills: [], certificates: [], testimonials: [], education: [], faq: [] };
+        try {
+          const { findRelatedEntities } = await import("../../../../../utils/ai/knowledgeBase");
+          relatedEntities = findRelatedEntities(searchTerm);
+        } catch {
+          // Ignore dynamic import errors and continue with empty relatedEntities
+        }
+        if (cancelled) return;
 
-      // --- DATA SOURCE CONFIG ---
-      // AI now strictly follows the filtered results. No silent local fallback to all articles.
-      const dataSource = (filteredBlogs && filteredBlogs.length > 0) ? filteredBlogs : [];
-      const total = dataSource.length;
+        // --- DATA SOURCE CONFIG ---
+        const dataSource = (filteredBlogs && filteredBlogs.length > 0) ? filteredBlogs : [];
+        const total = dataSource.length;
 
-      if (total === 0) {
-        setIsThinking(false);
-        setAiAnalysis({
-          total: 0,
-          answer: `Waduh! 👋 Sepertinya saya belum menemukan artikel yang pas banget untuk pencarian **"${searchTerm}"**. \n\nMungkin bisa coba pakai kata kunci yang lebih umum, atau cek topik terpopuler seperti **Fotografi** atau **Desain Digital** di bawah ya! ✨`,
-          confidence: "low",
-          insights: ["Tidak ada artikel yang cocok dengan pencarian saat ini."],
-          topKeywords: [],
-          popularLabels: [],
-          topRelatedArticles: [],
-          context: ["Kosong"],
-          tone: "informatif",
-          qualityMetrics: { depth: "N/A", recency: "N/A", expertise: "N/A" }
-        });
-        return;
-      }
-
-      // --- OPTIMIZATION: Limit data for high performance ---
-      // We analyze the top 8 results (which are already sorted by relevance in our new hook)
-      const analysisLimit = 8;
-      const limitedSource = dataSource.slice(0, analysisLimit);
-
-      const authors = Array.from(new Set(limitedSource.map((p) => p.author))).slice(0, 5);
-      const categories = Array.from(new Set(limitedSource.map((p) => p.category))).slice(0, 3);
-      // --- SEMANTIC TOPIC EXTRACTION ---
-      // Instead of generic status labels, we use actual content tags
-      const allTags = limitedSource.flatMap((p) => p.tags || []);
-      const tagCounts = allTags.reduce((acc, tag) => {
-        // Normalize: Capitalize first letter, rest lower
-        const normTag = tag.trim().charAt(0).toUpperCase() + tag.trim().slice(1).toLowerCase();
-        acc[normTag] = (acc[normTag] || 0) + 1;
-        return acc;
-      }, {});
-
-      const popularLabels = Object.entries(tagCounts)
-        .sort((a, b) => b[1] - a[1]) // Rank by frequency
-        .slice(0, 6)
-        .map(([tag]) => tag);
-
-      // Split content into clean text for NLP analysis
-      const combinedTextRaw = limitedSource
-        .map((p) => (p.content || "").substring(0, 2000))
-        .join(" ");
-
-      // Strip markdown symbols for internal NLP analysis
-      const combinedTextClean = combinedTextRaw
-        .replace(/[#*`~]/g, "")
-        .replace(/\[(.*?)\]\((.*?)\)/g, "$1")
-        .replace(/\s+/g, " ")
-        .trim();
-
-      // Heavy NLP operation - now running in a deferred state
-      const doc = nlp(combinedTextClean);
-      const sentences = doc.sentences().out("array");
-
-      const cleanText = (s) => {
-        if (!s || typeof s !== "string") return s;
-        let t = s;
-        // Basic cleanup for fragments
-        t = t.replace(/\s+/g, " ").trim();
-        if (t.length > 1) t = t.charAt(0).toUpperCase() + t.slice(1);
-        return t;
-      };
-
-      const lowerSearch = searchTerm.toLowerCase();
-      // Expanded Intent Detection
-      const intents = {
-        isWho: /(siapa|who|author|penulis|pencipta)/i.test(searchTerm),
-        isTeam: /(tim|team|daftar penulis|siapa saja|anggota|staf|personil)/i.test(searchTerm),
-        isExpertise: /(ahli|spesialis|pakar|pakar|expert|jago)/i.test(searchTerm),
-        isWhen: /(kapan|when|tanggal|date|update|terbaru|terlama)/i.test(searchTerm),
-        isHowMany: /(berapa|how many|jumlah|total)/i.test(searchTerm),
-        isWhat: /(apa|what|pengertian|definisi|arti)/i.test(searchTerm),
-        isHow: /(bagaimana|how|cara|langkah|tutorial)/i.test(searchTerm),
-        isWhy: /(mengapa|why|alasan|sebab)/i.test(searchTerm),
-        isRecommendation: /(rekomendasi|saran|tips|terbaik|populer|bagus)/i.test(searchTerm)
-      };
-
-      const generateAnswer = () => {
-        const greetings = [
-          `Halo! 👋 Senang sekali bisa bantu kamu cari tahu soal **"${searchTerm}"**. `,
-          `Ouh, halo! 👋 Wah, topik **"${searchTerm}"** ini menarik banget ya buat dibahas. `,
-          `Hai! 🚀 Saya sudah menyelami koleksi tulisan kamu dan menemukan hal seru soal **"${searchTerm}"**. `,
-          `Halo! ✨ Berdasarkan hasil riset kilat saya di blog kamu, ini lho informasi soal **"${searchTerm}"**: `
-        ];
-        const randomGreeting = greetings[Math.floor(Math.random() * greetings.length)];
-        let answer = crossGreeting ? `${crossGreeting}\n\n` : randomGreeting;
-        let confidence = "high";
-
-        // --- CROSS-CONTEXT ENRICHMENT (FAQ & Commitments) ---
-        const matchedFaq = faqsData.find(f =>
-          f.question.toLowerCase().includes(lowerSearch) ||
-          f.answer.toLowerCase().includes(lowerSearch)
-        );
-        const matchedCommit = (commitmentsData.commitments || []).find(c =>
-          c.title.toLowerCase().includes(lowerSearch) ||
-          c.desc.toLowerCase().includes(lowerSearch)
-        );
-        const matchedSkill = (softSkillsData?.skills || []).find(s =>
-          s.name.toLowerCase().includes(lowerSearch) ||
-          (s.tags || []).some(t => lowerSearch.includes(t.toLowerCase()))
-        );
-
-        // --- INTELLIGENT SEARCH FEEDBACK ---
-        const bestMatch = dataSource[0];
-        const hasDirectTitleMatch = bestMatch.title.toLowerCase().includes(lowerSearch);
-        const profiles = compileAuthorProfiles(allBlogs);
-        const specificAuthor = findAuthorByName(profiles, searchTerm.replace(/(siapa|penulis|author|about|ahli|pakar|spesialis)/i, "").trim());
-
-        // Don't apologize if we found a specific person or strong external context
-        if (!hasDirectTitleMatch && !intents.isHowMany && !specificAuthor && !matchedFaq && !matchedCommit) {
-          answer = `Halo! 👋 Saya tidak menemukan artikel dengan judul persis **"${searchTerm}"**, tapi saya menemukan beberapa tulisan yang **sangat berkaitan erat** dengan topik tersebut. \n\nSalah satu yang menarik adalah artikel **"${bestMatch.title}"**. `;
+        if (total === 0) {
+          setIsThinking(false);
+          onThinkingChange?.(false);
+          setAiAnalysis({
+            total: 0,
+            answer: `Sepertinya saya belum menemukan artikel yang membahas **"${searchTerm}"** secara langsung. \n\nCoba gunakan kata kunci yang lebih umum atau pilih topik populer di bawah untuk menjelajahi artikel terkait!`,
+            confidence: "low",
+            insights: ["Tidak ada artikel yang cocok dengan pencarian saat ini."],
+            topKeywords: [],
+            popularLabels: [],
+            topRelatedArticles: [],
+            context: ["Kosong"],
+            tone: "informatif",
+            qualityMetrics: { depth: "N/A", recency: "N/A", expertise: "N/A" }
+          });
+          return;
         }
 
-        const addCrossContext = () => {
-          let extra = "";
-          if (matchedFaq) {
-            extra += `\n\n> [!NOTE]\n> **Informasi Tambahan dari FAQ:**\n> ${matchedFaq.answer}\n`;
-          }
-          if (matchedCommit) {
-            extra += `\n\n> [!IMPORTANT]\n> **Komitmen Terkait:**\n> ${matchedCommit.desc}\n`;
-          }
-          if (matchedSkill) {
-            extra += `\n\n> [!NOTE]\n> **Wawasan Soft Skill:**\n> Saipul memiliki keahlian **${matchedSkill.name}** dengan level **${matchedSkill.level}** (${matchedSkill.experience}%). ${matchedSkill.description}\n`;
-          }
-          return extra;
+        // --- OPTIMIZATION: Analyze top 8 relevant results ---
+        const analysisLimit = 8;
+        const limitedSource = dataSource.slice(0, analysisLimit);
+
+        const authors = Array.from(new Set(limitedSource.map((p) => p.author))).slice(0, 5);
+        const categories = Array.from(new Set(limitedSource.map((p) => p.category))).slice(0, 3);
+
+        const allTags = limitedSource.flatMap((p) => p.tags || []);
+        const tagCounts = allTags.reduce((acc, tag) => {
+          const normTag = tag.trim().charAt(0).toUpperCase() + tag.trim().slice(1).toLowerCase();
+          acc[normTag] = (acc[normTag] || 0) + 1;
+          return acc;
+        }, {});
+
+        const popularLabels = Object.entries(tagCounts)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 6)
+          .map(([tag]) => tag);
+
+        const combinedTextRaw = limitedSource
+          .map((p) => (p.content || p.excerpt || "").substring(0, 2000))
+          .join(" ");
+        const combinedTextClean = cleanMarkdownText(combinedTextRaw);
+
+        const cleanText = (s) => {
+          if (!s || typeof s !== "string") return s;
+          let t = s.replace(/\s+/g, " ").trim();
+          if (t.length > 1) t = t.charAt(0).toUpperCase() + t.slice(1);
+          return t;
         };
 
-        // --- 1. HANDLE METADATA INTENTS ---
-        if (intents.isHowMany) {
-          answer += `\n\nSangat senang membantu! Saya menemukan total **${total}** artikel yang berkaitan dengan pencarian kamu. `;
-          if (categories.length > 0) {
-            answer += `Semuanya tersebar di kategori seru seperti **${categories.join(", ")}**. ✨`;
-          }
-          answer += addCrossContext();
-          return { answer, confidence: "high" };
-        }
+        const lowerSearch = searchTerm.toLowerCase();
+        const { cleanedQuery, allTokens, coreKeywords } = extractQueryTokens(searchTerm);
 
-        if (intents.isTeam) {
-          const allProfiles = Object.values(profiles);
-          answer += `\n\nTentu! 👋 Kami punya tim penulis yang luar biasa hebat. Ini daftar mereka: \n\n`;
-          allProfiles.forEach(p => {
-            answer += `* **${p.name}** (${p.expertise[0]}) - ${p.totalPosts} artikel\n`;
-          });
-          answer += `\nMereka semua berkolaborasi untuk menyajikan konten terbaik buat kamu! 🤝✨`;
-          return { answer, confidence: "high" };
-        }
+        // Expanded Intent Detection (fixed: "terbaru" no longer hijacks as a date-only query)
+        const intents = {
+          isWho: /(siapa|who|author|penulis|pencipta)/i.test(searchTerm),
+          isTeam: /(tim|team|daftar penulis|siapa saja|anggota|staf|personil)/i.test(searchTerm),
+          isExpertise: /(ahli|spesialis|pakar|expert|jago)/i.test(searchTerm),
+          isWhen: /(kapan|when|tanggal|tahun berapa|kapan dibuat|kapan diperbarui|terakhir update|terlama)/i.test(searchTerm),
+          isLatest: /(terbaru|terkini|modern|saat ini|masa kini|sekarang|tren|trend)/i.test(searchTerm),
+          isHowMany: /(berapa|how many|jumlah|total)/i.test(searchTerm),
+          isWhat: /(apa|what|pengertian|definisi|arti|sebutkan|jelaskan)/i.test(searchTerm),
+          isHow: /(bagaimana|gimana|how|cara|langkah|tutorial|tips|strategi)/i.test(searchTerm),
+          isWhy: /(mengapa|kenapa|why|alasan|sebab|manfaat|pentingnya)/i.test(searchTerm),
+          isRecommendation: /(rekomendasi|terbaik|populer|bagus)/i.test(searchTerm)
+        };
 
-        if (intents.isWho || intents.isExpertise) {
-          if (specificAuthor) {
-            answer += `\n\nKenalin, **${specificAuthor.name}** adalah sosok yang kamu cari. \n\n${specificAuthor.bio} \n\nBeliau adalah **${specificAuthor.expertise.join(", ")}** andalan kami dengan total **${specificAuthor.totalPosts}** karya hebat. Ratingnya pun luar biasa: **${specificAuthor.avgRating.toFixed(1)}/5**! ⭐`;
-            return { answer, confidence: "high" };
-          }
+        // Score candidate sentences & bullet points across top articles
+        const extractRelevantPoints = () => {
+          const candidates = [];
 
-          // Search by expertise if name not found
-          const expert = Object.values(profiles).find(p =>
-            p.expertise.some(e => lowerSearch.includes(e.toLowerCase()) || e.toLowerCase().includes(lowerSearch))
-          );
-          if (expert && intents.isExpertise) {
-            answer += `\n\nWah, kalau cari pakar soal itu, jawabannya pasti **${expert.name}**! 🎯 \n\n${expert.bio} \n\nBeliau sudah menulis banyak seputar **${expert.expertise.join(" & ")}**. Cek saja artikel-artikel karyanya ya!`;
-            return { answer, confidence: "high" };
-          }
+          limitedSource.forEach((post, postIdx) => {
+            const rawBlocks = (post.content || "").substring(0, 4500).split(/\n+/);
+            const rawSegments = [];
 
-          const authorList = Array.from(new Set(limitedSource.map(b => b.author))).filter(Boolean);
-          if (authorList.length === 1) {
-            const prof = findAuthorByName(profiles, authorList[0]);
-            answer += `\n\nBicara soal penulis, artikel yang kamu cari ini ternyata buah pemikiran dari **${authorList[0]}**. ${prof ? prof.bio : "Beliau adalah spesialis di bidang ini!"} ✍️`;
-          } else if (authorList.length > 1) {
-            answer += `\n\nWah, topik ini dibahas oleh tim hebat lho! Ada **${authorList.join(", ")}** yang menuangkan ide mereka di sini. 🤝`;
-          }
-          return { answer, confidence: "high" };
-        }
+            for (const block of rawBlocks) {
+              const trimmedBlock = block.trim();
+              if (!trimmedBlock || /^#{1,6}\s/.test(trimmedBlock) || /^```/.test(trimmedBlock) || /^!\[/.test(trimmedBlock)) {
+                continue;
+              }
+              const cleanedBlock = cleanMarkdownText(trimmedBlock.replace(/^[-*•\d.)]+\s+/, ""));
+              if (!cleanedBlock) continue;
 
-        if (intents.isWhen) {
-          const dates = limitedSource.map(b => new Date(b.date)).sort((a, b) => b - a);
-          const newest = dates[0] ? dates[0].toLocaleDateString('id-ID', { year: 'numeric', month: 'long', day: 'numeric' }) : null;
-          if (newest) {
-            answer += `Informasi yang paling *fresh* soal ini terakhir diperbarui pada **${newest}**. Jadi tenang saja, datanya masih hangat! 🔥`;
-          }
-          return { answer, confidence: "high" };
-        }
+              const splitSentences = cleanedBlock.split(/(?<=[.!?])\s+/);
+              for (const sent of splitSentences) {
+                const s = sent.trim();
+                if (s.length >= 30 && s.length <= 320 && s.split(/\s+/).length >= 5) {
+                  rawSegments.push(s);
+                }
+              }
+            }
 
-        // --- 2. HANDLE RECOMMENDATION INTENTS ---
-        if (intents.isRecommendation) {
-          const best = [...limitedSource].sort((a, b) => b.rating - a.rating)[0];
-          if (best) {
-            answer += `Ohiya! Kalau kamu tanya yang paling "juara", saya sangat merekomendasikan artikel **"${best.title}"**. Kenapa? Karena ratingnya paling tinggi, yaitu **${best.rating}/5**! ⭐ `;
-            if (best.excerpt) answer += `Di sana dijelaskan kalau ${cleanText(best.excerpt)}`;
-          } else {
-            answer += `Saran saya sih, coba deh intip kategori **${categories[0] || "ini"}**, artikel-artikelnya oke punya lho! 💡`;
-          }
-          return { answer, confidence: "high" };
-        }
+            if (post.excerpt) {
+              const cleanExcerpt = cleanMarkdownText(post.excerpt);
+              if (cleanExcerpt.length >= 25) {
+                rawSegments.push(cleanExcerpt);
+              }
+            }
 
-        // --- 3. HANDLE CONTENT-BASED INTENTS (NLP Synthesis) ---
-        const relevantSentences = sentences.filter((s) => s.toLowerCase().includes(lowerSearch));
+            rawSegments.forEach((segment, segIdx) => {
+              const lowerSeg = segment.toLowerCase();
+              let coreMatches = 0;
+              for (const kw of coreKeywords) {
+                if (lowerSeg.includes(kw)) coreMatches++;
+              }
 
-        if (intents.isWhat) {
-          const definition = relevantSentences.find(s => /(adalah|merupakan|ialah|artinya)/i.test(s)) || relevantSentences[0];
-          if (definition) {
-            answer += `Jadi begini, secara ringkas **${searchTerm}** itu ${cleanText(definition.substring(definition.toLowerCase().indexOf(searchTerm) + searchTerm.length))}. Menarik, kan? 🧐`;
-          } else {
-            answer = `Hmm, sepertinya di koleksi blog kita, **"${searchTerm}"** diposisikan sebagai bagian penting dari strategi ${categories[0] || "digital"} yang sedang tren! 📈`;
-          }
-        } else if (intents.isHow) {
-          const steps = relevantSentences.filter(s => /(langkah|tahap|step|cara|untuk|dengan)/i.test(s)).slice(0, 3);
-          if (steps.length > 0) {
-            answer += `Tenang, caranya nggak ribet kok! Ini langkah-langkahnya: \n\n`;
-            steps.forEach((s, i) => {
-              answer += `* **Langkah ${i + 1}:** ${cleanText(s)}\n`;
+              let tokenMatches = 0;
+              for (const tk of allTokens) {
+                if (lowerSeg.includes(tk)) tokenMatches++;
+              }
+
+              if (coreMatches === 0 && tokenMatches === 0) return;
+
+              let score = coreMatches * 12 + tokenMatches * 4 + (analysisLimit - postIdx) * 2;
+              if (cleanedQuery.length > 4 && lowerSeg.includes(cleanedQuery)) score += 20;
+              if (segIdx < 4) score += 3;
+
+              if (intents.isHow && /(cara|langkah|tips|strategi|mulai|gunakan|lakukan|tingkatkan|latihan|rutin|dengan|untuk)/i.test(lowerSeg)) {
+                score += 8;
+              }
+              if (intents.isWhat && /(adalah|merupakan|yaitu|mencakup|seperti|perkembangan|tren|inovasi|berfungsi|memungkinkan)/i.test(lowerSeg)) {
+                score += 8;
+              }
+              if (intents.isWhy && /(karena|sebab|membantu|manfaat|penting|berdampak|membuat|agar)/i.test(lowerSeg)) {
+                score += 8;
+              }
+              if (intents.isLatest && /(baru|terbaru|modern|ai|digital|otomatisasi|cloud|platform|era|transformasi|inovasi|tren)/i.test(lowerSeg)) {
+                score += 6;
+              }
+
+              candidates.push({
+                text: cleanText(segment),
+                postTitle: post.title,
+                postSlug: post.slug,
+                score,
+                coreMatches
+              });
             });
-            answer += `\nSemoga langkah ini bisa membantu kamu ya! 🛠️`;
-          } else {
-            answer += `Untuk urusan ${searchTerm}, artikel-artikel tersebut menyarankan kamu buat lihat langsung studi kasus yang sudah saya siapkan di bawah. Pasti langsung paham! ✨`;
+          });
+
+          candidates.sort((a, b) => b.score - a.score);
+
+          // Deduplicate and pick diverse points (max 2 per article, up to 4 total)
+          const selected = [];
+          const seenPrefixes = new Set();
+          const perPostCount = new Map();
+
+          for (const item of candidates) {
+            const prefix = item.text.toLowerCase().slice(0, 45);
+            if (seenPrefixes.has(prefix)) continue;
+            const countForPost = perPostCount.get(item.postSlug) || 0;
+            if (countForPost >= 2) continue;
+
+            seenPrefixes.add(prefix);
+            perPostCount.set(item.postSlug, countForPost + 1);
+            selected.push(item);
+            if (selected.length >= 4) break;
           }
-        } else if (intents.isWhy) {
-          const reasons = relevantSentences.filter(s => /(karena|sebab|alasan|mengapa|penting)/i.test(s)).slice(0, 2);
-          if (reasons.length > 0) {
-            answer += `Ternyata alasannya cukup kuat lho! Yaitu karena ${cleanText(reasons.join(". Ohiya, selain itu juga "))}. Penting banget kan buat diketahui? 🎯`;
-          } else {
-            answer += `Intinya, **${searchTerm}** itu krusial banget buat meningkatkan efisiensi dan hasil kerja kamu ke depannya. 🚀`;
+
+          return selected;
+        };
+
+        const generateAnswer = () => {
+          let answer = crossGreeting ? `${crossGreeting}\n\n` : "";
+          let confidence = "high";
+
+          // --- CROSS-CONTEXT ENRICHMENT (FAQ, Commitments, Soft Skills) ---
+          const matchedFaq = faqsData.find(f =>
+            f.question.toLowerCase().includes(lowerSearch) ||
+            f.answer.toLowerCase().includes(lowerSearch)
+          );
+          const matchedCommit = (commitmentsData.commitments || []).find(c =>
+            c.title.toLowerCase().includes(lowerSearch) ||
+            c.desc.toLowerCase().includes(lowerSearch)
+          );
+          const matchedSkill = (softSkillsData?.skills || []).find(s =>
+            s.name.toLowerCase().includes(lowerSearch) ||
+            (s.tags || []).some(t => lowerSearch.includes(t.toLowerCase()))
+          );
+
+          const profiles = compileAuthorProfiles(allBlogs);
+          const specificAuthor = findAuthorByName(profiles, searchTerm.replace(/(siapa|penulis|author|about|ahli|pakar|spesialis)/i, "").trim());
+
+          const addCrossContext = () => {
+            let extra = "";
+            if (matchedFaq) {
+              extra += `\n\n> [!NOTE]\n> **Informasi Tambahan dari FAQ:**\n> ${matchedFaq.answer}\n`;
+            }
+            if (matchedCommit) {
+              extra += `\n\n> [!IMPORTANT]\n> **Komitmen Terkait:**\n> ${matchedCommit.desc}\n`;
+            }
+            if (matchedSkill) {
+              extra += `\n\n> [!NOTE]\n> **Wawasan Soft Skill:**\n> Saipul memiliki keahlian **${matchedSkill.name}** dengan level **${matchedSkill.level}** (${matchedSkill.experience}%). ${matchedSkill.description}\n`;
+            }
+            return extra;
+          };
+
+          // --- 1. HANDLE METADATA INTENTS ---
+          if (intents.isHowMany) {
+            answer += `Saya menemukan total **${total} artikel** yang berkaitan dengan **"${searchTerm}"**`;
+            if (categories.length > 0) {
+              answer += `, tersebar di kategori **${categories.join(", ")}**.`;
+            } else {
+              answer += `.`;
+            }
+            answer += addCrossContext();
+            return { answer, confidence: "high" };
           }
-        } else {
-          // General Synthesis
-          const insights = relevantSentences.slice(0, 2);
-          if (insights.length > 0) {
-            answer += `Menjawab rasa penasaran kamu: ${cleanText(insights.join(". Maka dari itu, "))}. Semoga ini mencerahkan ya! 💡`;
+
+          if (intents.isTeam) {
+            const allProfiles = Object.values(profiles);
+            answer += `Kami memiliki tim penulis yang berkontribusi di blog ini:\n\n`;
+            allProfiles.forEach(p => {
+              answer += `* **${p.name}** (${p.expertise[0]}) - ${p.totalPosts} artikel\n`;
+            });
+            return { answer, confidence: "high" };
+          }
+
+          if (intents.isWho || intents.isExpertise) {
+            if (specificAuthor) {
+              answer += `**${specificAuthor.name}** adalah sosok yang Anda cari.\n\n${specificAuthor.bio}\n\nBeliau ahli di bidang **${specificAuthor.expertise.join(", ")}** dengan total **${specificAuthor.totalPosts}** artikel dan rating rata-rata **${specificAuthor.avgRating.toFixed(1)}/5**.`;
+              return { answer, confidence: "high" };
+            }
+
+            const expert = Object.values(profiles).find(p =>
+              p.expertise.some(e => lowerSearch.includes(e.toLowerCase()) || e.toLowerCase().includes(lowerSearch))
+            );
+            if (expert && intents.isExpertise) {
+              answer += `Untuk topik ini, Anda bisa merujuk ke tulisan **${expert.name}**.\n\n${expert.bio}\n\nBeliau banyak menulis seputar **${expert.expertise.join(" & ")}**.`;
+              return { answer, confidence: "high" };
+            }
+
+            const authorList = Array.from(new Set(limitedSource.map(b => b.author))).filter(Boolean);
+            if (authorList.length === 1) {
+              const prof = findAuthorByName(profiles, authorList[0]);
+              answer += `Artikel terkait topik ini ditulis oleh **${authorList[0]}**. ${prof ? prof.bio : ""}`;
+            } else if (authorList.length > 1) {
+              answer += `Topik ini ditulis oleh beberapa kontributor, di antaranya **${authorList.join(", ")}**.`;
+            }
+            return { answer, confidence: "high" };
+          }
+
+          if (intents.isWhen) {
+            const dates = limitedSource.map(b => new Date(b.date)).sort((a, b) => b - a);
+            const newest = dates[0] ? dates[0].toLocaleDateString("id-ID", { year: "numeric", month: "long", day: "numeric" }) : null;
+            if (newest) {
+              answer += `Artikel paling baru terkait topik ini dipublikasikan pada **${newest}** (judul: **"${limitedSource[0]?.title}"**).`;
+            }
+            return { answer, confidence: "high" };
+          }
+
+          if (intents.isRecommendation) {
+            const best = [...limitedSource].sort((a, b) => b.rating - a.rating)[0];
+            if (best) {
+              answer += `Rekomendasi terbaik untuk topik ini adalah **"${best.title}"** (rating **${best.rating}/5**). `;
+              if (best.excerpt) answer += `${cleanText(best.excerpt)}`;
+            }
+            return { answer, confidence: "high" };
+          }
+
+          // --- 2. HANDLE CONTENT-BASED QUESTION ANSWERING ---
+          const relevantPoints = extractRelevantPoints();
+
+          if (relevantPoints.length > 0) {
+            const uniqueTitles = Array.from(new Set(relevantPoints.map(p => p.postTitle))).slice(0, 3);
+
+            if (intents.isHow) {
+              answer += `Berdasarkan pembahasan di artikel **${uniqueTitles.map(t => `"${t}"`).join(" & ")}**, berikut langkah dan cara yang bisa Anda terapkan:\n\n`;
+              relevantPoints.forEach((pt) => {
+                answer += `* ${pt.text}\n`;
+              });
+            } else {
+              const leadPoint = relevantPoints[0];
+              answer += `Berdasarkan analisis dari **${total} artikel** di blog ini (terutama **"${leadPoint.postTitle}"**):\n\n`;
+              answer += `${leadPoint.text}\n\n`;
+
+              if (relevantPoints.length > 1) {
+                answer += `**Poin penting lainnya:**\n`;
+                relevantPoints.slice(1).forEach((pt) => {
+                  answer += `* ${pt.text} *(dari "${pt.postTitle}")*\n`;
+                });
+              }
+            }
           } else {
-            const topPost = limitedSource[0];
-            answer += `Saya menemukan wawasan keren di artikel **"${topPost?.title}"**. Intinya, hal ini sangat berkaitan erat dengan dunia **${topPost?.category}** yang lagi hits! 🌟`;
+            // Fallback to top matching articles' excerpts directly
+            const topArticles = limitedSource.slice(0, 2);
+            answer += `Berikut ringkasan dari artikel paling relevan untuk **"${searchTerm}"**:\n\n`;
+            topArticles.forEach((post) => {
+              const summary = post.excerpt ? cleanMarkdownText(post.excerpt) : `Membahas topik seputar ${post.category || "terkait"}.`;
+              answer += `* **"${post.title}"** — ${summary}\n`;
+            });
             confidence = "medium";
           }
-        }
 
-        answer += addCrossContext();
-        return { answer, confidence };
-      };
+          answer += addCrossContext();
+          return { answer, confidence };
+        };
 
-      const INDO_STOPWORDS = ["namun", "tetapi", "bahwa", "dengan", "adalah", "untuk", "dari", "pada", "dalam", "sebagai", "oleh", "juga", "atau", "yang", "tidak", "terkecuali", "merupakan", "ialah", "bahwa"];
-      const nounFreq = doc.nouns().out("frequency").slice(0, 20);
-      const topNouns = nounFreq.map((n) => {
-        const text = n.normal.replace(/[#*`~]/g, "").trim();
-        // Only keep short, meaningful terms (max 3 words)
-        return text.split(" ").length <= 3 ? text : "";
-      }).filter(n =>
-        n.length > 3 &&
-        !n.startsWith('http') &&
-        !INDO_STOPWORDS.includes(n.toLowerCase())
-      );
+        const topNouns = extractTopKeywordsFast(combinedTextClean, 5);
 
-      const contextAnalysis = () => {
-        const lc = combinedTextClean.toLowerCase();
-        let contexts = [];
-        let tone = "informatif";
-        if (lc.includes("pemula") || lc.includes("dasar")) { contexts.push("level pemula"); tone = "edukatif"; }
-        if (lc.includes("lanjutan") || lc.includes("advanced")) { contexts.push("level lanjutan"); tone = "teknis"; }
-        if (lc.includes("strategi") || lc.includes("taktik")) { contexts.push("strategis"); tone = "analitis"; }
-        if (lc.includes("inspirasi") || lc.includes("kreatif")) { contexts.push("kreatif"); tone = "inspiratif"; }
-        return { context: contexts.length > 0 ? contexts : ["komprehensif"], tone };
-      };
+        const contextAnalysis = () => {
+          const lc = combinedTextClean.toLowerCase();
+          let contexts = [];
+          let tone = "informatif";
+          if (lc.includes("pemula") || lc.includes("dasar")) { contexts.push("level pemula"); tone = "edukatif"; }
+          if (lc.includes("lanjutan") || lc.includes("advanced")) { contexts.push("level lanjutan"); tone = "teknis"; }
+          if (lc.includes("strategi") || lc.includes("taktik")) { contexts.push("strategis"); tone = "analitis"; }
+          if (lc.includes("inspirasi") || lc.includes("kreatif")) { contexts.push("kreatif"); tone = "inspiratif"; }
+          return { context: contexts.length > 0 ? contexts : ["komprehensif"], tone };
+        };
 
-      const qualityMetrics = {
-        depth: dataSource.length > 3 ? "mendalam" : dataSource.length > 1 ? "cukup" : "pengenalan",
-        recency: limitedSource.some(p => {
-          const postDate = new Date(p.date);
-          const sixMonthsAgo = new Date();
-          sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-          return postDate > sixMonthsAgo;
-        }) ? "terkini" : "klasik",
-        expertise: authors.length > 2 ? "beragam ahli" : authors.length > 0 ? "spesialis" : "berbagai sumber"
-      };
+        const qualityMetrics = {
+          depth: dataSource.length > 3 ? "mendalam" : dataSource.length > 1 ? "cukup" : "pengenalan",
+          recency: limitedSource.some(p => {
+            const postDate = new Date(p.date);
+            const sixMonthsAgo = new Date();
+            sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+            return postDate > sixMonthsAgo;
+          }) ? "terkini" : "klasik",
+          expertise: authors.length > 2 ? "beragam ahli" : authors.length > 0 ? "spesialis" : "berbagai sumber"
+        };
 
-      const { answer, confidence } = generateAnswer();
-      const { context, tone } = contextAnalysis();
-      const generateInsights = () => {
-        const insights = [];
-        if (total >= 3) insights.push(`Wuih! Ada **${total}** artikel seru yang membahas ini lho. Koleksi kamu lengkap banget!`);
-        if (topNouns.length >= 3) insights.push(`Kalau kuperhatikan, fokus pembicaraannya banyak seputar **${topNouns.slice(0, 3).join(", ")}**.`);
-        if (qualityMetrics.recency === "terkini") insights.push("Oiya, semua datanya juga *update* banget, jadi informasinya masih sangat relevan.");
-        if (categories.length > 1) insights.push(`Ilmunya dibahas dari berbagai sisi, mulai dari **${categories.join(" sampai ")}**. Menarik ya?`);
-        return insights.length > 0 ? insights : ["Koleksi artikel ini bakal kasih kamu wawasan yang berharga banget tentang topik ini. ✨"];
-      };
+        const { answer, confidence } = generateAnswer();
+        const { context, tone } = contextAnalysis();
+        const generateInsights = () => {
+          const insights = [];
+          if (total >= 3) insights.push(`Ditemukan **${total} artikel** relevan yang membahas topik ini.`);
+          if (topNouns.length >= 3) insights.push(`Fokus pembahasan banyak menyentuh kata kunci **${topNouns.slice(0, 3).join(", ")}**.`);
+          if (qualityMetrics.recency === "terkini") insights.push("Sebagian artikel masih tergolong *update* sehingga referensinya relevan.");
+          if (categories.length > 1) insights.push(`Topik ini dibahas dari beberapa sudut pandang kategori: **${categories.join(", ")}**.`);
+          return insights.length > 0 ? insights : ["Koleksi artikel di bawah memberikan referensi tambahan terkait topik ini."];
+        };
 
-      const topRelatedArticles = (limitedSource || [])
-        .sort((a, b) => {
-          // 1. Prioritize Search Score (Relevance)
-          if ((b.searchScore || 0) !== (a.searchScore || 0)) {
-            return (b.searchScore || 0) - (a.searchScore || 0);
-          }
-          // 2. Secondary: Popularity/Rating
-          return (b.rating + b.views / 1000) - (a.rating + a.views / 1000);
-        })
-        .slice(0, 3);
+        const topRelatedArticles = [...limitedSource]
+          .sort((a, b) => {
+            if ((b.searchScore || 0) !== (a.searchScore || 0)) {
+              return (b.searchScore || 0) - (a.searchScore || 0);
+            }
+            return (b.rating + b.views / 1000) - (a.rating + a.views / 1000);
+          })
+          .slice(0, 3);
 
-      const activeQuestionType = Object.entries(intents).find(([, value]) => value)?.[0] || "general";
+        const activeQuestionType = Object.entries(intents).find(([, value]) => value)?.[0] || "general";
 
-      setAiAnalysis({
-        total,
-        authors,
-        categories,
-        popularLabels,
-        topKeywords: topNouns.slice(0, 5),
-        answer,
-        confidence,
-        context,
-        tone,
-        qualityMetrics,
-        insights: generateInsights(),
-        topRelatedArticles,
-        relatedEntities,
-        questionType: activeQuestionType
-      });
-      setIsThinking(false);
-    }, 100);
+        setAiAnalysis({
+          total,
+          authors,
+          categories,
+          popularLabels,
+          topKeywords: topNouns,
+          answer,
+          confidence,
+          context,
+          tone,
+          qualityMetrics,
+          insights: generateInsights(),
+          topRelatedArticles,
+          relatedEntities,
+          questionType: activeQuestionType
+        });
+        setIsThinking(false);
+        onThinkingChange?.(false);
+      }, 60);
+    });
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timer) clearTimeout(timer);
     };
-  }, [searchTerm, filteredBlogs, allBlogs]);
+  }, [searchTerm, filteredBlogs, allBlogs, onThinkingChange]);
 
-  if (!aiAnalysis || !visible) return null;
+  if (!visible) return null;
+
+  const displayTotal = aiAnalysis?.total ?? filteredBlogs?.length ?? 0;
+  const displayConfidence = aiAnalysis?.confidence ?? "medium";
 
   // === 🎨 Confidence Indicator ===
   const ConfidenceIndicator = ({ level }) => {
@@ -425,11 +535,20 @@ export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSear
               AI Assistant
             </h2>
             <p className="text-gray-400 text-xs sm:text-sm">
-              Analisis cerdas berdasarkan {aiAnalysis.total} artikel
+              {isThinking || !aiAnalysis
+                ? `Menganalisis ${displayTotal} artikel terkait...`
+                : `Analisis cerdas berdasarkan ${displayTotal} artikel`}
             </p>
           </div>
         </div>
-        <ConfidenceIndicator level={aiAnalysis.confidence} />
+        {isThinking || !aiAnalysis ? (
+          <div className="inline-flex items-center gap-1.5 text-xs text-cyan-300 bg-gray-800/50 px-2.5 py-1 rounded-full">
+            <span className="w-2 h-2 bg-cyan-400 rounded-full animate-ping" />
+            <span>Memproses...</span>
+          </div>
+        ) : (
+          <ConfidenceIndicator level={displayConfidence} />
+        )}
       </div>
 
       {/* === AI Answer === */}
@@ -439,7 +558,7 @@ export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSear
           <h3 className="text-base sm:text-lg font-semibold text-white">Jawaban AI</h3>
         </div>
         <div className="text-gray-100 text-sm sm:text-base leading-relaxed bg-gray-800/30 rounded-lg sm:rounded-xl p-3 sm:p-4 border border-cyan-500/20 prose prose-invert prose-sm sm:prose-base max-w-none">
-          {isThinking ? (
+          {isThinking || !aiAnalysis ? (
             <div className="flex items-center gap-2 text-gray-400">
               <div className="flex gap-1">
                 <div className="w-1.5 h-1.5 sm:w-2 sm:h-2 bg-cyan-400 rounded-full animate-bounce"></div>
@@ -477,7 +596,7 @@ export default function AiOverview({ searchTerm, filteredBlogs, allBlogs, onSear
       </div>
 
       {/* === Context & Insights === */}
-      {!isThinking && (
+      {!isThinking && aiAnalysis && (
         <>
           {/* Key Insights */}
           <div className="mb-4 sm:mb-6">

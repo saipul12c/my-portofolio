@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import SEO from '../../../../components/SEO';
 
 const Wisuda = () => {
   // Set target tanggal wisuda (contoh: 30 hari dari sekarang)
@@ -48,6 +49,12 @@ const Wisuda = () => {
 
   return (
     <>
+      <SEO
+        title="Wisuda S1 PGMI"
+        description="Dokumentasi momen wisuda dan kelulusan S1 PGMI Muhammad Syaiful Mukmin."
+        keywords="Wisuda, Kelulusan, S1 PGMI, Syaiful Mukmin"
+        canonicalPath="/wisuda"
+      />
       <style>
         {`
           .font-serif-academic {

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import commitmentsData from "../../../../data/helpbutton/komit/commitments.json";
+import SEO from "../../../SEO";
 import {
   Heart, Sparkles, HandHeart, Users, Globe, Lightbulb, Star, 
   ArrowRight, CheckCircle2, ChevronLeft, ChevronRight,
@@ -182,6 +183,12 @@ export default function DetailCommitment() {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-white py-8 px-4">
+      <SEO
+        title={`${commitment.title || "Detail Komitmen"}`}
+        description={commitment.description || `Komitmen dan prinsip kerja: ${commitment.title || ""}.`}
+        canonicalPath={`/help/commitment/${commitment.slug || slug}`}
+        noindex={true}
+      />
       {/* Back Button */}
       <div className="max-w-6xl mx-auto mb-8">
         <motion.div

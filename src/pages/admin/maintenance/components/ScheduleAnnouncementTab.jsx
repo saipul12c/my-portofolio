@@ -62,6 +62,7 @@ export default function ScheduleAnnouncementTab({
     endAt: '',
     badge: '',
     description: '',
+    recurrence: 'none',
     notifyBeforeMinutes: 30,
   });
 
@@ -141,6 +142,7 @@ export default function ScheduleAnnouncementTab({
       endAt: '',
       badge: '',
       description: '',
+      recurrence: 'none',
       notifyBeforeMinutes: 30,
     });
   };
@@ -155,6 +157,7 @@ export default function ScheduleAnnouncementTab({
       endAt: win.endAt || '',
       badge: win.badge || '',
       description: win.description || '',
+      recurrence: win.recurrence || 'none',
       notifyBeforeMinutes: win.notifyBeforeMinutes || 30,
     });
   };
@@ -179,6 +182,7 @@ export default function ScheduleAnnouncementTab({
               endAt: newWin.endAt,
               badge: newWin.badge.trim(),
               description: newWin.description.trim(),
+              recurrence: newWin.recurrence || 'none',
               notifyBeforeMinutes: Math.max(5, Number(newWin.notifyBeforeMinutes) || 30),
             }
             : w
@@ -197,6 +201,7 @@ export default function ScheduleAnnouncementTab({
       endAt: newWin.endAt,
       badge: newWin.badge.trim(),
       description: newWin.description.trim(),
+      recurrence: newWin.recurrence || 'none',
       status: 'scheduled',
       notifyBeforeMinutes: Math.max(5, Number(newWin.notifyBeforeMinutes) || 30),
       createdAt: new Date().toISOString(),
@@ -491,6 +496,19 @@ export default function ScheduleAnnouncementTab({
                 }
                 className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
               />
+            </div>
+            <div>
+              <label className="block text-[11px] text-gray-400 mb-1">Pengulangan Jadwal (Recurring)</label>
+              <select
+                value={newWin.recurrence || 'none'}
+                onChange={(e) => setNewWin((p) => ({ ...p, recurrence: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+              >
+                <option value="none">Sekali Saja</option>
+                <option value="daily">Harian (Setiap Hari)</option>
+                <option value="weekly">Mingguan (Setiap Pekan)</option>
+                <option value="monthly">Bulanan (Setiap Bulan)</option>
+              </select>
             </div>
           </div>
 

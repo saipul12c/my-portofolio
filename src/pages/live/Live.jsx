@@ -31,6 +31,7 @@ import { getCachedMessages, setCachedMessages } from './utils/cacheManager';
 import { setDiscussionRoomData } from '../../utils/ai/kbRuntimeState';
 import { containsProfanity } from './utils/profanityFilter';
 import { useMaintenance } from '../../context/useMaintenance';
+import SEO from '../../components/SEO';
 
 const USER_ROLES = {
   SUPER_ADMIN: { level: 10, name: 'Super Admin', badge: '👑', color: 'from-purple-600 to-pink-600', canManage: true },
@@ -1657,6 +1658,13 @@ function Live() {
 
   return (
     <div className={`theme-${theme} h-[100dvh] w-full bg-[var(--theme-bg)] text-[var(--theme-text)] relative overflow-hidden flex flex-col font-sans selection:bg-[var(--theme-accent)] selection:text-[var(--theme-bg)]`}>
+      <SEO
+        title="Live Discussion"
+        description="Ruang diskusi real-time, polling komunitas, dan obrolan interaktif bersama SaipulAI."
+        keywords="Live Discussion, Forum, Chat Komunitas, SaipulAI"
+        canonicalPath="/Live-Discussion"
+        noindex={true}
+      />
       {/* Immersive Background Decor - Hardware Accelerated with zero JS animation overhead */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
         <div 

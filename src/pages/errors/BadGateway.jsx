@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Network, RefreshCcw, WifiOff } from "lucide-react";
 import { motion } from "framer-motion";
+import SEO from "../../components/SEO";
 
 // ✅ Pindahkan ke luar komponen
 const messages = [
@@ -42,6 +43,7 @@ export default function BadGateway() {
 
   return (
     <div className="relative flex flex-col items-center justify-center min-h-[100vh] text-center px-6 bg-gradient-to-br from-slate-950 via-purple-950 to-indigo-900 text-white overflow-hidden">
+      <SEO title="502 - Bad Gateway" noindex={true} />
       {/* Efek latar belakang */}
       <div className="absolute inset-0 pointer-events-none">
         <div className="absolute w-[600px] h-[600px] bg-purple-600/10 blur-[120px] rounded-full top-[10%] left-[15%] animate-pulse" />

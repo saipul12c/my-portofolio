@@ -33,6 +33,12 @@ import {
   Trash2,
   BellRing,
   Radio,
+  Command,
+  Search,
+  Send,
+  LayoutGrid,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { useMaintenance } from '../../../context/useMaintenance';
@@ -44,6 +50,7 @@ import {
 import { MAINTENANCE_PLAYBOOKS } from '../../../config/maintenancePresets';
 import {
   DEFAULT_WEBHOOK_CONFIG,
+  broadcastEmergencyToast,
   fetchMaintenanceLogs,
   fetchMaintenanceWebhookConfig,
   normalizeMaintenanceConfig,
@@ -128,6 +135,22 @@ export default function MaintenanceDashboard({ adminUser }) {
   const [previewPageOverride, setPreviewPageOverride] = useState(null);
   const [previewViewport, setPreviewViewport] = useState('desktop');
   const [previewSimulateExpired, setPreviewSimulateExpired] = useState(false);
+
+  // Command Palette, Quick Switcher, Auto-Lock & Emergency Broadcast
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [cmdQuery, setCmdQuery] = useState('');
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [isScreenLocked, setIsScreenLocked] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [unlockError, setUnlockError] = useState('');
+  const [unlocking, setUnlocking] = useState(false);
+  const [broadcastForm, setBroadcastForm] = useState({
+    title: 'Pemberitahuan Pemeliharaan',
+    message: '',
+    severity: 'warning',
+    durationSec: 12,
+    sending: false,
+  });
 
   // Confirmation modal state
   const [confirmModal, setConfirmModal] = useState({
@@ -257,6 +280,15 @@ export default function MaintenanceDashboard({ adminUser }) {
 
   useEffect(() => {
     const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+        return;
+      }
+      if (e.key === 'Escape' && cmdOpen) {
+        setCmdOpen(false);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (isDirty && (activeTab === 'appearance' || activeTab === 'schedule' || activeTab === 'access')) {
           e.preventDefault();
@@ -270,7 +302,101 @@ export default function MaintenanceDashboard({ adminUser }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, activeTab, draftConfig, commitConfig]);
+  }, [isDirty, activeTab, draftConfig, commitConfig, cmdOpen]);
+
+  // Proteksi beforeunload jika ada draft yang belum disimpan
+  useEffect(() => {
+    if (!isDirty) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
+  // Auto-Lock setelah 15 menit tidak ada aktivitas
+  useEffect(() => {
+    if (isScreenLocked) return undefined;
+    const IDLE_MS = 15 * 60 * 1000;
+    let timer = setTimeout(() => setIsScreenLocked(true), IDLE_MS);
+    const resetTimer = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setIsScreenLocked(true), IDLE_MS);
+    };
+    const events = ['mousemove', 'keydown', 'click', 'scroll'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    return () => {
+      clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [isScreenLocked]);
+
+  const handleUnlockScreen = async (e) => {
+    e.preventDefault();
+    setUnlockError('');
+    if (!unlockPassword.trim()) {
+      setUnlockError('Masukkan password akun admin Anda.');
+      return;
+    }
+    if (!supabase || !adminUser?.email) {
+      setIsScreenLocked(false);
+      setUnlockPassword('');
+      return;
+    }
+    setUnlocking(true);
+    try {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: adminUser.email,
+        password: unlockPassword,
+      });
+      if (error) {
+        setUnlockError('Password salah atau sesi tidak valid.');
+      } else {
+        setIsScreenLocked(false);
+        setUnlockPassword('');
+      }
+    } catch {
+      setUnlockError('Gagal memverifikasi password.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleSendEmergencyBroadcast = async (e) => {
+    e.preventDefault();
+    if (!broadcastForm.message.trim()) return;
+    setBroadcastForm((prev) => ({ ...prev, sending: true }));
+    try {
+      const res = await broadcastEmergencyToast({
+        title: broadcastForm.title,
+        message: broadcastForm.message,
+        severity: broadcastForm.severity,
+        durationSec: broadcastForm.durationSec,
+        sender: adminUser?.nama || adminUser?.email || 'Admin',
+      });
+      setBroadcastForm((prev) => ({ ...prev, message: '', sending: false }));
+      showToast(
+        'success',
+        `Siaran darurat terkirim (${res.mode === 'supabase' ? 'Realtime ke semua pengunjung' : 'Lokal'}).`
+      );
+    } catch (err) {
+      setBroadcastForm((prev) => ({ ...prev, sending: false }));
+      showToast('error', err?.message || 'Gagal mengirim siaran darurat.');
+    }
+  };
+
+  const handleForceVersionCheck = () => {
+    const nextConfig = {
+      ...draftConfig,
+      forceVersionCheckAt: new Date().toISOString(),
+    };
+    commitConfig(
+      nextConfig,
+      { action: 'FORCE_VERSION_CHECK', scope: 'update_notification' },
+      'Sinyal pengecekan versi terbaru dikirim ke semua klien.'
+    );
+  };
 
   const openConfirm = (options) => {
     setConfirmModal({
@@ -935,6 +1061,63 @@ export default function MaintenanceDashboard({ adminUser }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
+              title="Command Palette (Ctrl+K)"
+            >
+              <Command className="w-3.5 h-3.5 text-cyan-300" />
+              <span className="hidden sm:inline">Cari Cepat</span>
+              <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-gray-400">
+                Ctrl+K
+              </kbd>
+            </button>
+
+            {/* Quick Switcher Panel Admin Lain */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setQuickSwitcherOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-indigo-300" />
+                <span>Panel Lain</span>
+                <ChevronDown className="w-3 h-3 text-gray-400" />
+              </button>
+              {quickSwitcherOpen && (
+                <div
+                  className="absolute right-0 mt-2 w-56 rounded-2xl bg-slate-900 border border-white/15 shadow-2xl p-1.5 z-50 text-xs"
+                  onMouseLeave={() => setQuickSwitcherOpen(false)}
+                >
+                  <Link
+                    to="/blog-admin"
+                    onClick={() => setQuickSwitcherOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200"
+                  >
+                    <span>Blog Admin</span>
+                    <ExternalLink className="w-3 h-3 text-gray-400" />
+                  </Link>
+                  <Link
+                    to="/Live-Discussion/dashboard"
+                    onClick={() => setQuickSwitcherOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200"
+                  >
+                    <span>Live Discussion Admin</span>
+                    <ExternalLink className="w-3 h-3 text-gray-400" />
+                  </Link>
+                  <Link
+                    to="/contact"
+                    onClick={() => setQuickSwitcherOpen(false)}
+                    className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200"
+                  >
+                    <span>Halaman Kontak</span>
+                    <ExternalLink className="w-3 h-3 text-gray-400" />
+                  </Link>
+                </div>
+              )}
+            </div>
+
             {draftConfig.statusPageEnabled !== false && (
               <Link
                 to={SYSTEM_STATUS_PATH}
@@ -961,6 +1144,15 @@ export default function MaintenanceDashboard({ adminUser }) {
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Sync DB</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsScreenLocked(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs text-amber-200 cursor-pointer"
+              title="Kunci layar dashboard sementara"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Kunci</span>
             </button>
             <button
               type="button"
@@ -1503,6 +1695,9 @@ export default function MaintenanceDashboard({ adminUser }) {
                   { key: 'blogCommentsDisabled', label: 'Komentar Artikel (/blog/*)' },
                   { key: 'authRegistrationDisabled', label: 'Pendaftaran Akun (/register)' },
                   { key: 'authLoginDisabled', label: 'Login Pengguna (/login)' },
+                  { key: 'testimonialsDisabled', label: 'Kirim Testimoni (/testimoni)' },
+                  { key: 'communityDisabled', label: 'Interaksi Komunitas (/discord)' },
+                  { key: 'streamingDisabled', label: 'Interaksi Streaming (/streming)' },
                 ].map((item) => {
                   const locked = Boolean(readOnly[item.key]);
                   return (
@@ -1524,6 +1719,118 @@ export default function MaintenanceDashboard({ adminUser }) {
                     </button>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Siaran Toast Darurat Real-Time & Kontrol Notifikasi Versi */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <form
+                onSubmit={handleSendEmergencyBroadcast}
+                className="lg:col-span-2 bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Radio className="w-4 h-4 text-rose-400" />
+                    <div>
+                      <h3 className="text-sm font-bold text-white">
+                        Siaran Toast Darurat Real-Time (Pengunjung Aktif)
+                      </h3>
+                      <p className="text-xs text-gray-400">
+                        Kirim notifikasi instan ke semua pengunjung yang sedang membuka situs via Supabase Broadcast.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    value={broadcastForm.title}
+                    onChange={(e) => setBroadcastForm((p) => ({ ...p, title: e.target.value }))}
+                    placeholder="Judul siaran..."
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                  />
+                  <select
+                    value={broadcastForm.severity}
+                    onChange={(e) => setBroadcastForm((p) => ({ ...p, severity: e.target.value }))}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                  >
+                    <option value="warning">Peringatan (Amber)</option>
+                    <option value="danger">Darurat (Rose)</option>
+                    <option value="info">Informasi (Cyan)</option>
+                    <option value="success">Pemulihan (Emerald)</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={5}
+                    max={60}
+                    value={broadcastForm.durationSec}
+                    onChange={(e) => setBroadcastForm((p) => ({ ...p, durationSec: e.target.value }))}
+                    placeholder="Durasi (detik)"
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={broadcastForm.message}
+                    onChange={(e) => setBroadcastForm((p) => ({ ...p, message: e.target.value }))}
+                    placeholder="Contoh: Server akan restart dalam 2 menit, harap simpan perubahan Anda..."
+                    className="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={broadcastForm.sending || !broadcastForm.message.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{broadcastForm.sending ? 'Mengirim...' : 'Kirim Siaran'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-cyan-300 text-sm font-bold">
+                    <Sparkles className="w-4 h-4" />
+                    <span>Notifikasi Update Versi</span>
+                  </div>
+                  <p className="text-xs text-gray-400 leading-relaxed">
+                    Mengontrol banner pembaruan versi aplikasi (<code className="text-cyan-300">UpdateNotification</code>) di sisi pengunjung.
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleToggleBooleanOption(
+                        'updateNotificationEnabled',
+                        'Notifikasi Update Versi',
+                        'TOGGLE_UPDATE_NOTIFICATION'
+                      )
+                    }
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      draftConfig.updateNotificationEnabled !== false
+                        ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                        : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                    }`}
+                  >
+                    {draftConfig.updateNotificationEnabled !== false
+                      ? 'Notifikasi Versi Aktif'
+                      : 'Notifikasi Versi Dinonaktifkan'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || draftConfig.updateNotificationEnabled === false}
+                    onClick={handleForceVersionCheck}
+                    className="w-full py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-xs font-semibold text-cyan-200 cursor-pointer disabled:opacity-40"
+                  >
+                    Paksa Cek Versi Semua Klien
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1830,6 +2137,145 @@ export default function MaintenanceDashboard({ adminUser }) {
         onConfirm={executeConfirm}
         onCancel={closeConfirm}
       />
+
+      {/* Command Palette (Ctrl+K) */}
+      {cmdOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-20 px-4"
+          onClick={() => setCmdOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-3xl bg-slate-900 border border-white/15 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 px-4 py-3 border-b border-white/10">
+              <Search className="w-4 h-4 text-cyan-400" />
+              <input
+                type="text"
+                autoFocus
+                value={cmdQuery}
+                onChange={(e) => setCmdQuery(e.target.value)}
+                placeholder="Cari tab, rute halaman, atau aksi cepat..."
+                className="flex-1 bg-transparent text-sm text-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setCmdOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/10 text-gray-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2 space-y-1 text-xs">
+              {TABS.filter((t) =>
+                t.label.toLowerCase().includes(cmdQuery.toLowerCase())
+              ).map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      handleSwitchTab(tab.id);
+                      setCmdOpen(false);
+                      setCmdQuery('');
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 text-left text-gray-200 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Icon className="w-4 h-4 text-teal-300" />
+                      <span>Tab: {tab.label}</span>
+                    </span>
+                    <span className="text-[10px] text-gray-500">Navigasi</span>
+                  </button>
+                );
+              })}
+              {MAINTENANCE_PAGE_CATALOG.filter(
+                (p) =>
+                  p.label.toLowerCase().includes(cmdQuery.toLowerCase()) ||
+                  p.key.toLowerCase().includes(cmdQuery.toLowerCase())
+              )
+                .slice(0, 8)
+                .map((p) => {
+                  const isMaint = Boolean(effectiveOverrides[p.key]);
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      onClick={() => {
+                        handlePreviewPage(p.key);
+                        setCmdOpen(false);
+                        setCmdQuery('');
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-left text-gray-200 cursor-pointer"
+                    >
+                      <span>
+                        Preview: <strong>{p.label}</strong>{' '}
+                        <span className="font-mono text-gray-400">({p.key})</span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          isMaint ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        {isMaint ? 'Maintenance' : 'Online'}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-Lock Screen Overlay */}
+      {isScreenLocked && (
+        <div className="fixed inset-0 z-[60] bg-slate-950/95 backdrop-blur-xl flex items-center justify-center px-4">
+          <form
+            onSubmit={handleUnlockScreen}
+            className="w-full max-w-sm rounded-3xl bg-slate-900 border border-white/15 p-6 shadow-2xl space-y-4 text-center"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-300">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-white">Sesi Konsol Terkunci</h2>
+              <p className="text-xs text-gray-400">
+                Masukkan kembali password akun <span className="text-teal-300">{adminUser?.email}</span> untuk melanjutkan.
+              </p>
+            </div>
+            {unlockError && (
+              <p className="text-xs text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-xl px-3 py-2">
+                {unlockError}
+              </p>
+            )}
+            <input
+              type="password"
+              autoFocus
+              value={unlockPassword}
+              onChange={(e) => setUnlockPassword(e.target.value)}
+              placeholder="Password admin..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 cursor-pointer"
+              >
+                Keluar
+              </button>
+              <button
+                type="submit"
+                disabled={unlocking}
+                className="flex-1 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {unlocking ? 'Memverifikasi...' : 'Buka Kunci'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

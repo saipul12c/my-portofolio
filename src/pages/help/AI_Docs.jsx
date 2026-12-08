@@ -46,6 +46,7 @@ import ExperimentalResearch from "./components/ai-docs/ExperimentalResearch/Expe
 import Privacy from "./components/ai-docs/Privacy/Privacy";
 import Contribution from "./components/ai-docs/Contribution/Contribution";
 import ApiDocs from "./components/ai-docs/ApiDocs/ApiDocs";
+import SEO from "../../components/SEO";
 
 // Komponen untuk menampilkan konten berdasarkan section aktif
 const SectionContent = ({ activeSection, showAllVersions, showRawJson, aiDocData, versionStats, historyData }) => {
@@ -118,6 +119,12 @@ export default function AI_Docs() {
 
   return (
     <div className="min-h-screen bg-[var(--color-gray-900)] text-gray-100">
+      <SEO
+        title="Dokumentasi SaipulAI"
+        description="Dokumentasi lengkap SaipulAI: arsitektur NLU, mesin matematika, knowledge base, riwayat versi, dan API."
+        keywords="SaipulAI, AI Documentation, NLU, Chatbot AI, Syaiful Mukmin"
+        canonicalPath="/help/docs/ai"
+      />
       {/* Header dengan gradient */}
       <header className="bg-gradient-to-r from-cyan-900/20 via-blue-900/20 to-purple-900/20 border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">

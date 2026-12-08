@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
 import { LazyMotion, m, domAnimation } from "framer-motion";
 import { ArrowLeft, Search, Clock, Trash2, Copy, ExternalLink, Bot, History, Calendar, Filter, ChevronRight, MessageSquare } from "lucide-react";
+import SEO from "../../../SEO";
 
 const HISTORY_KEY = 'ai_search_history';
 
@@ -138,6 +139,13 @@ const HelpFAQriwayat = () => {
   return (
     <LazyMotion features={domAnimation}>
       <main className="min-h-screen bg-gradient-to-b from-[#071428] via-[#071a2a] to-[#061024] text-white font-inter">
+        <SEO
+          title="Riwayat Pencarian AI & FAQ"
+          description="Arsip riwayat pertanyaan dan jawaban asisten cerdas SaipulAI pada pusat bantuan portofolio Syaiful Mukmin."
+          keywords="Riwayat AI, FAQ, SaipulAI, Syaiful Mukmin"
+          canonicalPath="/help/faq/riwayat/ai"
+          noindex={true}
+        />
         {/* Background Glow */}
         <div className="absolute inset-0 -z-10 pointer-events-none select-none overflow-hidden">
           <div className="absolute top-1/4 left-[10%] w-60 h-60 bg-purple-400/10 rounded-full blur-[80px]" />

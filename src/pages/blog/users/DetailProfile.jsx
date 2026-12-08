@@ -3,6 +3,7 @@ import { useParams, useLocation, Link, useNavigate } from "react-router-dom";
 import { fetchAllPosts } from "../services/blogSupabase";
 import { getAuthorProfile, normalizeAuthorSlug } from "../services/authorProfileService";
 import { Sparkles } from "lucide-react";
+import SEO from "../../../components/SEO";
 import {
   FiArrowLeft,
   FiCalendar,
@@ -275,6 +276,7 @@ export default function DetailProfile() {
   if (!authorName || !authorData) {
     return (
       <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+        <SEO title="Penulis Tidak Ditemukan" noindex={true} />
         <div className="text-center text-white max-w-md mx-auto p-8 bg-slate-900/80 rounded-3xl border border-white/10 backdrop-blur-xl shadow-2xl">
           <div className="w-16 h-16 bg-red-500/10 text-red-400 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-red-500/20">
             <FiUser className="w-8 h-8" />
@@ -306,6 +308,12 @@ export default function DetailProfile() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 selection:bg-cyan-500/30 selection:text-cyan-200">
+      <SEO
+        title={`${authorData?.name || "Profil Penulis"} - Blog`}
+        description={authorData?.bio || `Artikel dan profil penulis ${authorData?.name || ""} di Blog Muhammad Syaiful Mukmin.`}
+        type="profile"
+        canonicalPath={`/blog/authors/${slug}`}
+      />
       {/* Top Ambient Glow Lights */}
       <div className="fixed top-0 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-[120px] pointer-events-none -z-10" />
       <div className="fixed top-20 right-1/4 w-96 h-96 bg-purple-500/10 rounded-full blur-[140px] pointer-events-none -z-10" />

@@ -7,6 +7,7 @@ import GalleryRecommendations from "./gallery/GalleryRecommendations";
 import UniversalMediaPlayer from "./components/UniversalMediaPlayer";
 import { sanitizeUrl } from "./utils/sanitizers";
 import { getMediaPoster } from "./utils/mediaEmbed";
+import SEO from "../../components/SEO";
 
 export default function ShortDetail() {
   const { id } = useParams();
@@ -28,6 +29,13 @@ export default function ShortDetail() {
 
   return (
     <div className="min-h-screen p-4 sm:p-6 md:p-10 bg-[var(--color-gray-900)] text-white">
+      <SEO
+        title={item.title || "Detail Short Video"}
+        description={item.desc || `Video singkat ${item.title || ""} di galeri kenangan Syaiful Mukmin.`}
+        image={getMediaPoster(item)}
+        canonicalPath={`/gallery/shorts/${id}`}
+        noindex={true}
+      />
       <div className="max-w-5xl mx-auto">
         <div className="mb-6">
           <Link

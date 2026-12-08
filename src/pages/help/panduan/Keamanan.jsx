@@ -8,6 +8,7 @@ import {
 	Mail, FileText, Database, ArrowRight
 } from 'lucide-react';
 import { useAuth } from '../../../context/useAuth';
+import SEO from '../../../components/SEO';
 
 const ACCENTS = {
 	indigo: {
@@ -184,7 +185,7 @@ const SECURITY_CARDS = [
 		accent: 'purple',
 		icon: <ShieldCheck size={20} />,
 		title: 'Proteksi Rute Administratif (RBAC)',
-		desc: 'Area administratif seperti Dashboard Manajemen Blog (/blog-admin) dan rute khusus pemilik diproteksi secara ketat melalui guard rute khusus (RequireAuth, BlogAdminProtectedRoute). Upaya akses tanpa token otorisasi yang valid akan langsung dialihkan ke halaman error terproteksi.'
+		desc: 'Area administratif dan dashboard manajemen konten diproteksi secara ketat melalui guard rute khusus serta verifikasi autentikasi berbasis peran (RBAC). Upaya akses tanpa token otorisasi yang valid akan langsung ditolak atau dialihkan ke halaman login terproteksi.'
 	},
 	{
 		id: 'contact_recaptcha',
@@ -544,6 +545,12 @@ export default function Keamanan() {
 			transition={{ duration: 0.35, ease: 'easeOut' }}
 			className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 sm:py-10 lg:pb-24 min-h-screen"
 		>
+			<SEO
+				title="Panduan Keamanan"
+				description="Standar keamanan aplikasi, proteksi autentikasi, RLS, dan perlindungan pengguna pada ekosistem portofolio Syaiful Mukmin."
+				keywords="Keamanan, Security, Proteksi Data, Syaiful Mukmin"
+				canonicalPath="/live-cs/security"
+			/>
 			{/* Breadcrumb & Top Bar */}
 			<nav
 				aria-label="Breadcrumb"

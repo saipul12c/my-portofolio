@@ -18,6 +18,7 @@ import { useTestimonialFilter } from "./hooks/useTestimonialFilter";
 
 // Import utilities
 import { gradientBg } from "./utils/animationVariants";
+import SEO from "../../../components/SEO";
 
 export default function DetailPenggunaPage() {
   const { slug } = useParams();
@@ -94,6 +95,14 @@ export default function DetailPenggunaPage() {
       }
     >
       <main className={`min-h-screen ${gradientBg} text-white overflow-x-hidden`}>
+        <SEO
+          title={`${userInfo.name} - Profil & Testimoni`}
+          description={`Lihat profil dan ulasan testimoni dari ${userInfo.name} untuk proyek Muhammad Syaiful Mukmin.`}
+          keywords={`${userInfo.name}, Testimoni, Review, Syaiful Mukmin`}
+          type="profile"
+          canonicalPath={`/testimoni/authors/${slug}`}
+          noindex={true}
+        />
         {/* Enhanced Animated Background - Optimized for Mobile */}
         <div className="fixed inset-0 opacity-10 pointer-events-none">
           <div className="absolute inset-0 bg-gradient-to-br from-blue-500/10 via-purple-500/10 to-cyan-500/10 animate-pulse"></div>

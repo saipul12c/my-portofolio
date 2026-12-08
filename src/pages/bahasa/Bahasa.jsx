@@ -11,6 +11,7 @@ import { SearchFilterBar } from "./components/SearchFilterBar";
 import { QuickStats } from "./components/QuickStats";
 import { LanguageSection } from "./components/LanguageSection";
 import { PageConnections } from "./components/PageConnections";
+import SEO from "../../components/SEO";
 
 // Slug generator helper
 const slugify = (text = "") =>
@@ -90,6 +91,12 @@ const Bahasa = () => {
 
   return (
     <div className="min-h-screen bg-[#0f172a] py-4 sm:py-8 px-3 sm:px-4 relative overflow-hidden text-gray-300">
+      <SEO
+        title="Kemampuan Bahasa & Teknologi"
+        description="Daftar bahasa komunikasi dan bahasa pemrograman serta stack teknologi yang dikuasai Muhammad Syaiful Mukmin."
+        keywords="Bahasa Pemrograman, Tech Stack, Bahasa, Syaiful Mukmin"
+        canonicalPath="/bahasa"
+      />
       {/* 🚀 GPU-friendly Ambient Glows - Zero continuous repaint overhead */}
       <div 
         className="absolute top-0 left-10 w-[300px] sm:w-[450px] h-[300px] sm:h-[450px] rounded-full pointer-events-none opacity-20"
