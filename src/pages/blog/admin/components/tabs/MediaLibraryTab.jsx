@@ -27,6 +27,7 @@ import {
   getCustomUploadedMedia, 
   saveCustomUpload, 
   deleteCustomUpload, 
+  uploadMediaToCloud,
   searchUnsplashPhotos, 
   compressImageFile,
   UNSPLASH_PRESETS
@@ -93,36 +94,19 @@ export default function MediaLibraryTab({
     setCompressionResult(null);
 
     try {
-      const result = await compressImageFile(file, { maxWidth: 1400, quality: 0.82 });
-      setCompressionResult(result);
-
-      // Simpan ke custom uploads list
-      const newItem = {
-        id: 'upload_' + Date.now(),
-        type: 'upload',
-        title: result.originalName,
-        url: result.dataUrl,
-        thumbnail: result.dataUrl,
-        category: 'Unggahan Lokal',
-        source: 'Upload & Compress',
-        date: new Date().toISOString().split('T')[0],
-        originalSize: (result.originalSize / 1024).toFixed(1) + ' KB',
-        compressedSize: (result.compressedSize / 1024).toFixed(1) + ' KB',
-        savings: result.savingsPercent + '%'
-      };
-
-      saveCustomUpload(newItem);
+      const { compression, storageMode } = await uploadMediaToCloud(file, { maxWidth: 1400, quality: 0.82 });
+      setCompressionResult({ ...compression, storageMode });
       setCustomUploads(getCustomUploadedMedia());
     } catch (err) {
-      alert(err.message || 'Gagal mengompresi gambar');
+      alert(err.message || 'Gagal mengunggah/mengompresi gambar');
     } finally {
       setIsCompressing(false);
       e.target.value = '';
     }
   };
 
-  const handleDeleteUpload = (id) => {
-    deleteCustomUpload(id);
+  const handleDeleteUpload = async (id) => {
+    await deleteCustomUpload(id);
     setCustomUploads(getCustomUploadedMedia());
   };
 

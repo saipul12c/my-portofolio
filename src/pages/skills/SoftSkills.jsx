@@ -187,6 +187,7 @@ export default function SoftSkills() {
         filteredSkills={filteredSkills}
         search={searchKeyword}
         navigate={navigate}
+        isPaused={Boolean(selectedSkill) || isAIOpen}
       />
 
       {/* Popup Detail */}

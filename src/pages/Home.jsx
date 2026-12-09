@@ -20,7 +20,8 @@ import SEO from "../components/SEO";
 // 📊 Import data files
 import projectsData from "../data/projects.json";
 import { fetchAllPosts } from "./blog/services/blogSupabase";
-import galleryImages from "../data/gallery/images.json";
+import { getSynchronizedPhotos } from "./foto/utils/syncGalleryToPhotos";
+import galleryShorts from "../data/gallery/shorts.json";
 import comingSoonData from "../data/comingsoon/data.json";
 import certificatesData from "../data/sertif/certificates.json";
 import softskillsData from "../data/skills/softskills.json";
@@ -168,6 +169,11 @@ export default function Home() {
   const [activeGallerySlot, setActiveGallerySlot] = useState(0);
   const [isHoveredGallery, setIsHoveredGallery] = useState(false);
   const galleryCursorRef = useRef(6);
+  const [shorts, setShorts] = useState([]);
+  const [displayedShortIndices, setDisplayedShortIndices] = useState([0, 1, 2, 3]);
+  const [activeShortSlot, setActiveShortSlot] = useState(0);
+  const [isHoveredShorts, setIsHoveredShorts] = useState(false);
+  const shortsCursorRef = useRef(4);
   const [comingSoon, setComingSoon] = useState([]);
   const [currentComingSoonIndex, setCurrentComingSoonIndex] = useState(0);
   const [isHoveredComingSoon, setIsHoveredComingSoon] = useState(false);
@@ -186,13 +192,22 @@ export default function Home() {
           setBlogs(liveBlogs.slice(0, 6));
         }
       }).catch(() => { });
-      if (Array.isArray(galleryImages) && galleryImages.length > 0) {
-        setGallery(galleryImages);
-        const count = Math.min(6, galleryImages.length);
+      const synchronizedGallery = getSynchronizedPhotos();
+      if (Array.isArray(synchronizedGallery) && synchronizedGallery.length > 0) {
+        setGallery(synchronizedGallery);
+        const count = Math.min(6, synchronizedGallery.length);
         setDisplayedGalleryIndices(Array.from({ length: count }, (_, idx) => idx));
-        galleryCursorRef.current = count % galleryImages.length;
+        galleryCursorRef.current = count % synchronizedGallery.length;
       } else {
         setGallery([]);
+      }
+      if (Array.isArray(galleryShorts) && galleryShorts.length > 0) {
+        setShorts(galleryShorts);
+        const shortCount = Math.min(4, galleryShorts.length);
+        setDisplayedShortIndices(Array.from({ length: shortCount }, (_, idx) => idx));
+        shortsCursorRef.current = shortCount % galleryShorts.length;
+      } else {
+        setShorts([]);
       }
       // Pastikan comingSoon adalah array
       setComingSoon(Array.isArray(comingSoonData) ? comingSoonData : []);
@@ -290,6 +305,50 @@ export default function Home() {
         const nextIndices = [...prevIndices];
         const nextItemIdx = galleryCursorRef.current % gallery.length;
         galleryCursorRef.current = (galleryCursorRef.current + 1) % gallery.length;
+        nextIndices[slotToUpdate] = nextItemIdx;
+        return nextIndices;
+      });
+
+      return nextSlot;
+    });
+  };
+
+  // 🔄 Rotasi setiap card video shorts satu per satu setiap 4 detik secara otomatis (pause jika di-hover)
+  useEffect(() => {
+    if (!shorts || shorts.length <= 1 || isHoveredShorts) return;
+    const slotCount = Math.min(4, shorts.length);
+
+    const shortsInterval = setInterval(() => {
+      setActiveShortSlot((currentSlot) => {
+        const slotToUpdate = currentSlot % slotCount;
+        const nextSlot = (slotToUpdate + 1) % slotCount;
+
+        setDisplayedShortIndices((prevIndices) => {
+          const nextIndices = [...prevIndices];
+          const nextItemIdx = shortsCursorRef.current % shorts.length;
+          shortsCursorRef.current = (shortsCursorRef.current + 1) % shorts.length;
+          nextIndices[slotToUpdate] = nextItemIdx;
+          return nextIndices;
+        });
+
+        return nextSlot;
+      });
+    }, 4000);
+
+    return () => clearInterval(shortsInterval);
+  }, [shorts, isHoveredShorts]);
+
+  const rotateNextShortCard = () => {
+    if (!shorts || shorts.length <= 1) return;
+    const slotCount = Math.min(4, shorts.length);
+    setActiveShortSlot((currentSlot) => {
+      const slotToUpdate = currentSlot % slotCount;
+      const nextSlot = (slotToUpdate + 1) % slotCount;
+
+      setDisplayedShortIndices((prevIndices) => {
+        const nextIndices = [...prevIndices];
+        const nextItemIdx = shortsCursorRef.current % shorts.length;
+        shortsCursorRef.current = (shortsCursorRef.current + 1) % shorts.length;
         nextIndices[slotToUpdate] = nextItemIdx;
         return nextIndices;
       });
@@ -1523,6 +1582,138 @@ export default function Home() {
                         item={item}
                         isActive={isActive}
                       />
+                    </motion.div>
+                  </AnimatePresence>
+                </div>
+              );
+            })}
+          </div>
+        </motion.section>
+      )}
+
+      {/* ━━━ VIDEO SHORTS PREVIEW SECTION ━━━ */}
+      {shorts.length > 0 && (
+        <motion.section
+          className="max-w-6xl mx-auto w-full py-12"
+          initial={{ opacity: 0, y: 60 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.8 }}
+          viewport={{ once: true }}
+          onMouseEnter={() => setIsHoveredShorts(true)}
+          onMouseLeave={() => setIsHoveredShorts(false)}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-8 gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-3 mb-2">
+                <h2 className="text-3xl sm:text-4xl font-bold text-transparent bg-gradient-to-r from-pink-400 via-purple-400 to-cyan-400 bg-clip-text">
+                  🎬 Video Shorts
+                </h2>
+                <span className="text-xs text-pink-400/90 bg-pink-400/10 px-3 py-1 rounded-full border border-pink-400/20 flex items-center gap-1.5 shadow-sm">
+                  <Video className="w-3.5 h-3.5 animate-pulse text-pink-400" />
+                  <span>Klip Singkat</span>
+                </span>
+                {isHoveredShorts && (
+                  <span className="text-xs text-amber-400/90 bg-amber-400/10 px-2.5 py-1 rounded-full border border-amber-400/20">
+                    Klik untuk menonton video lengkap
+                  </span>
+                )}
+              </div>
+              <p className="text-sm text-gray-400">
+                Cuplikan video singkat di balik layar, acara, dan dokumentasi kreatif terbaru
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={(e) => {
+                  e.preventDefault();
+                  rotateNextShortCard();
+                }}
+                aria-label="Ganti Video Short Berikutnya"
+                title="Ganti Video Short Berikutnya"
+                className="text-xs font-medium text-pink-400 hover:text-pink-300 bg-pink-500/10 hover:bg-pink-500/20 border border-pink-500/30 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </button>
+              <Link
+                to="/gallery"
+                className="text-pink-400 hover:text-pink-300 font-semibold flex items-center gap-2 transition-colors text-sm"
+              >
+                Lihat Semua Shorts <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {displayedShortIndices.map((shortIdx, slotIndex) => {
+              const item = shorts[shortIdx];
+              if (!item) return null;
+              const isActive =
+                slotIndex ===
+                (activeShortSlot - 1 + displayedShortIndices.length) %
+                displayedShortIndices.length;
+
+              return (
+                <div key={slotIndex} className="relative h-72 rounded-xl overflow-hidden">
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={item.id || item.src || shortIdx}
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                      transition={{ duration: 0.45, ease: "easeInOut" }}
+                      className="w-full h-full"
+                    >
+                      <Link to={`/gallery/shorts/${item.id}`} className="block h-full group">
+                        <div
+                          className={`relative h-72 rounded-xl overflow-hidden cursor-pointer bg-slate-900/90 border transition-all duration-500 shadow-lg ${
+                            isActive
+                              ? "border-pink-400/60 ring-1 ring-pink-400/30 shadow-pink-500/20"
+                              : "border-white/10 hover:border-pink-400/50"
+                          }`}
+                        >
+                          <video
+                            src={item.src}
+                            poster={item.poster || item.thumbnail}
+                            muted
+                            loop
+                            autoPlay
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
+
+                          <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
+                            <span className="bg-pink-500/85 backdrop-blur-sm text-white px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 shadow">
+                              <Video className="w-3 h-3" />
+                              Short
+                            </span>
+                            {item.duration && (
+                              <span className="bg-black/65 backdrop-blur-sm text-gray-200 px-2 py-0.5 rounded-full text-[11px] font-medium">
+                                {item.duration}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="absolute inset-0 z-20 bg-gradient-to-t from-black/90 via-black/30 to-transparent group-hover:from-black/95 transition-all duration-300 flex flex-col justify-end p-4">
+                            <h3 className="text-white font-bold text-sm mb-1.5 line-clamp-2 group-hover:text-pink-300 transition-colors">
+                              {item.title}
+                            </h3>
+                            <div className="flex items-center justify-between text-xs text-gray-300">
+                              <span className="flex items-center gap-1 truncate">
+                                <Tag className="w-3 h-3 text-pink-400 shrink-0" />
+                                <span className="truncate">{item.category || "Shorts"}</span>
+                              </span>
+                              {item.engagement?.views != null && (
+                                <span className="flex items-center gap-1 text-gray-400 shrink-0 ml-2">
+                                  <Eye className="w-3 h-3 text-cyan-400" />
+                                  {Number(item.engagement.views).toLocaleString("id-ID")}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </Link>
                     </motion.div>
                   </AnimatePresence>
                 </div>

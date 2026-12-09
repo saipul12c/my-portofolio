@@ -15,8 +15,11 @@ import {
   X,
   CalendarDays,
   Image as ImageIcon,
-  Users
+  Users,
+  BarChart3,
+  Mail
 } from 'lucide-react';
+import { hasPermission } from '../services/blogAdminAuth';
 
 export default function DashboardSidebar({ 
   activeTab, 
@@ -72,6 +75,18 @@ export default function DashboardSidebar({
       badge: null
     },
     { 
+      id: 'analytics', 
+      label: 'Analitik Trafik', 
+      icon: BarChart3,
+      badge: null
+    },
+    { 
+      id: 'newsletter', 
+      label: 'Newsletter & RSS', 
+      icon: Mail,
+      badge: null
+    },
+    { 
       id: 'data', 
       label: 'Manajemen Data & Backup', 
       icon: Database,
@@ -83,7 +98,7 @@ export default function DashboardSidebar({
       icon: Settings,
       badge: null
     }
-  ];
+  ].filter(item => !adminSession || hasPermission(adminSession, item.id));
 
   const handleSelectTab = (id) => {
     setActiveTab(id);

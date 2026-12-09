@@ -12,18 +12,25 @@ import {
   ArrowUpDown,
   CheckCheck,
   Send,
-  X
+  X,
+  ShieldAlert,
+  Reply
 } from 'lucide-react';
 
 export default function CommentsTab({ 
   comments = [], 
   onDeleteComment, 
-  onUpdateStatus 
+  onUpdateStatus,
+  onReplyComment,
+  onScanSpam
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'oldest'
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
+  const [replyingId, setReplyingId] = useState(null);
+  const [replyText, setReplyText] = useState('');
+  const [isScanningSpam, setIsScanningSpam] = useState(false);
 
   // Bulk selection
   const [selectedIds, setSelectedIds] = useState([]);
@@ -33,7 +40,8 @@ export default function CommentsTab({
   const counts = useMemo(() => ({
     all: comments.length,
     approved: comments.filter(c => (c.status || 'approved') === 'approved').length,
-    pending: comments.filter(c => c.status === 'pending').length
+    pending: comments.filter(c => c.status === 'pending').length,
+    spam: comments.filter(c => c.status === 'spam').length
   }), [comments]);
 
   const filteredComments = useMemo(() => {
@@ -105,7 +113,8 @@ export default function CommentsTab({
         {[
           { id: 'all', label: 'Semua Komentar', count: counts.all, color: 'text-gray-300' },
           { id: 'approved', label: 'Disetujui (Approved)', count: counts.approved, color: 'text-emerald-400' },
-          { id: 'pending', label: 'Menunggu Moderasi', count: counts.pending, color: 'text-amber-400' }
+          { id: 'pending', label: 'Menunggu Moderasi', count: counts.pending, color: 'text-amber-400' },
+          { id: 'spam', label: 'Terdeteksi Spam', count: counts.spam, color: 'text-red-400' }
         ].map(pill => {
           const isActive = statusFilter === pill.id;
           return (
@@ -141,6 +150,24 @@ export default function CommentsTab({
         </div>
 
         <div className="flex items-center gap-2">
+          {typeof onScanSpam === 'function' && (
+            <button
+              onClick={async () => {
+                setIsScanningSpam(true);
+                try {
+                  await onScanSpam();
+                } finally {
+                  setIsScanningSpam(false);
+                }
+              }}
+              disabled={isScanningSpam}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>{isScanningSpam ? 'Memindai...' : 'Pindai Spam'}</span>
+            </button>
+          )}
+
           {/* Sorting */}
           <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950 border border-white/10 text-xs">
             <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" />
@@ -270,6 +297,59 @@ export default function CommentsTab({
                         {c.message}
                       </p>
 
+                      {c.status === 'spam' && (
+                        <div className="mt-2 px-3 py-1.5 rounded-lg bg-red-500/10 border border-red-500/20 text-[11px] text-red-300 flex items-center gap-1.5">
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          <span>Ditandai sebagai Spam {c.spamScore ? `(Skor: ${c.spamScore}%)` : ''}</span>
+                        </div>
+                      )}
+
+                      {c.adminReply && (
+                        <div className="mt-2 ml-3 p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20 space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="font-semibold text-cyan-300">
+                              Balasan {c.adminReply.author || 'Admin'}
+                            </span>
+                            <span className="text-[10px] text-gray-400 font-mono">
+                              {new Date(c.adminReply.repliedAt).toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                          <p className="text-xs text-gray-200">{c.adminReply.message}</p>
+                        </div>
+                      )}
+
+                      {replyingId === c.id && (
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={replyText}
+                            onChange={(e) => setReplyText(e.target.value)}
+                            placeholder="Tulis balasan resmi admin..."
+                            className="flex-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-cyan-500/40 text-xs text-white focus:outline-none"
+                          />
+                          <button
+                            onClick={async () => {
+                              if (!replyText.trim() || !onReplyComment) return;
+                              await onReplyComment(c.id, c.postSlug, replyText);
+                              setReplyText('');
+                              setReplyingId(null);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-cyan-500 text-slate-950 text-xs font-bold cursor-pointer"
+                          >
+                            Kirim
+                          </button>
+                          <button
+                            onClick={() => {
+                              setReplyingId(null);
+                              setReplyText('');
+                            }}
+                            className="p-1.5 rounded-xl bg-white/5 text-gray-400 hover:text-white cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
                       <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px]">
                         <div className="flex items-center gap-1 text-cyan-400">
                           <span>Pada artikel:</span>
@@ -283,6 +363,19 @@ export default function CommentsTab({
                             <ExternalLink className="w-3 h-3 shrink-0" />
                           </a>
                         </div>
+
+                        {typeof onReplyComment === 'function' && (
+                          <button
+                            onClick={() => {
+                              setReplyingId(replyingId === c.id ? null : c.id);
+                              setReplyText(c.adminReply?.message || '');
+                            }}
+                            className="text-cyan-400 hover:text-cyan-300 flex items-center gap-1 cursor-pointer"
+                          >
+                            <Reply className="w-3 h-3" />
+                            <span>{c.adminReply ? 'Ubah Balasan' : 'Balas di Blog'}</span>
+                          </button>
+                        )}
 
                         {c.email && (
                           <a

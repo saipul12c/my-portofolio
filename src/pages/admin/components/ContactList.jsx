@@ -11,6 +11,7 @@ import {
   AlertCircle,
   ShieldAlert,
   ShieldCheck,
+  CornerDownRight,
 } from "lucide-react";
 import { useContacts } from "../hooks/useContacts";
 import { formatSheetDBDateToHuman } from "../utils/formatDate";
@@ -69,10 +70,44 @@ const parseTimestamp = (contact) => {
   return isNaN(date.getTime()) ? 0 : date.getTime();
 };
 
+const getAdminReply = (contact) => {
+  if (!contact || typeof contact !== 'object') return null;
+
+  const text = String(
+    contact.admin_reply ??
+    contact.reply ??
+    contact.balasan ??
+    contact.balasan_admin ??
+    contact.adminReply ??
+    contact.response ??
+    contact.tanggapan ??
+    ""
+  ).trim();
+
+  if (!text) return null;
+
+  const date = String(
+    contact.reply_date ??
+    contact.replied_at ??
+    contact.admin_reply_date ??
+    contact.tanggal_balasan ??
+    ""
+  ).trim();
+
+  const author = String(
+    contact.replied_by ??
+    contact.admin_name ??
+    "Admin"
+  ).trim() || "Admin";
+
+  return { text, date, author };
+};
+
 // Memoized Card Item to avoid unnecessary re-renders during state changes
 const ContactCard = memo(({ contact }) => {
   const analysis = contact.analysis;
   const emailStatus = contact.emailStatus;
+  const adminReply = getAdminReply(contact);
 
   return (
     <div
@@ -117,6 +152,29 @@ const ContactCard = memo(({ contact }) => {
             {contact.message || "No message available"}
           </p>
         </div>
+
+        {/* Admin Reply (if any) */}
+        {adminReply && (
+          <div className="bg-cyan-950/30 border border-cyan-500/25 rounded-lg p-2.5 sm:p-3 ml-2 sm:ml-3">
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-cyan-300">
+                <CornerDownRight size={12} className="text-cyan-400 shrink-0" />
+                <span>Balasan {adminReply.author}</span>
+                <span className="text-[9px] px-1.5 py-0.5 bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 rounded-full leading-none">
+                  Admin
+                </span>
+              </div>
+              {adminReply.date && (
+                <span className="text-[10px] text-gray-400 shrink-0">
+                  {formatSheetDBDateToHuman(adminReply.date)}
+                </span>
+              )}
+            </div>
+            <p className="text-[12px] sm:text-[13px] text-cyan-100/90 leading-relaxed break-words">
+              {adminReply.text}
+            </p>
+          </div>
+        )}
         
         {/* Footer: Verification status */}
         <div className="flex items-center justify-between text-[10px]">

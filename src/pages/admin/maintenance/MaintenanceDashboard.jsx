@@ -39,6 +39,7 @@ import {
   LayoutGrid,
   ChevronDown,
   X,
+  Mail,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { useMaintenance } from '../../../context/useMaintenance';
@@ -68,6 +69,7 @@ import ScheduleAnnouncementTab from './components/ScheduleAnnouncementTab';
 import AccessBypassTab from './components/AccessBypassTab';
 import ConfirmActionModal from './components/ConfirmActionModal';
 import NotificationPreviewPanel from './components/NotificationPreviewPanel';
+import ContactMessagesTab from './components/ContactMessagesTab';
 
 const Maintenance = lazy(() => import('../../errors/Maintenance'));
 
@@ -85,6 +87,7 @@ const TABS = [
   { id: 'access', label: 'Akses & Bypass', icon: KeyRound },
   { id: 'appearance', label: 'Tampilan & Pesan', icon: Palette },
   { id: 'preview', label: 'Live Preview', icon: Eye },
+  { id: 'contacts', label: 'Pesan Kontak', icon: Mail },
   { id: 'database', label: 'Database & Riwayat', icon: Database },
 ];
 
@@ -2120,6 +2123,10 @@ export default function MaintenanceDashboard({ adminUser }) {
             onPruneLogs={handlePruneLogs}
             onShowToast={showToast}
           />
+        )}
+
+        {activeTab === 'contacts' && (
+          <ContactMessagesTab adminUser={adminUser} onNotify={showToast} />
         )}
       </main>
 

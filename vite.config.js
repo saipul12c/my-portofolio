@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import compress from 'vite-plugin-compression'
 import saipulApiHandler from './api/saipul.js'
+import contactApiHandler from './api/contact.js'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -71,6 +72,10 @@ function saipulApiPlugin() {
     middlewares.use(handleAssetImage);
     middlewares.use(async (req, res, next) => {
       const pathname = (req.url || '').split('?')[0];
+      if (pathname === '/api/contact' || pathname === '/api/contact/') {
+        await contactApiHandler(req, res);
+        return;
+      }
       if (pathname === '/api' || pathname.startsWith('/api/')) {
         await saipulApiHandler(req, res);
         return;

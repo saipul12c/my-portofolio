@@ -11,7 +11,7 @@ function PhotoGrid({ photos, setSelectedPhoto, onPrefetchModal, viewMode = "grid
     <div className={gridClass}>
       {photos.map((photo, index) => (
         <div
-          key={photo.id}
+          key={`slot-${index}`}
           className={viewMode === "masonry" ? "mb-4 sm:mb-6 break-inside-avoid" : ""}
         >
           <PhotoCard

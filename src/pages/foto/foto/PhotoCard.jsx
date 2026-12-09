@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect, memo } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Camera, MapPin } from "lucide-react";
 import { getThumbnailUrl, getThumbnailSrcSet, getImageDimensions } from "../utils/imageUrl";
 
@@ -100,23 +101,28 @@ function PhotoCard({ photo, onClick, onHover, priority = false, eager = false, v
           </div>
         )}
 
-        <img
-          ref={imgRef}
-          src={imgSrc}
-          srcSet={useSrcSet ? thumbnailSrcSet : undefined}
-          sizes={useSrcSet ? "(max-width: 640px) 94vw, (max-width: 1024px) 47vw, 400px" : undefined}
-          width={dims?.width || 480}
-          height={dims?.height || 360}
-          alt={photo.title}
-          decoding="async"
-          loading={priority || eager ? "eager" : "lazy"}
-          fetchPriority={priority ? "high" : eager ? "auto" : "low"}
-          className={`w-full h-full object-cover transition-[opacity,transform] duration-300 ease-out group-hover:scale-[1.03] ${
-            isLoaded ? "opacity-100" : "opacity-0"
-          }`}
-          onLoad={handleImageLoad}
-          onError={handleImageError}
-        />
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.img
+            key={`${photo.id}-${imgSrc}`}
+            ref={imgRef}
+            src={imgSrc}
+            srcSet={useSrcSet ? thumbnailSrcSet : undefined}
+            sizes={useSrcSet ? "(max-width: 640px) 94vw, (max-width: 1024px) 47vw, 400px" : undefined}
+            width={dims?.width || 480}
+            height={dims?.height || 360}
+            alt={photo.title}
+            decoding="async"
+            loading={priority || eager ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : eager ? "auto" : "low"}
+            initial={{ opacity: 0, scale: 1.03 }}
+            animate={{ opacity: isLoaded ? 1 : 0, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.4, ease: "easeOut" }}
+            className="w-full h-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+            onLoad={handleImageLoad}
+            onError={handleImageError}
+          />
+        </AnimatePresence>
       </div>
 
       <p className="absolute bottom-2 right-3 text-[10px] text-white/60 italic tracking-wide select-none z-10 pointer-events-none">

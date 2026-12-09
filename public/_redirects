@@ -1,3 +1,5 @@
-/api/saipul    /.netlify/functions/saipul   200
-/api/saipul/   /.netlify/functions/saipul   200
-/*             /index.html                  200
+/api/contact    /.netlify/functions/contact   200
+/api/contact/   /.netlify/functions/contact   200
+/api/saipul     /.netlify/functions/saipul    200
+/api/saipul/    /.netlify/functions/saipul    200
+/*              /index.html                   200

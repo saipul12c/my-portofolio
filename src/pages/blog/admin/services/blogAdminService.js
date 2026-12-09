@@ -733,7 +733,9 @@ export const getAllComments = async () => {
               message: c.message,
               avatar: c.avatar,
               date: c.created_at,
-              status: c.status || 'approved'
+              status: c.status || 'approved',
+              adminReply: c.admin_reply || null,
+              spamScore: c.spam_score || 0
             });
           }
         });
@@ -744,6 +746,109 @@ export const getAllComments = async () => {
   }
 
   return comments.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+};
+
+/**
+ * 9b. Deteksi Spam Otomatis pada Komentar
+ */
+const SPAM_PATTERNS = [
+  /https?:\/\/[^\s]+/gi,
+  /\b(casino|judol|slot\s*gacor|viagra|crypto\s*giveaway|free\s*money|click\s*here|whatsapp\s*me|telegram\s*@)\b/i,
+  /(.)\1{6,}/
+];
+
+export const detectSpamComment = (comment = {}) => {
+  const text = `${comment.name || ''} ${comment.message || ''} ${comment.email || ''}`;
+  let score = 0;
+  const reasons = [];
+
+  const urlMatches = text.match(/https?:\/\/[^\s]+/gi) || [];
+  if (urlMatches.length >= 2) {
+    score += 60;
+    reasons.push(`${urlMatches.length} tautan eksternal`);
+  } else if (urlMatches.length === 1) {
+    score += 25;
+    reasons.push('Mengandung tautan');
+  }
+
+  if (SPAM_PATTERNS[1].test(text)) {
+    score += 70;
+    reasons.push('Kata kunci promosi/spam terdeteksi');
+  }
+
+  if (SPAM_PATTERNS[2].test(text)) {
+    score += 30;
+    reasons.push('Karakter berulang mencurigakan');
+  }
+
+  if ((comment.message || '').trim().length < 3) {
+    score += 20;
+    reasons.push('Pesan terlalu singkat');
+  }
+
+  return {
+    isSpam: score >= 60,
+    score: Math.min(100, score),
+    reasons
+  };
+};
+
+export const scanCommentsForSpam = async () => {
+  const all = await getAllComments();
+  let flaggedCount = 0;
+  const updated = all.map(c => {
+    const check = detectSpamComment(c);
+    if (check.isSpam && c.status !== 'spam') {
+      flaggedCount++;
+      return { ...c, status: 'spam', spamScore: check.score, spamReasons: check.reasons };
+    }
+    return { ...c, spamScore: check.score };
+  });
+
+  localStorage.setItem(STORAGE_COMMENTS_KEY, JSON.stringify(updated));
+  return { flaggedCount, comments: updated };
+};
+
+/**
+ * 9c. Balas Komentar oleh Admin
+ */
+export const replyToComment = async (commentId, postSlug, replyText, adminSession = null) => {
+  const cleanReply = String(replyText || '').trim();
+  if (!cleanReply) throw new Error('Isi balasan tidak boleh kosong.');
+
+  const adminReply = {
+    author: adminSession?.displayName || 'Admin Blog',
+    role: adminSession?.role || 'Super Admin',
+    avatar: adminSession?.avatar || '',
+    message: cleanReply,
+    repliedAt: new Date().toISOString()
+  };
+
+  const all = await getAllComments();
+  const updated = all.map(c => (c.id === commentId ? { ...c, adminReply, status: 'approved' } : c));
+  localStorage.setItem(STORAGE_COMMENTS_KEY, JSON.stringify(updated));
+
+  if (postSlug) {
+    const key = `blog_comments_${postSlug}`;
+    const slugRaw = localStorage.getItem(key);
+    if (slugRaw) {
+      const list = JSON.parse(slugRaw);
+      localStorage.setItem(
+        key,
+        JSON.stringify(list.map(c => (c.id === commentId ? { ...c, adminReply, status: 'approved' } : c)))
+      );
+    }
+  }
+
+  if (await canSyncCloudWrite() && commentId && !String(commentId).startsWith('local_')) {
+    await supabase
+      .from('blog_comments')
+      .update({ admin_reply: adminReply, status: 'approved' })
+      .eq('id', commentId)
+      .catch(err => console.warn('Supabase reply sync warning:', err));
+  }
+
+  return adminReply;
 };
 
 export const deleteAdminComment = async (commentId, postSlug) => {
@@ -792,6 +897,14 @@ export const updateCommentStatus = async (commentId, postSlug, newStatus) => {
         localStorage.setItem(key, JSON.stringify(list.map(c => c.id === commentId ? { ...c, status: newStatus } : c)));
       }
     }
+
+    if (await canSyncCloudWrite() && commentId && !String(commentId).startsWith('local_')) {
+      await supabase
+        .from('blog_comments')
+        .update({ status: newStatus })
+        .eq('id', commentId)
+        .catch(err => console.warn('Supabase comment status sync warning:', err));
+    }
     return true;
   } catch {
     return false;
@@ -799,7 +912,7 @@ export const updateCommentStatus = async (commentId, postSlug, newStatus) => {
 };
 
 /**
- * 10. Manajemen Kategori & Tag
+ * 10. Manajemen Kategori & Tag (dengan sinkronisasi Supabase)
  */
 export const getAdminCategories = () => {
   try {
@@ -814,6 +927,19 @@ export const getAdminCategories = () => {
 export const saveAdminCategories = (categories) => {
   try {
     localStorage.setItem(STORAGE_CATEGORIES_KEY, JSON.stringify(categories));
+    canSyncCloudWrite().then(async (canSync) => {
+      if (!canSync) return;
+      const rows = (categories || []).map((cat, idx) => ({
+        id: cat.id || `cat_${idx}_${generateSlug(cat.name || cat)}`,
+        name: typeof cat === 'string' ? cat : cat.name,
+        slug: generateSlug(typeof cat === 'string' ? cat : (cat.slug || cat.name)),
+        description: cat.description || '',
+        color: cat.color || '#06b6d4'
+      }));
+      if (rows.length > 0) {
+        await supabase.from('blog_categories').upsert(rows).catch(() => {});
+      }
+    });
     return true;
   } catch {
     return false;
@@ -1079,6 +1205,18 @@ export const saveQuickIdea = (idea) => {
     };
     const updated = [newIdea, ...current];
     localStorage.setItem(STORAGE_QUICK_IDEAS_KEY, JSON.stringify(updated));
+
+    canSyncCloudWrite().then(async (canSync) => {
+      if (!canSync) return;
+      await supabase.from('blog_quick_ideas').upsert({
+        id: newIdea.id,
+        title: newIdea.title,
+        category: newIdea.category,
+        notes: newIdea.notes,
+        created_at: newIdea.createdAt
+      }).catch(() => {});
+    });
+
     return newIdea;
   } catch {
     return null;
@@ -1090,10 +1228,62 @@ export const deleteQuickIdea = (id) => {
     const current = getQuickIdeas();
     const filtered = current.filter(i => i.id !== id);
     localStorage.setItem(STORAGE_QUICK_IDEAS_KEY, JSON.stringify(filtered));
+
+    canSyncCloudWrite().then(async (canSync) => {
+      if (!canSync) return;
+      await supabase.from('blog_quick_ideas').delete().eq('id', id).catch(() => {});
+    });
+
     return true;
   } catch {
     return false;
   }
+};
+
+/**
+ * 16. Auto-Publish Scheduler untuk Artikel Terjadwal
+ * Memeriksa artikel berstatus 'scheduled' yang waktunya sudah tiba dan menerbitkannya otomatis.
+ */
+export const runScheduledAutoPublish = async () => {
+  const posts = await getAdminPosts();
+  const now = Date.now();
+  const duePosts = posts.filter(p => {
+    if (p.status !== 'scheduled' || !p.scheduledAt) return false;
+    const targetTime = new Date(p.scheduledAt).getTime();
+    return !Number.isNaN(targetTime) && targetTime <= now;
+  });
+
+  if (duePosts.length === 0) return [];
+
+  const today = new Date().toISOString().split('T')[0];
+  const dueIds = new Set(duePosts.map(p => p.id || p.slug));
+
+  const updatedPosts = posts.map(p => {
+    if (dueIds.has(p.id || p.slug)) {
+      return {
+        ...p,
+        status: 'published',
+        date: today,
+        updatedAt: today
+      };
+    }
+    return p;
+  });
+
+  localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(updatedPosts));
+
+  if (await canSyncCloudWrite()) {
+    const slugs = duePosts.map(p => p.slug).filter(Boolean);
+    if (slugs.length > 0) {
+      await supabase
+        .from('blog_posts')
+        .update({ status: 'published', date: today, updated_at: today })
+        .in('slug', slugs)
+        .catch(err => console.warn('Auto-publish Supabase sync warning:', err));
+    }
+  }
+
+  return duePosts;
 };
 
 /**

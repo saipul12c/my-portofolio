@@ -13,8 +13,11 @@ import galleryData from '../../../../data/galleryData.json';
 import imagesData from '../../../../data/gallery/images.json';
 import videosData from '../../../../data/gallery/videos.json';
 import shortsData from '../../../../data/gallery/shorts.json';
+import { supabase, isSupabaseConfigured } from '../../../../lib/supabaseClient';
+import { getAdminSession } from './blogAdminAuth';
 
 const CUSTOM_UPLOADS_KEY = 'blog_media_custom_uploads';
+const MEDIA_BUCKET = 'blog-media';
 
 // Preset kurasi foto Unsplash berdasarkan topik populer
 export const UNSPLASH_PRESETS = [
@@ -173,15 +176,81 @@ export const saveCustomUpload = (mediaItem) => {
   }
 };
 
-export const deleteCustomUpload = (mediaId) => {
+export const deleteCustomUpload = async (mediaId) => {
   try {
     const current = getCustomUploadedMedia();
+    const target = current.find(m => m.id === mediaId);
     const filtered = current.filter(m => m.id !== mediaId);
     localStorage.setItem(CUSTOM_UPLOADS_KEY, JSON.stringify(filtered));
+
+    if (target?.storagePath && isSupabaseConfigured && supabase && getAdminSession()?.authMode === 'supabase') {
+      await supabase.storage.from(MEDIA_BUCKET).remove([target.storagePath]).catch(() => {});
+    }
     return true;
   } catch {
     return false;
   }
+};
+
+const dataUrlToBlob = (dataUrl) => {
+  const [header, base64] = dataUrl.split(',');
+  const mime = header.match(/:(.*?);/)?.[1] || 'image/webp';
+  const binary = atob(base64);
+  const array = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    array[i] = binary.charCodeAt(i);
+  }
+  return new Blob([array], { type: mime });
+};
+
+/**
+ * 5b. Upload Media ke Supabase Storage ('blog-media') dengan fallback lokal otomatis
+ */
+export const uploadMediaToCloud = async (file, compressOptions = { maxWidth: 1400, quality: 0.82 }) => {
+  const result = await compressImageFile(file, compressOptions);
+  const safeName = (result.originalName || 'image').replace(/[^a-zA-Z0-9._-]/g, '_').replace(/\.[^/.]+$/, '');
+  const filePath = `uploads/${Date.now()}_${safeName}.webp`;
+
+  let publicUrl = result.dataUrl;
+  let storageMode = 'local';
+  let storagePath = null;
+
+  if (isSupabaseConfigured && supabase && getAdminSession()?.authMode === 'supabase') {
+    try {
+      const blob = dataUrlToBlob(result.dataUrl);
+      const { error: uploadError } = await supabase.storage
+        .from(MEDIA_BUCKET)
+        .upload(filePath, blob, { contentType: 'image/webp', upsert: false });
+
+      if (!uploadError) {
+        const { data: urlData } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(filePath);
+        if (urlData?.publicUrl) {
+          publicUrl = urlData.publicUrl;
+          storageMode = 'cloud';
+          storagePath = filePath;
+        }
+      }
+    } catch (err) {
+      console.warn('Cloud media upload fallback to local:', err);
+    }
+  }
+
+  const newItem = {
+    id: `upload_${Date.now()}`,
+    type: 'upload',
+    title: result.originalName.replace(/\.[^/.]+$/, ''),
+    description: `${storageMode === 'cloud' ? 'Cloud Storage' : 'Lokal'} (${result.width}x${result.height}px, hemat ${result.savingsPercent}%)`,
+    url: publicUrl,
+    thumbnail: publicUrl,
+    category: storageMode === 'cloud' ? 'Cloud Media' : 'Upload Lokal',
+    source: storageMode === 'cloud' ? 'Supabase Storage' : 'Browser Storage',
+    storageMode,
+    storagePath,
+    date: new Date().toISOString().split('T')[0]
+  };
+
+  saveCustomUpload(newItem);
+  return { item: newItem, compression: result, storageMode };
 };
 
 /**

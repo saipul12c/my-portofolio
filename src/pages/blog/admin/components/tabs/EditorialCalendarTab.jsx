@@ -16,7 +16,8 @@ import {
 export default function EditorialCalendarTab({ 
   posts = [], 
   onEditPost, 
-  openCreateModal 
+  openCreateModal,
+  onRunAutoPublish
 }) {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [selectedDateStr, setSelectedDateStr] = useState(new Date().toISOString().split('T')[0]);
@@ -158,7 +159,17 @@ export default function EditorialCalendarTab({
         </div>
 
         {/* Kontrol Navigasi Bulan */}
-        <div className="flex items-center gap-2 self-end sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+          {typeof onRunAutoPublish === 'function' && (
+            <button
+              onClick={onRunAutoPublish}
+              className="py-1.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-300 flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Periksa & terbitkan artikel terjadwal yang sudah melewati waktu rilis"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Jalankan Auto-Publish</span>
+            </button>
+          )}
           <button
             onClick={handleToday}
             className="py-1.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-gray-300 hover:text-white transition-colors cursor-pointer"

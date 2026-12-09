@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useRef, useEffect, lazy, Suspense } fro
 import { AnimatePresence } from "framer-motion";
 import { getSynchronizedPhotos } from "./utils/syncGalleryToPhotos";
 import { getThumbnailUrl } from "./utils/imageUrl";
+import useSequentialCardRotation from "../../hooks/useSequentialCardRotation";
 
 import BackgroundGlow from "./foto/BackgroundGlow";
 import PhotoHeader from "./foto/PhotoHeader";
@@ -19,6 +20,7 @@ const PhotoModal = lazy(loadPhotoModal);
 
 const PHOTOS_PER_PAGE = 9;
 const PREFETCH_LIMIT = 6;
+const CARD_ROTATE_INTERVAL_MS = 3000;
 
 export default function Photography() {
   const allPhotos = useMemo(() => getSynchronizedPhotos(), []);
@@ -80,6 +82,40 @@ export default function Photography() {
     () => filteredAndSortedPhotos.slice(startIndex, startIndex + PHOTOS_PER_PAGE),
     [filteredAndSortedPhotos, startIndex]
   );
+
+  const albumPhotoIndexRef = useRef(new Map());
+
+  useEffect(() => {
+    albumPhotoIndexRef.current.clear();
+  }, [currentPhotos]);
+
+  const handleAlbumFallback = useCallback((prev, { slotCursorRef }) => {
+    for (let offset = 0; offset < prev.length; offset++) {
+      const slotIndex = (slotCursorRef.current + offset) % prev.length;
+      const item = prev[slotIndex];
+      if (item.isAlbum && Array.isArray(item.albumPhotos) && item.albumPhotos.length > 1) {
+        const currentAlbIdx = albumPhotoIndexRef.current.get(item.id) ?? 0;
+        const nextAlbIdx = (currentAlbIdx + 1) % item.albumPhotos.length;
+        albumPhotoIndexRef.current.set(item.id, nextAlbIdx);
+        slotCursorRef.current = (slotIndex + 1) % prev.length;
+
+        const next = [...prev];
+        next[slotIndex] = { ...item, img: item.albumPhotos[nextAlbIdx] };
+        return next;
+      }
+    }
+    return prev;
+  }, []);
+
+  const { displayedItems: displayedPhotos, hoverHandlers } = useSequentialCardRotation({
+    baseItems: currentPhotos,
+    allItems: filteredAndSortedPhotos,
+    startIndex,
+    containerRef: galleryRef,
+    isPaused: Boolean(selectedPhoto),
+    intervalMs: CARD_ROTATE_INTERVAL_MS,
+    onCycleFallback: handleAlbumFallback,
+  });
 
   // Prefetch lightweight thumbnails for a target page (capped & connection-aware)
   const prefetchPageThumbnails = useCallback(
@@ -215,10 +251,14 @@ export default function Photography() {
           />
         </div>
 
-        <div ref={galleryRef} className="w-full scroll-mt-24 flex flex-col items-center">
-          {currentPhotos.length > 0 ? (
+        <div
+          ref={galleryRef}
+          {...hoverHandlers}
+          className="w-full scroll-mt-24 flex flex-col items-center"
+        >
+          {displayedPhotos.length > 0 ? (
             <PhotoGrid
-              photos={currentPhotos}
+              photos={displayedPhotos}
               setSelectedPhoto={setSelectedPhoto}
               onPrefetchModal={handlePrefetchModal}
               viewMode={viewMode}

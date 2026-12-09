@@ -219,19 +219,29 @@ export default function App() {
   // Efek transisi cerdas (Non-blocking Hydration Curtain)
   // Konten utama langsung di-render di DOM agar tidak memblokir crawler/FCP, sementara loader tampil sebagai overlay singkat
   useEffect(() => {
+    const MIN_LOADING_MS = 3000;
+    const MAX_LOADING_MS = 6000;
+    const startTime = Date.now();
     let timer;
     let fallbackTimer;
+
     const hideLoader = () => {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      const elapsed = Date.now() - startTime;
+      const remaining = Math.max(0, MIN_LOADING_MS - elapsed);
       timer = setTimeout(() => {
         setIsLoading(false);
-      }, 350);
+      }, remaining);
     };
 
     if (document.readyState === 'complete') {
       hideLoader();
     } else {
       window.addEventListener('load', hideLoader, { once: true });
-      fallbackTimer = setTimeout(() => setIsLoading(false), 1000);
+      fallbackTimer = setTimeout(() => {
+        window.removeEventListener('load', hideLoader);
+        setIsLoading(false);
+      }, MAX_LOADING_MS);
     }
 
     return () => {
@@ -247,19 +257,19 @@ export default function App() {
         <AppAuthProvider>
           <MaintenanceProvider>
             <RecaptchaProvider>
-            <CommunityProvider>
-              <div className="flex flex-col min-h-screen bg-[var(--color-gray-900)] text-white selection:bg-cyan-400/30 selection:text-cyan-200">
-                {/* Animasi Loader (Overlay non-blocking) */}
-                <AnimatePresence mode="wait">
-                  {isLoading && <Loader key="loader" />}
-                </AnimatePresence>
+              <CommunityProvider>
+                <div className="flex flex-col min-h-screen bg-[var(--color-gray-900)] text-white selection:bg-cyan-400/30 selection:text-cyan-200">
+                  {/* Animasi Loader (Overlay non-blocking) */}
+                  <AnimatePresence mode="wait">
+                    {isLoading && <Loader key="loader" />}
+                  </AnimatePresence>
 
-                {/* Konten utama aplikasi langsung di-render agar siap untuk crawler & FCP */}
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.4, ease: "easeOut" }}
-                >
+                  {/* Konten utama aplikasi langsung di-render agar siap untuk crawler & FCP */}
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    transition={{ duration: 0.4, ease: "easeOut" }}
+                  >
                     {/* Pindahkan usePageTracker ke dalam Router */}
                     <PageTracker />
                     {/* Notifikasi pembaruan versi website */}
@@ -507,9 +517,9 @@ export default function App() {
                       </Suspense>
                     </MaintenanceGuard>
                   </motion.div>
-              </div>
-            </CommunityProvider>
-          </RecaptchaProvider>
+                </div>
+              </CommunityProvider>
+            </RecaptchaProvider>
           </MaintenanceProvider>
         </AppAuthProvider>
       </ErrorProvider>

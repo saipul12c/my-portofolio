@@ -1,12 +1,14 @@
 // SoftSkillsCardGrid.jsx
-import { useState, useMemo, useEffect, memo } from "react";
+import { useState, useMemo, useEffect, useRef, memo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { highlightText } from "./SoftSkillsUtils";
+import useSequentialCardRotation from "../../../hooks/useSequentialCardRotation";
 
 const ITEMS_PER_PAGE = 9;
 
-const SoftSkillsCardGrid = memo(({ filteredSkills = [], search = "", navigate }) => {
+const SoftSkillsCardGrid = memo(({ filteredSkills = [], search = "", navigate, isPaused = false }) => {
   const [currentPage, setCurrentPage] = useState(1);
+  const gridRef = useRef(null);
 
   // Reset page when search or filtered results change
   useEffect(() => {
@@ -15,12 +17,21 @@ const SoftSkillsCardGrid = memo(({ filteredSkills = [], search = "", navigate })
 
   const totalPages = Math.ceil(filteredSkills.length / ITEMS_PER_PAGE);
   const safeCurrentPage = Math.min(Math.max(currentPage, 1), Math.max(totalPages, 1));
+  const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
 
   // Current page slice
   const currentData = useMemo(() => {
-    const start = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
-    return filteredSkills.slice(start, start + ITEMS_PER_PAGE);
-  }, [filteredSkills, safeCurrentPage]);
+    return filteredSkills.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  }, [filteredSkills, startIndex]);
+
+  const { displayedItems: rotatedSkills, hoverHandlers } = useSequentialCardRotation({
+    baseItems: currentData,
+    allItems: filteredSkills,
+    startIndex,
+    containerRef: gridRef,
+    isPaused,
+    getItemKey: (skill) => skill?.id ?? skill?.name,
+  });
 
   // Clean pagination range builder
   const getPageNumbers = () => {
@@ -73,18 +84,23 @@ const SoftSkillsCardGrid = memo(({ filteredSkills = [], search = "", navigate })
 
       {/* CARDS GRID */}
       {filteredSkills.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 w-full max-w-6xl">
-          <AnimatePresence mode="popLayout">
-            {currentData.map((skill, i) => (
-              <motion.div
-                key={skill.id || `${skill.name}-${i}`}
-                initial={{ opacity: 0, y: 30 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -20 }}
-                transition={{ duration: 0.25, delay: Math.min(i * 0.02, 0.15) }}
-                className={`relative p-6 rounded-3xl shadow-lg border border-white/10 bg-gradient-to-br ${
-                  skill.cardGradient || "from-slate-900/90 to-cyan-950/40"
-                } hover:scale-[1.02] hover:shadow-2xl transition-all duration-300 cursor-pointer backdrop-blur-md flex flex-col justify-between`}
+        <div
+          ref={gridRef}
+          {...hoverHandlers}
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8 w-full max-w-6xl"
+        >
+          {rotatedSkills.map((skill, i) => (
+            <div key={`slot-${i}`} className="flex [&>*]:w-full">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={skill.id || `${skill.name}-${i}`}
+                  initial={{ opacity: 0, y: 16 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -12 }}
+                  transition={{ duration: 0.25, ease: "easeOut" }}
+                  className={`relative p-6 rounded-3xl shadow-lg border border-white/10 bg-gradient-to-br ${
+                    skill.cardGradient || "from-slate-900/90 to-cyan-950/40"
+                  } hover:scale-[1.02] hover:shadow-2xl transition-all duration-300 cursor-pointer backdrop-blur-md flex flex-col justify-between`}
                 onClick={() => handleCardClick(skill)}
                 role="button"
                 tabIndex={0}
@@ -160,9 +176,10 @@ const SoftSkillsCardGrid = memo(({ filteredSkills = [], search = "", navigate })
                     <span className="text-cyan-400 font-medium ml-2">Detail →</span>
                   </div>
                 )}
-              </motion.div>
-            ))}
-          </AnimatePresence>
+                </motion.div>
+              </AnimatePresence>
+            </div>
+          ))}
         </div>
       )}
 

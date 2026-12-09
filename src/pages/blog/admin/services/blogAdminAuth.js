@@ -291,3 +291,151 @@ export const logoutAdmin = () => {
     console.warn('Error during admin logout:', e);
   }
 };
+
+/**
+ * 🛡️ Role-Based Access Control (RBAC) & Manajemen Tim Multi-User
+ */
+const TEAM_STORAGE_KEY = 'blog_admin_team_members';
+
+export const BLOG_ROLES = {
+  SUPER_ADMIN: {
+    label: 'Super Admin',
+    description: 'Akses penuh ke seluruh pengaturan, tim, data, dan konten.',
+    permissions: ['*']
+  },
+  ADMIN: {
+    label: 'Admin',
+    description: 'Kelola artikel, komentar, kategori, media, dan anggota tim.',
+    permissions: ['overview', 'posts', 'calendar', 'media', 'comments', 'categories', 'authors', 'analytics', 'newsletter', 'data', 'settings', 'manage_users']
+  },
+  EDITOR: {
+    label: 'Editor',
+    description: 'Sunting, jadwalkan, dan terbitkan artikel serta moderasi komentar.',
+    permissions: ['overview', 'posts', 'calendar', 'media', 'comments', 'categories', 'authors', 'analytics', 'newsletter']
+  },
+  AUTHOR: {
+    label: 'Author',
+    description: 'Tulis dan kelola draf artikel, media, dan lihat ringkasan.',
+    permissions: ['overview', 'posts', 'calendar', 'media']
+  },
+  MODERATOR: {
+    label: 'Moderator',
+    description: 'Fokus moderasi komentar dan tinjauan konten.',
+    permissions: ['overview', 'comments', 'analytics']
+  }
+};
+
+export const normalizeRoleKey = (roleStr = '') => {
+  const upper = String(roleStr || '').toUpperCase().replace(/\s+/g, '_');
+  if (upper.includes('SUPER')) return 'SUPER_ADMIN';
+  if (BLOG_ROLES[upper]) return upper;
+  if (upper.includes('ADMIN')) return 'ADMIN';
+  if (upper.includes('EDITOR')) return 'EDITOR';
+  if (upper.includes('MODERATOR')) return 'MODERATOR';
+  if (upper.includes('AUTHOR') || upper.includes('PENULIS')) return 'AUTHOR';
+  return 'SUPER_ADMIN';
+};
+
+export const hasPermission = (session, permission) => {
+  if (!session) return false;
+  const roleKey = normalizeRoleKey(session.roleKey || session.role);
+  const roleConfig = BLOG_ROLES[roleKey] || BLOG_ROLES.SUPER_ADMIN;
+  if (roleConfig.permissions.includes('*')) return true;
+  return roleConfig.permissions.includes(permission);
+};
+
+const DEFAULT_TEAM_MEMBERS = [
+  {
+    id: 'team_super_1',
+    name: 'M. Syaiful Mukmin',
+    email: 'admin@blog.id',
+    role: 'SUPER_ADMIN',
+    status: 'active',
+    avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+    createdAt: '2026-01-01T00:00:00Z'
+  }
+];
+
+export const getBlogTeamMembers = async () => {
+  let localList = [];
+  try {
+    const raw = localStorage.getItem(TEAM_STORAGE_KEY);
+    localList = raw ? JSON.parse(raw) : DEFAULT_TEAM_MEMBERS;
+  } catch {
+    localList = DEFAULT_TEAM_MEMBERS;
+  }
+
+  if (isSupabaseConfigured && supabase && getAdminSession()?.authMode === 'supabase') {
+    try {
+      const { data, error } = await supabase
+        .from('blog_team_members')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        const mapped = data.map(m => ({
+          id: m.id,
+          name: m.name,
+          email: m.email,
+          role: m.role,
+          status: m.status || 'active',
+          avatar: m.avatar || '',
+          createdAt: m.created_at
+        }));
+        localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(mapped));
+        return mapped;
+      }
+    } catch {
+      // fallback ke lokal
+    }
+  }
+  return localList;
+};
+
+export const saveBlogTeamMember = async (member) => {
+  const list = await getBlogTeamMembers();
+  const id = member.id || `team_${Date.now()}`;
+  const normalized = {
+    id,
+    name: member.name?.trim() || 'Anggota Tim',
+    email: member.email?.trim().toLowerCase() || '',
+    role: normalizeRoleKey(member.role),
+    status: member.status || 'active',
+    avatar: member.avatar?.trim() || '',
+    createdAt: member.createdAt || new Date().toISOString()
+  };
+
+  const exists = list.some(m => m.id === id);
+  const updated = exists ? list.map(m => (m.id === id ? normalized : m)) : [...list, normalized];
+  localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(updated));
+
+  if (isSupabaseConfigured && supabase && getAdminSession()?.authMode === 'supabase') {
+    try {
+      await supabase.from('blog_team_members').upsert({
+        id: normalized.id,
+        name: normalized.name,
+        email: normalized.email,
+        role: normalized.role,
+        status: normalized.status,
+        avatar: normalized.avatar
+      });
+    } catch (err) {
+      console.warn('Supabase save team member warning:', err);
+    }
+  }
+  return normalized;
+};
+
+export const deleteBlogTeamMember = async (memberId) => {
+  const list = await getBlogTeamMembers();
+  const filtered = list.filter(m => m.id !== memberId);
+  localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(filtered));
+
+  if (isSupabaseConfigured && supabase && getAdminSession()?.authMode === 'supabase') {
+    try {
+      await supabase.from('blog_team_members').delete().eq('id', memberId);
+    } catch (err) {
+      console.warn('Supabase delete team member warning:', err);
+    }
+  }
+  return true;
+};

@@ -47,31 +47,24 @@ const ContactForm = memo(({ formAnim }) => {
   const SERVICE_ID = import.meta.env.VITE_EMAILJS_SERVICE_ID;
   const TEMPLATE_ID = import.meta.env.VITE_EMAILJS_TEMPLATE_ID;
   const PUBLIC_KEY = import.meta.env.VITE_EMAILJS_PUBLIC_KEY;
-  const SHEETDB_URL = import.meta.env.VITE_SHEETDB_URL;
+  const CONTACT_API_URL = '/api/contact';
   const RECAPTCHA_SITE_KEY = import.meta.env.VITE_RECAPTCHA_SITE_KEY;
 
-  // Function to save contact to SheetDB
+  // Function to save contact via server-side proxy (/api/contact)
   const saveToSheetDB = async (contactData) => {
     try {
-      if (!SHEETDB_URL) {
-        console.warn("⚠️ SHEETDB_URL tidak dikonfigurasi");
-        return false;
-      }
-
-      const response = await fetch(SHEETDB_URL, {
+      const response = await fetch(CONTACT_API_URL, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          data: {
-            name: contactData.name,
-            email: contactData.email,
-            message: contactData.message,
-            date: formatDateForSheetDB(),
-            timestamp: new Date().toISOString(),
-            recaptcha_token: recaptchaToken || '',
-          }
+          name: contactData.name,
+          email: contactData.email,
+          message: contactData.message,
+          date: formatDateForSheetDB(),
+          timestamp: new Date().toISOString(),
+          recaptcha_token: recaptchaToken || '',
         })
       });
 

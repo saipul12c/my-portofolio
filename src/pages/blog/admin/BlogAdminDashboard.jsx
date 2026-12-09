@@ -19,6 +19,8 @@ import SettingsTab from './components/tabs/SettingsTab';
 import AuthorsTab from './components/tabs/AuthorsTab';
 import EditorialCalendarTab from './components/tabs/EditorialCalendarTab';
 import MediaLibraryTab from './components/tabs/MediaLibraryTab';
+import AnalyticsTab from './components/tabs/AnalyticsTab';
+import NewsletterTab from './components/tabs/NewsletterTab';
 import PostEditorModal from './components/tabs/PostEditorModal';
 
 import { 
@@ -31,7 +33,10 @@ import {
   togglePostFeatured, 
   getAllComments, 
   deleteAdminComment, 
-  updateCommentStatus, 
+  updateCommentStatus,
+  replyToComment,
+  scanCommentsForSpam,
+  runScheduledAutoPublish,
   getAdminCategories, 
   saveAdminCategories, 
   getOverallBlogStats,
@@ -39,7 +44,7 @@ import {
   bulkUpdatePostStatus,
   bulkUpdatePostCategory
 } from './services/blogAdminService';
-import { getAdminSession, logoutAdmin } from './services/blogAdminAuth';
+import { getAdminSession, logoutAdmin, hasPermission } from './services/blogAdminAuth';
 import SEO from '../../../components/SEO';
 
 export default function BlogAdminDashboard() {
@@ -104,7 +109,34 @@ export default function BlogAdminDashboard() {
       return;
     }
     setAdminSession(session);
-    loadAllData();
+
+    const initDashboard = async () => {
+      try {
+        const publishedDue = await runScheduledAutoPublish();
+        if (publishedDue.length > 0) {
+          showToast('success', `${publishedDue.length} artikel terjadwal otomatis diterbitkan!`);
+        }
+      } catch {
+        // ignore
+      }
+      await loadAllData();
+    };
+
+    initDashboard();
+
+    const schedulerTimer = setInterval(async () => {
+      try {
+        const publishedDue = await runScheduledAutoPublish();
+        if (publishedDue.length > 0) {
+          showToast('success', `${publishedDue.length} artikel terjadwal otomatis diterbitkan!`);
+          await loadAllData();
+        }
+      } catch {
+        // ignore
+      }
+    }, 60000);
+
+    return () => clearInterval(schedulerTimer);
   }, [navigate, loadAllData]);
 
   // Logout handler
@@ -242,6 +274,45 @@ export default function BlogAdminDashboard() {
     }
   };
 
+  const handleReplyComment = async (commentId, postSlug, replyText) => {
+    try {
+      await replyToComment(commentId, postSlug, replyText, adminSession);
+      showToast('success', 'Balasan admin berhasil dipublikasikan!');
+      await loadAllData();
+    } catch (err) {
+      showToast('error', err.message || 'Gagal membalas komentar.');
+    }
+  };
+
+  const handleScanSpam = async () => {
+    try {
+      const { flaggedCount } = await scanCommentsForSpam();
+      showToast(
+        'success',
+        flaggedCount > 0
+          ? `${flaggedCount} komentar terdeteksi sebagai spam.`
+          : 'Pemindaian selesai: tidak ada spam baru ditemukan.'
+      );
+      await loadAllData();
+    } catch {
+      showToast('error', 'Gagal memindai spam komentar.');
+    }
+  };
+
+  const handleRunAutoPublish = async () => {
+    try {
+      const published = await runScheduledAutoPublish();
+      if (published.length > 0) {
+        showToast('success', `${published.length} artikel terjadwal berhasil diterbitkan!`);
+        await loadAllData();
+      } else {
+        showToast('success', 'Belum ada artikel terjadwal yang melewati waktu rilis.');
+      }
+    } catch {
+      showToast('error', 'Gagal menjalankan auto-publish jadwal.');
+    }
+  };
+
   // Categories Actions
   const handleSaveCategories = (newCategories) => {
     saveAdminCategories(newCategories);
@@ -259,6 +330,8 @@ export default function BlogAdminDashboard() {
       case 'comments': return 'Moderasi Komentar & Diskusi';
       case 'categories': return 'Kelola Kategori & Tagar';
       case 'authors': return 'Manajemen Profil Penulis';
+      case 'analytics': return 'Analitik Trafik & Performa Pembaca';
+      case 'newsletter': return 'Newsletter, Subscriber & RSS/Sitemap';
       case 'data': return 'Manajemen Basis Data & Cadangan';
       case 'settings': return 'Pengaturan & Keamanan Akses';
       default: return 'Blog Control Hub';
@@ -344,6 +417,7 @@ export default function BlogAdminDashboard() {
                     posts={posts}
                     onEditPost={handleOpenEditModal}
                     openCreateModal={handleOpenCreateModal}
+                    onRunAutoPublish={handleRunAutoPublish}
                   />
                 )}
 
@@ -356,6 +430,8 @@ export default function BlogAdminDashboard() {
                     comments={comments}
                     onDeleteComment={handleDeleteComment}
                     onUpdateStatus={handleUpdateCommentStatus}
+                    onReplyComment={handleReplyComment}
+                    onScanSpam={handleScanSpam}
                   />
                 )}
 
@@ -374,7 +450,15 @@ export default function BlogAdminDashboard() {
                   />
                 )}
 
-                {activeTab === 'data' && (
+                {activeTab === 'analytics' && (
+                  <AnalyticsTab posts={posts} />
+                )}
+
+                {activeTab === 'newsletter' && (
+                  <NewsletterTab posts={posts} setToast={showToast} />
+                )}
+
+                {activeTab === 'data' && hasPermission(adminSession, 'data') && (
                   <DataManagerTab 
                     posts={posts}
                     stats={stats}
@@ -383,7 +467,7 @@ export default function BlogAdminDashboard() {
                   />
                 )}
 
-                {activeTab === 'settings' && (
+                {activeTab === 'settings' && hasPermission(adminSession, 'settings') && (
                   <SettingsTab 
                     onProfileUpdated={() => {
                       setAdminSession(getAdminSession());

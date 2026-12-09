@@ -239,6 +239,35 @@ BEGIN
 END;
 $$;
 
+-- RPC Publik Komentar Blog (Menyembunyikan kolom email dari akses publik)
+CREATE OR REPLACE FUNCTION public.get_public_blog_comments(target_slug TEXT)
+RETURNS TABLE (
+  id UUID,
+  comment_id TEXT,
+  post_slug TEXT,
+  name TEXT,
+  message TEXT,
+  avatar TEXT,
+  created_at TIMESTAMPTZ
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    c.id,
+    c.comment_id,
+    c.post_slug,
+    c.name,
+    c.message,
+    c.avatar,
+    c.created_at
+  FROM public.blog_comments c
+  WHERE c.post_slug = target_slug
+  ORDER BY c.created_at DESC;
+$$;
+
 -- ==============================================================================
 -- 🔒 ROW LEVEL SECURITY (RLS) & POLICIES
 -- ==============================================================================
@@ -275,10 +304,14 @@ CREATE POLICY "Blog admins can delete blog posts"
   TO authenticated
   USING ((select public.is_blog_admin()));
 
--- Policy Comments: Siapa saja dapat membaca dan mengirim komentar; hanya Admin Blog dapat mengubah/menghapus
+-- Policy Comments: Publik membaca melalui RPC get_public_blog_comments (tanpa kolom email);
+-- SELECT langsung pada tabel dibatasi hanya untuk Admin Blog agar kolom email terlindungi.
 DROP POLICY IF EXISTS "Public can view comments" ON public.blog_comments;
-CREATE POLICY "Public can view comments"
-  ON public.blog_comments FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Blog admins can view raw comments" ON public.blog_comments;
+CREATE POLICY "Blog admins can view raw comments"
+  ON public.blog_comments FOR SELECT
+  TO authenticated
+  USING ((select public.is_blog_admin()));
 
 DROP POLICY IF EXISTS "Public can post comments" ON public.blog_comments;
 CREATE POLICY "Public can post comments"
@@ -384,6 +417,7 @@ GRANT EXECUTE ON FUNCTION public.increment_blog_likes(TEXT) TO anon, authenticat
 GRANT EXECUTE ON FUNCTION public.decrement_blog_likes(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.increment_blog_shares(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.submit_blog_rating(TEXT, TEXT, NUMERIC) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_public_blog_comments(TEXT) TO anon, authenticated;
 
 -- ==============================================================================
 -- 📡 REALTIME CONFIGURATION

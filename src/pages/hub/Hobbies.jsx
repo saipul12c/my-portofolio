@@ -14,6 +14,7 @@ export default function Hobbies() {
     searchQuery,
     setSearchQuery,
     categories,
+    filteredHobbies,
     displayedHobbies,
     totalHobbies,
     filteredCount,
@@ -51,6 +52,7 @@ export default function Hobbies() {
 
         <HobbyGrid
           displayedHobbies={displayedHobbies}
+          filteredHobbies={filteredHobbies}
           totalCount={filteredCount}
           hasMore={hasMore}
           onLoadMore={loadMore}

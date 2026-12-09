@@ -1,10 +1,13 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Calendar, Clock, CheckCircle2, Search, Filter, 
-  Sparkles, Layers, ListFilter, Users, MapPin, ChevronDown, ChevronUp 
+  Sparkles, Layers, ListFilter, Users, MapPin, ChevronDown, ChevronUp,
+  ChevronLeft, ChevronRight
 } from "lucide-react";
 import { kknDailyLogs, kknPhases } from "../data/kknData";
+
+const ITEMS_PER_PAGE = 6;
 
 export default function KKNTimeline() {
   const [viewMode, setViewMode] = useState("daily"); // 'daily' | 'phases'
@@ -12,6 +15,8 @@ export default function KKNTimeline() {
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedDays, setExpandedDays] = useState({});
+  const [currentPage, setCurrentPage] = useState(1);
+  const sectionRef = useRef(null);
 
   // Kategori unik dari log harian
   const categories = useMemo(() => {
@@ -58,6 +63,25 @@ export default function KKNTimeline() {
     });
   }, [selectedWeek, selectedCategory, searchTerm]);
 
+  // Reset halaman ke 1 saat filter atau mode berubah
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedWeek, selectedCategory, searchTerm, viewMode]);
+
+  const totalPages = Math.ceil(filteredDailyLogs.length / ITEMS_PER_PAGE);
+  const paginatedDailyLogs = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+    return filteredDailyLogs.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  }, [filteredDailyLogs, currentPage]);
+
+  const handlePageChange = (page) => {
+    const nextPage = Math.max(1, Math.min(totalPages, page));
+    setCurrentPage(nextPage);
+    if (sectionRef.current) {
+      sectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
   // Toggle expand card
   const toggleExpand = (dayNumber) => {
     setExpandedDays((prev) => ({
@@ -77,7 +101,7 @@ export default function KKNTimeline() {
   };
 
   return (
-    <section id="linimasa" className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
+    <section ref={sectionRef} id="linimasa" className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
       {/* Header Section */}
       <div className="text-center mb-12">
         <span className="text-xs uppercase tracking-widest font-bold text-cyan-400 bg-cyan-500/10 border border-cyan-500/20 px-3.5 py-1 rounded-full inline-block mb-3">
@@ -218,9 +242,23 @@ export default function KKNTimeline() {
           </div>
 
           {/* Result Count Info */}
-          <div className="flex items-center justify-between text-xs text-gray-400 mb-6 px-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 mb-6 px-2">
             <span>
-              Menampilkan <strong className="text-cyan-400">{filteredDailyLogs.length}</strong> dari 32 hari kegiatan
+              {filteredDailyLogs.length > 0 ? (
+                <>
+                  Menampilkan{" "}
+                  <strong className="text-cyan-400">
+                    {(currentPage - 1) * ITEMS_PER_PAGE + 1}-
+                    {Math.min(currentPage * ITEMS_PER_PAGE, filteredDailyLogs.length)}
+                  </strong>{" "}
+                  dari <strong className="text-cyan-400">{filteredDailyLogs.length}</strong> hari kegiatan
+                  {totalPages > 1 && (
+                    <span className="text-gray-500"> (Halaman {currentPage} dari {totalPages})</span>
+                  )}
+                </>
+              ) : (
+                <>Menampilkan <strong className="text-cyan-400">0</strong> hari kegiatan</>
+              )}
             </span>
             {(selectedWeek !== "all" || selectedCategory !== "all" || searchTerm) && (
               <button
@@ -249,7 +287,7 @@ export default function KKNTimeline() {
 
           {/* Daily Cards Grid / List */}
           <div className="space-y-4">
-            {filteredDailyLogs.map((item, index) => {
+            {paginatedDailyLogs.map((item, index) => {
               const isExpanded = expandedDays[item.dayNumber] !== false; // default expanded
 
               return (
@@ -349,6 +387,54 @@ export default function KKNTimeline() {
               );
             })}
           </div>
+
+          {/* Pagination Controls */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-2 sm:gap-3 mt-10 flex-wrap">
+              <button
+                type="button"
+                disabled={currentPage === 1}
+                onClick={() => handlePageChange(currentPage - 1)}
+                className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-gray-300 hover:bg-cyan-500/20 hover:border-cyan-400/40 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+                aria-label="Halaman sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-center">
+                {Array.from({ length: totalPages }, (_, i) => {
+                  const pageNum = i + 1;
+                  const isActive = currentPage === pageNum;
+                  return (
+                    <button
+                      type="button"
+                      key={pageNum}
+                      onClick={() => handlePageChange(pageNum)}
+                      className={`min-w-[36px] sm:min-w-[40px] h-9 sm:h-10 px-3 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer ${
+                        isActive
+                          ? "bg-gradient-to-r from-cyan-500 to-blue-600 border-cyan-400 text-white shadow-lg shadow-cyan-500/25"
+                          : "bg-white/5 border-white/10 text-gray-300 hover:bg-white/10 hover:border-white/30 hover:text-white"
+                      }`}
+                      aria-label={`Halaman ${pageNum}`}
+                      aria-current={isActive ? "page" : undefined}
+                    >
+                      {pageNum}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                disabled={currentPage === totalPages}
+                onClick={() => handlePageChange(currentPage + 1)}
+                className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-gray-300 hover:bg-cyan-500/20 hover:border-cyan-400/40 hover:text-white disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+                aria-label="Halaman berikutnya"
+              >
+                <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         /* ========================================================

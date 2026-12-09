@@ -14,7 +14,8 @@ export const useContacts = () => {
   const abortControllerRef = useRef(null);
   const retryTimeoutRef = useRef(null);
 
-  const SHEETDB_URL = import.meta.env.VITE_SHEETDB_URL;
+  // Mengambil data melalui server-side proxy agar URL SheetDB tetap aman di server.
+  const CONTACTS_ENDPOINT = "/api/contact";
 
   // Parse timestamp dari berbagai format
   const parseTimestamp = (contact) => {
@@ -72,7 +73,7 @@ export const useContacts = () => {
         }
       }
 
-      if (!SHEETDB_URL) {
+      if (!CONTACTS_ENDPOINT) {
         setContacts([]);
         setTotalContacts(0);
         setLoadingContacts(false);
@@ -86,7 +87,7 @@ export const useContacts = () => {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      const res = await fetch(SHEETDB_URL, { signal: controller.signal });
+      const res = await fetch(CONTACTS_ENDPOINT, { signal: controller.signal });
       
       if (!res.ok) {
         throw new Error(`Gagal fetch data: ${res.status}`);
@@ -145,7 +146,7 @@ export const useContacts = () => {
       setLoadingContacts(false);
       setRefreshLoading(false);
     }
-  }, [SHEETDB_URL]);
+  }, [CONTACTS_ENDPOINT]);
 
   useEffect(() => {
     fetchContacts();

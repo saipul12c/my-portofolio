@@ -242,17 +242,28 @@ export const fetchComments = async (postSlug) => {
 
   try {
     if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase
-        .from('blog_comments')
-        .select('*')
-        .eq('post_slug', postSlug)
-        .order('created_at', { ascending: false });
+      let data = null;
+      let error = null;
+
+      // Prioritaskan RPC aman yang tidak mengembalikan kolom email
+      const rpcRes = await supabase.rpc('get_public_blog_comments', { target_slug: postSlug });
+      if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+        data = rpcRes.data;
+      } else {
+        // Fallback jika RPC belum dijalankan di SQL Editor: pilih kolom publik saja (tanpa email)
+        const tableRes = await supabase
+          .from('blog_comments')
+          .select('id, name, message, avatar, created_at')
+          .eq('post_slug', postSlug)
+          .order('created_at', { ascending: false });
+        data = tableRes.data;
+        error = tableRes.error;
+      }
 
       if (!error && Array.isArray(data)) {
         const formatted = data.map(c => ({
           id: c.id,
           name: c.name,
-          email: c.email,
           message: c.message,
           avatar: c.avatar,
           date: c.created_at
