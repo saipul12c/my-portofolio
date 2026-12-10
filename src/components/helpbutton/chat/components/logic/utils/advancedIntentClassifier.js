@@ -6,6 +6,7 @@
 
 import { processNLU, detectSarcasmAndIrony } from './nluProcessing.js';
 import { enhancedEntityRecognition } from './entityRecognition.js';
+import { getUserTrainingExamples } from './helpers.js';
 
 export const INTENT_TYPES = {
   // Simple Intents
@@ -273,6 +274,33 @@ export function classifyIntent(text, conversationContext = {}) {
     }
   }
 
+  // Level 0C: User Training Examples — contoh yang diajarkan pengguna via
+  // panel training dipakai langsung bila sangat mirip dengan input saat ini.
+  try {
+    const training = getUserTrainingExamples();
+    if (Array.isArray(training) && training.length > 0) {
+      const tokenize = (s) => new Set(String(s).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2));
+      const queryTokens = tokenize(normalized);
+      let best = null;
+      for (const ex of training) {
+        const exTokens = tokenize(ex.text || '');
+        if (!exTokens.size || !queryTokens.size) continue;
+        let inter = 0;
+        for (const t of exTokens) if (queryTokens.has(t)) inter++;
+        const union = new Set([...queryTokens, ...exTokens]).size;
+        const score = union ? inter / union : 0;
+        if (!best || score > best.score) best = { score, label: ex.label };
+      }
+      if (best && best.score >= 0.6) {
+        const labelMap = { question: INTENT_TYPES.SIMPLE_FACTUAL, information: INTENT_TYPES.SIMPLE_FACTUAL, statement: INTENT_TYPES.SMALL_TALK };
+        const mapped = Object.values(INTENT_TYPES).includes(best.label) ? best.label : (labelMap[best.label] || INTENT_TYPES.UNKNOWN);
+        if (mapped !== INTENT_TYPES.UNKNOWN) {
+          return { intent: mapped, confidence: 0.8, level: 'user_training', trainedLabel: best.label, matchScore: Math.round(best.score * 100) / 100 };
+        }
+      }
+    }
+  } catch { /* training opsional */ }
+
   // Level 1: Quick Pattern Matching
   const patternResults = matchPatterns(normalized);
   if (patternResults.confidence > 0.85) {
@@ -524,61 +552,3 @@ function combineResults(patternResults, complexityScore, nluAnalysis, contextAna
 /**
  * Get optimal response strategy based on intent
  */
-export function getResponseStrategy(classificationResult) {
-  const { intent } = classificationResult;
-
-  const strategies = {
-    [INTENT_TYPES.GREETING]: {
-      type: 'friendly_response',
-      tone: 'warm',
-      includeContext: false,
-      followUp: true
-    },
-    [INTENT_TYPES.SIMPLE_FACTUAL]: {
-      type: 'direct_answer',
-      tone: 'informative',
-      includeContext: true,
-      followUp: false
-    },
-    [INTENT_TYPES.COMPLEX_REASONING]: {
-      type: 'detailed_explanation',
-      tone: 'analytical',
-      includeContext: true,
-      stepByStep: true,
-      followUp: true
-    },
-    [INTENT_TYPES.HOW_TO]: {
-      type: 'step_by_step_guide',
-      tone: 'instructional',
-      numbered: true,
-      includeExamples: true,
-      followUp: true
-    },
-    [INTENT_TYPES.DEFINITION]: {
-      type: 'definition_with_context',
-      tone: 'educational',
-      includeExamples: true,
-      relatedConcepts: true,
-      followUp: true
-    },
-    [INTENT_TYPES.COMMAND]: {
-      type: 'action_response',
-      tone: 'professional',
-      confirmation: true
-    },
-    [INTENT_TYPES.COMPLAINT]: {
-      type: 'empathetic_response',
-      tone: 'supportive',
-      offerSolution: true,
-      followUp: true
-    },
-    [INTENT_TYPES.UNKNOWN]: {
-      type: 'clarification_request',
-      tone: 'helpful',
-      askForClarification: true,
-      suggestions: true
-    }
-  };
-
-  return strategies[intent] || strategies[INTENT_TYPES.UNKNOWN];
-}

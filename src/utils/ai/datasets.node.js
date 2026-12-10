@@ -1,57 +1,88 @@
 /**
- * Node.js ESM JSON dataset loader for the Universal Knowledge Base.
+ * Node.js JSON dataset loader for the Universal Knowledge Base.
  * Used automatically in Node runtimes (Vite config API middleware, CLI, API server)
- * via package.json subpath imports so Node never needs JSON import attributes.
+ * via package.json subpath imports.
+ *
+ * JSON diimpor dengan atribut ESM (`with { type: 'json' }`) alih-alih
+ * `fs.readFileSync(path.join(__dirname/import.meta.url, ...))`:
+ * - Bundle CJS Netlify menyuntikkan shim `__dirname` yang bertabrakan dengan
+ *   deklarasi lokal ("Identifier '__dirname' has already been declared", 502).
+ * - `import.meta.url` menjadi undefined pada output CJS bundler.
+ * Import JSON di-inline bundler (esbuild/Vite) sehingga bebas format modul.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import projectsData from '../../data/projects.json' with { type: 'json' };
+import softskillsData from '../../data/skills/softskills.json' with { type: 'json' };
+import specializationsData from '../../data/skills/specializations.json' with { type: 'json' };
+import experiencesData from '../../data/pengalaman/experiences.json' with { type: 'json' };
+import docsSectionsData from '../../data/helpbutton/docs/docsSections.json' with { type: 'json' };
+import plannedVersionsData from '../../data/helpbutton/docs/plannedVersions.json' with { type: 'json' };
+import commitmentsData from '../../data/helpbutton/komit/commitments.json' with { type: 'json' };
+import faqsData from '../../data/helpbutton/faq/faqs.json' with { type: 'json' };
+import profileData from '../../data/about/profile.json' with { type: 'json' };
+import cardsData from '../../data/about/cards.json' with { type: 'json' };
+import collaborationsData from '../../data/about/collaborations.json' with { type: 'json' };
+import certificatesData from '../../data/sertif/certificates.json' with { type: 'json' };
+import hobbiesData from '../../data/hub/hobbiesData.json' with { type: 'json' };
+import chatHobbiesData from '../../data/helpbutton/chat/hobbies.json' with { type: 'json' };
+import interestsData from '../../data/about/interests.json' with { type: 'json' };
+import aiBaseData from '../../data/helpbutton/chat/AI-base.json' with { type: 'json' };
+import testimonialsData from '../../data/testimoni/testimonials.json' with { type: 'json' };
+import languagesData from '../../data/bahasa/data.json' with { type: 'json' };
+import educationData from '../../data/pendidikan/data.json' with { type: 'json' };
+import blogsData from '../../data/blog/data.json' with { type: 'json' };
+import photosData from '../../data/foto/photos.json' with { type: 'json' };
+import aiDocData from '../../data/AIDoc/data.json' with { type: 'json' };
+import riwayatData from '../../data/AIDoc/riwayat/riwayat.json' with { type: 'json' };
+import galleryData from '../../data/galleryData.json' with { type: 'json' };
+import galleryAlbumsData from '../../data/gallery/albums.json' with { type: 'json' };
+import galleryImagesData from '../../data/gallery/images.json' with { type: 'json' };
+import galleryShortsData from '../../data/gallery/shorts.json' with { type: 'json' };
+import galleryVideosData from '../../data/gallery/videos.json' with { type: 'json' };
+import streamingVideosData from '../../data/streming/videosData.json' with { type: 'json' };
+import streamingShortsData from '../../data/streming/shortsData.json' with { type: 'json' };
+import comingSoonData from '../../data/comingsoon/data.json' with { type: 'json' };
+import maintenanceData from '../../data/maintenance/maintenanceData.json' with { type: 'json' };
+import qodamData from '../../data/qodam/data.json' with { type: 'json' };
+import zodiacData from '../../data/zodiak/data.json' with { type: 'json' };
+import visiData from '../../data/visi/data.json' with { type: 'json' };
+import streamingUserData from '../../data/streming/userData.json' with { type: 'json' };
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '../../data');
-
-/**
- * Reads and parses a JSON file relative to src/data.
- */
-const loadJson = (relativePath) =>
-  JSON.parse(
-    fs.readFileSync(path.join(DATA_DIR, relativePath), 'utf8').replace(/^\uFEFF/, '')
-  );
-
-export const projectsData = loadJson('projects.json');
-export const softskillsData = loadJson('skills/softskills.json');
-export const specializationsData = loadJson('skills/specializations.json');
-export const experiencesData = loadJson('pengalaman/experiences.json');
-export const docsSectionsData = loadJson('helpbutton/docs/docsSections.json');
-export const plannedVersionsData = loadJson('helpbutton/docs/plannedVersions.json');
-export const commitmentsData = loadJson('helpbutton/komit/commitments.json');
-export const faqsData = loadJson('helpbutton/faq/faqs.json');
-export const profileData = loadJson('about/profile.json');
-export const cardsData = loadJson('about/cards.json');
-export const certificatesData = loadJson('sertif/certificates.json');
-export const collaborationsData = loadJson('about/collaborations.json');
-export const hobbiesData = loadJson('hub/hobbiesData.json');
-export const chatHobbiesData = loadJson('helpbutton/chat/hobbies.json');
-export const interestsData = loadJson('about/interests.json');
-export const aiBaseData = loadJson('helpbutton/chat/AI-base.json');
-export const testimonialsData = loadJson('testimoni/testimonials.json');
-export const languagesData = loadJson('bahasa/data.json');
-export const educationData = loadJson('pendidikan/data.json');
-export const blogsData = loadJson('blog/data.json');
-export const photosData = loadJson('foto/photos.json');
-export const aiDocData = loadJson('AIDoc/data.json');
-export const riwayatData = loadJson('AIDoc/riwayat/riwayat.json');
-export const galleryData = loadJson('galleryData.json');
-export const galleryAlbumsData = loadJson('gallery/albums.json');
-export const galleryImagesData = loadJson('gallery/images.json');
-export const galleryShortsData = loadJson('gallery/shorts.json');
-export const galleryVideosData = loadJson('gallery/videos.json');
-export const streamingVideosData = loadJson('streming/videosData.json');
-export const streamingShortsData = loadJson('streming/shortsData.json');
-export const comingSoonData = loadJson('comingsoon/data.json');
-export const maintenanceData = loadJson('maintenance/maintenanceData.json');
-export const qodamData = loadJson('qodam/data.json');
-export const zodiacData = loadJson('zodiak/data.json');
-export const visiData = loadJson('visi/data.json');
-export const streamingUserData = loadJson('streming/userData.json');
+export {
+  projectsData,
+  softskillsData,
+  specializationsData,
+  experiencesData,
+  docsSectionsData,
+  plannedVersionsData,
+  commitmentsData,
+  faqsData,
+  profileData,
+  cardsData,
+  collaborationsData,
+  certificatesData,
+  hobbiesData,
+  chatHobbiesData,
+  interestsData,
+  aiBaseData,
+  testimonialsData,
+  languagesData,
+  educationData,
+  blogsData,
+  photosData,
+  aiDocData,
+  riwayatData,
+  galleryData,
+  galleryAlbumsData,
+  galleryImagesData,
+  galleryShortsData,
+  galleryVideosData,
+  streamingVideosData,
+  streamingShortsData,
+  comingSoonData,
+  maintenanceData,
+  qodamData,
+  zodiacData,
+  visiData,
+  streamingUserData,
+};

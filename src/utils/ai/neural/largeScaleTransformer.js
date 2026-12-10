@@ -9,7 +9,6 @@ import { calculateCosineSimilarity } from './semanticEmbeddings.js';
 
 let transformerPipeline = null;
 let transformerStatus = 'idle'; // 'idle' | 'loading' | 'ready' | 'unavailable'
-let loadError = null;
 
 // Konfigurasi model default (Super efisien & akurat untuk semantic search portofolio)
 const MODEL_NAME = 'Xenova/all-MiniLM-L6-v2';
@@ -73,7 +72,7 @@ export async function initLargeScaleTransformer(onProgress = null) {
     return true;
   } catch (error) {
     transformerStatus = 'unavailable';
-    loadError = error.message;
+
     console.warn('⚠️ [SaipulAI] Transformer model unavailable, staying on 256-D Self-Attention Engine:', error.message);
     return false;
   }
@@ -84,18 +83,6 @@ export async function initLargeScaleTransformer(onProgress = null) {
  */
 export function isLargeScaleTransformerReady() {
   return transformerStatus === 'ready' && transformerPipeline !== null;
-}
-
-/**
- * Mengambil status saat ini dari Transformer
- */
-export function getTransformerStatus() {
-  return {
-    status: transformerStatus,
-    modelName: MODEL_NAME,
-    dimensions: 384,
-    error: loadError
-  };
 }
 
 /**

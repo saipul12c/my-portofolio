@@ -4,7 +4,7 @@
  */
 
 // Entity database untuk SaipulAI
-export const SAIPUL_AI_ENTITY = {
+const SAIPUL_AI_ENTITY = {
   names: ['saipulai', 'saipul', 'saipul ai', 'saipi', 'ai'],
   aliases: ['aku', 'saya', 'bot', 'assistant', 'chatbot'],
   attributes: {
@@ -36,7 +36,7 @@ export const SAIPUL_AI_ENTITY = {
 };
 
 // Entity types
-export const ENTITY_TYPES = {
+const ENTITY_TYPES = {
   PERSON: 'person',
   LOCATION: 'location',
   DATE: 'date',
@@ -350,52 +350,6 @@ Ingin tahu lebih banyak tentang yang membuat aku?`,
   return null;
 }
 
-/**
- * Format entities untuk display
- */
-export function formatEntitiesForDisplay(entities, options = {}) {
-  const {
-    includeConfidence = false,
-    groupByType = true,
-    maxPerCategory = 5
-  } = options;
-
-  let output = '';
-
-  if (!groupByType) {
-    // Flatten list
-    for (const [key, values] of Object.entries(entities)) {
-      if (Array.isArray(values) && values.length > 0) {
-        const type = key.replace(/_/g, ' ').toUpperCase();
-        const items = values.slice(0, maxPerCategory).map(v => {
-          const confidence = includeConfidence && v.confidence ? ` (${(v.confidence * 100).toFixed(0)}%)` : '';
-          return `- ${v.value}${confidence}`;
-        }).join('\n');
-        output += `${type}:\n${items}\n\n`;
-      }
-    }
-  } else {
-    // Grouped output
-    for (const [key, values] of Object.entries(entities)) {
-      if (Array.isArray(values) && values.length > 0) {
-        const categoryName = key
-          .replace(/_/g, ' ')
-          .split(' ')
-          .map(w => w.charAt(0).toUpperCase() + w.slice(1))
-          .join(' ');
-        
-        output += `**${categoryName}:**\n`;
-        for (const entity of values.slice(0, maxPerCategory)) {
-          const conf = includeConfidence && entity.confidence ? ` (${(entity.confidence * 100).toFixed(0)}%)` : '';
-          output += `- ${entity.value}${conf}\n`;
-        }
-        output += '\n';
-      }
-    }
-  }
-
-  return output.trim();
-}
 
 /**
  * Update user profile dari detected entities

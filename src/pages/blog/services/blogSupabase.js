@@ -7,6 +7,7 @@
  */
 
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
+import { setKnowledgeBaseBlogs } from '../../../utils/ai/kbRuntimeState';
 
 // Dapatkan atau buat Device ID unik per browser untuk like/bookmark/rating anonim
 export const getDeviceId = () => {
@@ -144,6 +145,19 @@ export const fetchAllPosts = async () => {
   } catch (e) {
     console.warn('Error merging local blog posts:', e);
   }
+
+  // Sinkronkan ke runtime Knowledge Base AI agar jawaban blog selalu segar dari CMS,
+  // bukan hanya dari JSON statis bawaan.
+  try {
+    setKnowledgeBaseBlogs(posts.map(p => ({
+      title: p.title,
+      excerpt: p.excerpt || p.description || '',
+      tags: p.tags || [],
+      author: p.author,
+      slug: p.slug,
+      date: p.date
+    })));
+  } catch { /* KB runtime opsional */ }
 
   // Sinkronkan dengan dynamic metrics lokal
   return posts.map(p => {

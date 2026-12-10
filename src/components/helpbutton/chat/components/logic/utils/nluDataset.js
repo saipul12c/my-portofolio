@@ -9,7 +9,7 @@
  * Komponen ini berfokus pada semantic understanding
  */
 
-export const NLUDataset = {
+const NLUDataset = {
   /**
    * INTENT CLASSIFICATION
    * Melatih model untuk memahami maksud pengguna
@@ -565,22 +565,5 @@ export function analyzeNLU(message) {
  * @param {object} nluAnalysis - hasil analisis NLU
  * @returns {string} template response
  */
-export function getSuggestedResponse(nluAnalysis) {
-  const intentData = NLUDataset.intents[nluAnalysis.intent.intent];
-  
-  if (intentData && intentData.responseTemplates) {
-    return intentData.responseTemplates[Math.floor(Math.random() * intentData.responseTemplates.length)];
-  }
-  
-  // Default response berdasarkan sentence type
-  const defaultResponses = {
-    interrogative: 'Pertanyaan bagus! Berikut penjelasannya:',
-    declarative: 'Saya mengerti. Informasi yang berguna!',
-    imperative: 'Tentu, saya siap membantu:',
-    exclamatory: 'Saya juga sangat excited dengan topik ini!'
-  };
-  
-  return defaultResponses[nluAnalysis.sentenceType.sentenceType] || 'Saya mengerti. Bagaimana saya bisa membantu?';
-}
 
 export default NLUDataset;

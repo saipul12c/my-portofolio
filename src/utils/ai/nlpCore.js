@@ -135,55 +135,11 @@ export const extractKeywords = (text = '') => {
   return [...new Set(keywords)];
 };
 
-/**
- * Memetakan sinonim ke istilah kanonik
- * Mendukung frasa multi-kata dan meng-escape karakter regex khusus
- */
-export const mapSynonyms = (text = '') => {
-  if (typeof text !== 'string') return '';
-  let mapped = text.toLowerCase();
-  
-  // Urutkan dari sinonim terpanjang terlebih dahulu agar frasa majemuk (e.g. 'jam terbang') dipetakan lebih awal
-  const sortedSynonyms = Object.keys(SYNONYM_MAP).sort((a, b) => b.length - a.length);
-
-  sortedSynonyms.forEach(syn => {
-    const escaped = syn.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const startBoundary = /^\w/.test(syn) ? '\\b' : '';
-    const endBoundary = /\w$/.test(syn) ? '\\b' : '';
-    const regex = new RegExp(`${startBoundary}${escaped}${endBoundary}`, 'gi');
-    mapped = mapped.replace(regex, SYNONYM_MAP[syn]);
-  });
-  
-  return mapped;
-};
-
-/**
- * Mendeteksi intent dasar dari pertanyaan pengguna
- */
-export const detectIntents = (query = '') => {
-  const q = (query || '').toLowerCase().trim();
-  
-  return {
-    isWho: /\b(siapa|who|pemilik|pembuat|author|penulis|biodata|profil)\b/i.test(q),
-    isWhat: /\b(apa|apakah|what|maksud|arti|definisi|pengertian)\b/i.test(q),
-    isHow: /\b(bagaimana|cara|gimana|how|langkah|tutorial|tips)\b/i.test(q),
-    isWhy: /\b(mengapa|kenapa|why|alasan|sebab)\b/i.test(q),
-    isWhen: /\b(kapan|when|tahun|tanggal|waktu)\b/i.test(q),
-    isRecommendation: /\b(rekomendasi|saran|terbaik|favorit|juara|bagus|paling)\b/i.test(q),
-    isContact: /\b(kontak|hubungi|email|nomor|hire|kerja sama|kolaborasi)\b/i.test(q),
-    isComparison: /\b(banding|beda|vs|versus|atau|mana yang lebih)\b/i.test(q),
-    isGreeting: /\b(halo|hai|hello|hi|pagi|siang|sore|malam|assalamualaikum)\b/i.test(q),
-    isThanks: /\b(terima kasih|makasih|thanks|thank you|syukron)\b/i.test(q)
-  };
-};
-
 export default {
   STOP_WORDS,
   SYNONYM_MAP,
   cleanText,
   tokenize,
-  extractKeywords,
-  mapSynonyms,
-  detectIntents
+  extractKeywords
 };
 

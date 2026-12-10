@@ -6,7 +6,7 @@
 
 import { detectSarcasmAndIrony, analyzeSentiment, detectLanguage } from './nluProcessing.js';
 
-export const GREETING_PATTERNS = {
+const GREETING_PATTERNS = {
   // Greeting/Sapaan Pagi
   morningGreeting: {
     patterns: ['pagi', 'selamat pagi', 'good morning', 'pagi pagi', 'om pagi', 'morning'],
@@ -92,7 +92,7 @@ export const GREETING_PATTERNS = {
 };
 
 // ===== SIMPLE QUESTION PATTERNS =====
-export const SIMPLE_PATTERNS = {
+const SIMPLE_PATTERNS = {
   // "Apa kabar?" / How are you?
   howAreYou: {
     patterns: [
@@ -272,7 +272,9 @@ export const SIMPLE_PATTERNS = {
     patterns: [
       'tidak mengerti', 'tidak paham', 'bingung', 'confused', 'i don\'t understand',
       'kurang jelas', 'tidak jelas', 'jelaskan lagi', 'repeat', 'ulang lagi',
-      'apa maksudnya', 'maksud apa', 'apaan', 'huh', 'what'
+      'apa maksudnya', 'maksud apa', 'apaan', 'huh'
+      // Catatan: kata telanjang 'what' sengaja TIDAK ada di sini — semua pertanyaan
+      // Inggris mengandung "what" dan akan salah terklasifikasi sebagai kebingungan.
     ],
     responses: [
       '😊 Ah, saya mengerti Anda bingung. Biar saya jelaskan dengan lebih sederhana:\n\nBisa Anda katakan bagian mana yang tidak jelas? Saya akan menjelaskan dengan lebih detail.',
@@ -666,41 +668,12 @@ function buildResponse(pattern, patternKey, userProfile = {}, userInput = '', ta
 }
 
 // ===== HELPER FUNCTIONS =====
-
 /**
- * Check if input is casual/simple (bukan technical question)
- * @param {string} input - user input
- * @returns {boolean}
- */
-export function isSimpleInteraction(input) {
-  const technicalPatterns = /calculate|hitung|math|solve|integrate|derivative|code|program|algoritm|data|analysis|file|upload|process/i;
-  return !technicalPatterns.test(input);
-}
-
-/**
- * Get appropriate response tone berdasarkan input
- * @param {string} input - user input
- * @returns {string} - tone type (friendly, formal, casual, etc)
- */
-export function detectResponseTone(input) {
-  if (/please|please please|tolong banget|mohon sekali/.test(input.toLowerCase())) {
-    return 'formal';
-  }
-  if (/haha|hehe|:\)|:D|lol|😄/.test(input)) {
-    return 'casual';
-  }
-  if (/sorry|maaf|pardon|excuse/.test(input.toLowerCase())) {
-    return 'empathetic';
-  }
-  return 'friendly';
-}
-
-/**
- * Extract entity dari simple questions
+ * Extract simple entities (action/target) from a greeting-pattern question.
  * @param {string} input - user input
  * @returns {object} - entities
  */
-export function extractSimpleEntity(input) {
+function extractSimpleEntity(input) {
   const entities = {
     action: null,
     target: null,
@@ -728,3 +701,21 @@ export function extractSimpleEntity(input) {
 
   return entities;
 }
+
+/**
+ * Check if input is casual/simple (bukan technical question)
+ * @param {string} input - user input
+ * @returns {boolean}
+ */
+
+/**
+ * Get appropriate response tone berdasarkan input
+ * @param {string} input - user input
+ * @returns {string} - tone type (friendly, formal, casual, etc)
+ */
+
+/**
+ * Extract entity dari simple questions
+ * @param {string} input - user input
+ * @returns {object} - entities
+ */

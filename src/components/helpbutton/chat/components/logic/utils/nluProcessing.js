@@ -71,7 +71,7 @@ const DIMINISHERS = {
 const SLANG_POSITIVE_MODIFIERS = new Set(['parah', 'gila', 'sadis', 'kacau', 'kebangetan', 'mati', 'ampun']);
 
 // Pola sarkasme dan pembalikan makna tersirat (Pragmatic & Discourse Inversion)
-export const SARCASM_PATTERNS = [
+const SARCASM_PATTERNS = [
   // 1. Pujian diikuti kerusakan/kegagalan temporal/langsung (e.g. "Mantap sekali, baru dipakai sehari sudah rusak")
   {
     type: 'praise_then_defect',
@@ -940,35 +940,25 @@ function generateRecommendations(components) {
  * @param {string} userMessage - pesan dari user
  * @returns {object} comprehensive NLU result
  */
-export function comprehensiveNLU(userMessage) {
-  return processNLU(userMessage, {
-    language: 'id',
-    includeLexical: true,
-    includeCorpus: true,
-    includeNLU: true,
-    threshold: 0.5,
-    detailedAnalysis: true
-  });
-}
 
 /**
  * Quick NLU untuk performa yang lebih cepat
  * @param {string} userMessage - pesan dari user
  * @returns {object} quick NLU result
  */
-export function quickNLU(userMessage) {
+export function quickNLU(userMessage, options = {}) {
   return processNLU(userMessage, {
     language: 'id',
     includeLexical: false,
     includeCorpus: false,
     includeNLU: true,
-    detailedAnalysis: false
+    detailedAnalysis: false,
+    ...options
   });
 }
 
 export default {
   processNLU,
-  comprehensiveNLU,
   quickNLU,
   analyzeSentiment,
   detectSarcasmAndIrony,

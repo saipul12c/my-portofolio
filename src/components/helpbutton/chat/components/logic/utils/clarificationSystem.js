@@ -4,12 +4,12 @@
  * dengan cara yang helpful dan user-friendly
  */
 
-import { INTENT_TYPES } from './advancedIntentClassifier';
+import { INTENT_TYPES } from './advancedIntentClassifier.js';
 
 /**
  * Clarification prompt types
  */
-export const CLARIFICATION_TYPES = {
+const CLARIFICATION_TYPES = {
   AMBIGUOUS_ENTITY: 'ambiguous_entity',
   INCOMPLETE_QUERY: 'incomplete_query',
   MULTIPLE_INTERPRETATIONS: 'multiple_interpretations',
@@ -251,118 +251,12 @@ export function generateSmartFallback(message, confidence) {
 /**
  * Parse user reformulation/clarification
  */
-export function parseUserClarification(userResponse, previousClarification) {
-  const { type, options, interpretations, missingFields } = previousClarification;
-
-  const parsed = {
-    understood: false,
-    selectedOption: null,
-    selectedInterpretation: null,
-    providedInformation: {},
-    confidence: 0
-  };
-
-  // If it was a numbered choice
-  const choiceMatch = userResponse.match(/^(\d+)/);
-  if (choiceMatch) {
-    const choiceNum = parseInt(choiceMatch[1]) - 1;
-
-    if (type === CLARIFICATION_TYPES.AMBIGUOUS_ENTITY && options) {
-      parsed.selectedOption = options[choiceNum];
-      parsed.understood = true;
-      parsed.confidence = 0.95;
-    } else if (type === CLARIFICATION_TYPES.MULTIPLE_INTERPRETATIONS && interpretations) {
-      parsed.selectedInterpretation = interpretations[choiceNum];
-      parsed.understood = true;
-      parsed.confidence = 0.95;
-    }
-  }
-
-  // If provided new information
-  if (missingFields) {
-    for (const field of missingFields) {
-      if (userResponse.includes(field)) {
-        parsed.providedInformation[field] = userResponse;
-      }
-    }
-    if (Object.keys(parsed.providedInformation).length > 0) {
-      parsed.understood = true;
-      parsed.confidence = 0.7;
-    }
-  }
-
-  // If rephrased/elaborated
-  if (!parsed.understood && userResponse.length > 50) {
-    parsed.understood = true;
-    parsed.confidence = 0.65;
-    parsed.elaboration = userResponse;
-  }
-
-  return parsed;
-}
 
 /**
  * Suggest alternative queries kalau user's query tidak match
  */
-export function suggestAlternativeQueries(originalQuery, failureReason = '') {
-  const suggestions = {
-    'no_match': [
-      'Coba: "Jelaskan konsep [topik]"',
-      'Coba: "Bagaimana cara [action]?"',
-      'Coba: "Apa perbedaan antara [A] dan [B]?"',
-      'Coba: "Mana yang lebih baik, [A] atau [B]?"'
-    ],
-    'ambiguous': [
-      'Coba lebih spesifik: "Tentang [topik spesifik]"',
-      'Coba beri konteks: "[konteks] - [pertanyaan]"',
-      'Coba pisahkan: Tanya satu hal per kali'
-    ],
-    'incomplete': [
-      'Tambahkan: "[pertanyaan] - [detail spesifik]?"',
-      'Berikan konteks: "[topik] - [spesifikasi]"',
-      'Upload file jika ada yang relevan'
-    ]
-  };
-
-  return {
-    reason: failureReason,
-    alternatives: suggestions[failureReason] || suggestions.no_match,
-    example: 'Misalnya: "Bagaimana cara train neural network dengan TensorFlow untuk image classification?"'
-  };
-}
 
 /**
  * Check jika response memerlukan confirmation
  */
-export function shouldRequestConfirmation(response, intent) {
-  const confirmationNeeded = [
-    INTENT_TYPES.COMMAND,
-    INTENT_TYPES.REQUEST,
-    'data_deletion',
-    'important_action'
-  ];
 
-  return confirmationNeeded.includes(intent);
-}
-
-/**
- * Generate confirmation prompt
- */
-export function generateConfirmationPrompt(action, details = {}) {
-  const { target, consequence } = details;
-
-  const prompts = {
-    'data_deletion': `Kamu mau delete "${target}"?\n\nKarena: ${consequence}\n\nApa kamu yakin? (ya/tidak) ⚠️`,
-    'important_action': `Confirm action: "${action}"?\n\nDetails: ${consequence}\n\nOkay? (ya/tidak)`,
-    'file_upload': `Upload file "${target}"?\n\nSize: ${consequence}\n\nConfirm? (ya/tidak)`
-  };
-
-  const prompt = prompts[details.type] || `Confirm: ${action}? (ya/tidak)`;
-
-  return {
-    text: prompt,
-    requiresConfirmation: true,
-    action,
-    details
-  };
-}

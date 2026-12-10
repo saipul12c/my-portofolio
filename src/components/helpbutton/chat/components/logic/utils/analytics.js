@@ -5,11 +5,6 @@ export function getRandomItem(arr) {
   return arr[Math.floor(Math.random() * arr.length)];
 }
 
-function choose(arr, fallback) {
-  if (!arr || !Array.isArray(arr) || arr.length === 0) return fallback;
-  return getRandomItem(arr);
-}
-
 function clampConfidence(n) {
   const num = Math.max(0, Math.min(100, Number(n) || 0));
   return Math.round(num * 10) / 10;
@@ -79,7 +74,14 @@ function extractDataFromUploadedFiles(kb = {}) {
       headers.forEach(h => { columnData[h] = []; });
 
       for (let i = 1; i < Math.min(lines.length, 200); i++) {
-        const cells = lines[i].split(/[,;\t]/).map(c => c.trim().replace(/^["']|["']$/g, ''));
+        let cells = lines[i].split(/[,;\t]/).map(c => c.trim().replace(/^["']|["']$/g, ''));
+        // Format Indonesia memakai koma sebagai pemisah desimal (1.250,5).
+        // Jika baris punya sel berlebih dibanding header, gabungkan sel berlebih
+        // ke kolom terakhir agar tidak terpotong menjadi 1.250 saja.
+        if (cells.length > headers.length) {
+          const mergedLast = cells.slice(headers.length - 1).join(',');
+          cells = [...cells.slice(0, headers.length - 1), mergedLast];
+        }
         headers.forEach((h, colIdx) => {
           const val = parseCsvNumericCell(cells[colIdx]);
           if (!isNaN(val) && isFinite(val)) {
@@ -203,15 +205,27 @@ export function generatePrediction(dataType = 'umum', opts = {}, kb = {}) {
   }
 
   // 2. Penolakan jujur untuk data real-time eksternal (cuaca / harga pasar) tanpa input data
+  // Topik disebut eksplisit di judul agar jawaban tetap kontekstual tanpa mengarang angka.
   if (targetType === 'cuaca') {
-    return `🌤️ **Batas Layanan Prakiraan Cuaca**\n\n` +
-      `SaipulAI berjalan **100% lokal (on-device)** tanpa koneksi ke sensor meteorologi atau API cuaca real-time, sehingga saya tidak dapat memprediksi suhu atau hujan secara langsung agar tidak mengarang data.\n\n` +
-      `💡 **Alternatif**: Anda dapat memasukkan deret suhu/curah hujan historis (minimal 3 angka, contoh: \`prediksi tren suhu 28, 29, 31, 30\`) untuk saya hitung proyeksinya dengan regresi linear.`;
+    const locMatch = rawQuery.match(/\bdi\s+([A-Za-z][A-Za-z\s]{1,30}?)(?:\b(?:besok|hari ini|nanti|minggu|pada|untuk)\b|[?.!,]|$)/i);
+    const location = locMatch ? locMatch[1].trim().replace(/\s+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '';
+    return `🌤️ **Batas Layanan Prakiraan Cuaca${location ? ` ${location}` : ''}**\n\n` +
+      `SaipulAI berjalan **100% lokal (on-device)** tanpa koneksi ke sensor meteorologi atau API cuaca real-time, sehingga saya tidak dapat memprediksi Suhu atau hujan secara langsung agar tidak mengarang data.${location ? ` Termasuk untuk lokasi **${location}**.` : ''}\n\n` +
+      `💡 **Alternatif**: Anda dapat memasukkan deret Suhu/curah hujan historis${location ? ` ${location}` : ''} (minimal 3 angka, contoh: \`prediksi tren suhu 28, 29, 31, 30\`) untuk saya hitung proyeksinya dengan regresi linear.`;
   }
 
   if (targetType === 'harga') {
-    return `📊 **Batas Proyeksi Harga & Pasar Real-Time**\n\n` +
-      `SaipulAI tidak terhubung ke feed bursa saham, harga emas, atau kurs valuta real-time.\n\n` +
+    const assetLabel = queryStr.includes('emas')
+      ? 'Emas batangan'
+      : queryStr.includes('saham')
+        ? 'Saham'
+        : (queryStr.includes('crypto') || queryStr.includes('kripto'))
+          ? 'Kripto'
+          : (queryStr.includes('kurs') || queryStr.includes('valuta') || queryStr.includes('dolar') || queryStr.includes('rupiah'))
+            ? 'Kurs valuta'
+            : 'Harga pasar';
+    return `📊 **Batas Proyeksi Harga & Pasar Real-Time: ${assetLabel}**\n\n` +
+      `SaipulAI tidak terhubung ke feed bursa saham, harga emas, atau kurs valuta real-time, sehingga proyeksi tren ${assetLabel} tidak dapat dihitung tanpa data historis dari Anda.\n\n` +
       `💡 **Cara Menggunakan Proyeksi Nyata**:\n` +
       `1. Ketikkan minimal 3 angka historis langsung di chat (misal: \`prediksi harga 100, 105, 112, 118\`).\n` +
       `2. Atau unggah file **CSV/Excel** berisi kolom angka di menu upload, lalu minta saya memproyeksikannya.`;
@@ -225,7 +239,7 @@ export function generatePrediction(dataType = 'umum', opts = {}, kb = {}) {
     ? cleanTopic.charAt(0).toUpperCase() + cleanTopic.slice(1)
     : (targetType === 'penjualan' ? 'Penjualan' : 'Tren Data');
 
-  return `🔮 **Butuh Data Historis untuk Proyeksi: ${topicTitle}**\n\n` +
+  return `🔮 **Analisis Proyeksi — Butuh Data Historis untuk Proyeksi: ${topicTitle}**\n\n` +
     `Agar hasil proyeksi akurat dan tidak bersifat tebakan acak, SaipulAI membutuhkan minimal **3 titik data angka**.\n\n` +
     `• **Contoh cepat**: *"Prediksi penjualan 120, 135, 150, 162"*\n` +
     `• **Atau unggah dokumen**: Upload file **CSV / XLSX** di tombol 📎 untuk dianalisis dengan regresi linear otomatis.`;

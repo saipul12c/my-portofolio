@@ -11,6 +11,7 @@ import ProfileHeader from "./components/ProfileHeader";
 import StatsGrid from "./components/StatsGrid";
 import NavigationTabs from "./components/NavigationTabs";
 import TabContent from "./components/TabContent";
+import FloatingActionButton from "./components/FloatingActionButton";
 
 // Import hooks
 import { useUserData } from "./hooks/useUserData";
@@ -134,6 +135,8 @@ export default function DetailPenggunaPage() {
             />
           </AnimatePresence>
         </div>
+
+        <FloatingActionButton />
       </main>
     </ErrorBoundary>
   );

@@ -368,9 +368,6 @@ export function calculateCosineSimilarity(vecA, vecB) {
   return Math.max(-1.0, Math.min(1.0, sim));
 }
 
-// Alias untuk kompatibilitas fungsi
-export const cosineSimilarity = calculateCosineSimilarity;
-
 /**
  * Pencarian Semantik terhadap kumpulan entitas/dokumen
  * Menggunakan Dense-Sparse Hybrid Fusion (Cosine Similarity + Exact Token Alignment)

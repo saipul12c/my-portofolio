@@ -2,12 +2,16 @@
  * faqIntegration.js
  * Bridge for sharing FAQ data and logic with Live Chat system.
  */
-import { faqsData, commitmentsData } from "#kb-datasets";
+import { faqsData, commitmentsData, softskillsData } from "#kb-datasets";
 import { extractKeywords } from "../../../../../../utils/ai/nlpCore.js";
 
 const faqCache = new Map();
 
 export { extractKeywords };
+
+export function clearFAQCache() {
+  faqCache.clear();
+}
 
 /**
  * Preprocess FAQ data with keywords and categories for efficient matching
@@ -77,6 +81,28 @@ export const preprocessFAQData = () => {
       });
     });
   }
+
+  // Soft skills sebagai entri FAQ (dipakai Bot.jsx halaman FAQ untuk jawaban
+  // skill kaya metadata; jalur chat utama melewatkannya ke handler skills KB).
+  const skillList = Array.isArray(softskillsData) ? softskillsData : (softskillsData?.skills || []);
+  skillList.forEach((skill, index) => {
+    if (!skill?.name) return;
+    const question = skill.name.toLowerCase();
+    const answer = `${skill.description || ''} Level: ${skill.level ?? ''} (${skill.experience ?? ''}%). Tags: ${(skill.tags || []).join(', ')}`.toLowerCase();
+    processed.push({
+      question: `Skill: ${skill.name}`,
+      answer: skill.description || '',
+      id: `skill-${index}`,
+      questionKeywords: extractKeywords(question),
+      answerKeywords: extractKeywords(answer),
+      categories: ['softskill', String(skill.category || '').toLowerCase()].filter(Boolean),
+      questionLength: question.length,
+      answerLength: answer.length,
+      fullText: `${question} ${answer}`,
+      source: 'softskill',
+      metadata: skill
+    });
+  });
 
   faqCache.set('preprocessed', processed);
   return processed;
@@ -168,10 +194,25 @@ export const findBestFAQMatch = (query) => {
   }
 
   // Second pass: advanced scoring
-  const scoredFAQs = processedFAQs.map(item => ({
-    item,
-    score: calculateMatchScore(q, item)
-  })).filter(result => result.score > 45);
+  const FAQ_STOPWORDS = new Set(['apa', 'bagaimana', 'gimana', 'cara', 'kenapa', 'mengapa', 'siapa', 'kapan', 'dimana', 'yang', 'dan', 'adalah', 'itu', 'ini', 'untuk', 'dengan', 'tentang', 'syaiful']);
+  const allWords = q.split(/[^a-z0-9]+/).filter(word => word.length > 2);
+  const contentWords = allWords.filter(word => !FAQ_STOPWORDS.has(word));
+  const scoredFAQs = processedFAQs.map(item => {
+    const matchedWords = contentWords.filter(word =>
+      item.questionKeywords.includes(word) || item.answerKeywords.includes(word)
+    ).length;
+    return { item, score: calculateMatchScore(q, item), matchedWords };
+  }).filter(result => result.score > 45)
+    // Cegah satu kata generik (mis. nama "syaiful") membajak kueri yang jauh lebih
+    // spesifik (mis. "kontak syaiful linkedin instagram"): kata konten (di luar
+    // stopword & nama entitas) wajib mayoritas cocok dengan FAQ.
+    // Kueri 2 kata konten wajib keduanya cocok (mis. "belajar react" tidak boleh
+    // dibajak FAQ yang hanya memuat kata "belajar"); kueri 1 kata dikecualikan.
+    .filter(result => {
+      if (contentWords.length <= 1) return true;
+      if (contentWords.length === 2) return result.matchedWords === 2;
+      return result.matchedWords > contentWords.length / 2;
+    });
 
   if (scoredFAQs.length === 0) return null;
 

@@ -14,6 +14,7 @@ import commitmentsData from "../../../../../data/helpbutton/komit/commitments.js
 
 // AI CORE UTILITIES
 import { recordAITopic, getCrossAgentGreeting } from "../../../../../utils/ai/sessionMemory";
+import { analyzeSentiment } from "../../../../../components/helpbutton/chat/components/logic/utils/nluProcessing";
 
 // ============================================================================
 // KONSTANTA & DATA MASTERPIECE
@@ -349,6 +350,12 @@ const analyzeQueryAdvanced = (text, context, knowledgeGraph) => {
 };
 
 const detectSentiment = (text) => {
+  // Sentimen utama dari engine bersama (nluProcessing); label lokal dipertahankan
+  // karena pool intro UI memakai kategori 'puzzled' untuk nada bingung/bertanya.
+  try {
+    const shared = analyzeSentiment(text);
+    if (shared?.sentiment === 'positive') return 'positive';
+  } catch { /* fallback ke heuristik lokal */ }
   if (/(keren|hebat|wow|suka|mantap|luar|banget|good|nice|top|mantul)/i.test(text)) return 'positive';
   if (/(bingung|pusing|sulit|susah|mana|gimana|cara|maksud|bantu|jelaskan|tidak paham|kurang jelas)/i.test(text)) return 'puzzled';
   return 'neutral';

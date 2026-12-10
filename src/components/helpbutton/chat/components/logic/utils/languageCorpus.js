@@ -11,7 +11,7 @@
  * - Variasi ekspresi yang sama artinya
  */
 
-export const LanguageCorpus = {
+const LanguageCorpus = {
   /**
    * GREETING CORPUS
    * Berbagai cara untuk menyapa dan merespons salam
@@ -233,57 +233,11 @@ export const LanguageCorpus = {
  * @param {string} language - 'id' atau 'en'
  * @returns {array} contoh kalimat
  */
-export function getCorpusExamples(type, language = 'id') {
-  const corpus = LanguageCorpus[type] || [];
-  
-  if (language && language !== 'all') {
-    return corpus.filter(item => item.language === language);
-  }
-  
-  return corpus;
-}
 
 /**
  * Analisis distribusi bahasa dalam corpus
  * @returns {object} statistik corpus
  */
-export function getCorpusStatistics() {
-  const stats = {
-    totalSentences: 0,
-    byLanguage: { id: 0, en: 0 },
-    byType: {},
-    byDomain: {},
-    byLength: { short: 0, medium: 0, long: 0 }
-  };
-  
-  // Count greetings
-  LanguageCorpus.greetings.forEach(item => {
-    stats.totalSentences++;
-    stats.byLanguage[item.language]++;
-    stats.byType[item.type] = (stats.byType[item.type] || 0) + 1;
-    
-    const len = item.text.length;
-    if (len < 20) stats.byLength.short++;
-    else if (len < 50) stats.byLength.medium++;
-    else stats.byLength.long++;
-  });
-  
-  // Count questions
-  LanguageCorpus.questions.forEach(item => {
-    stats.totalSentences++;
-    stats.byLanguage[item.language]++;
-    stats.byDomain[item.domain] = (stats.byDomain[item.domain] || 0) + 1;
-  });
-  
-  // Count statements
-  LanguageCorpus.statements.forEach(item => {
-    stats.totalSentences++;
-    stats.byLanguage[item.language]++;
-    stats.byDomain[item.domain] = (stats.byDomain[item.domain] || 0) + 1;
-  });
-  
-  return stats;
-}
 
 /**
  * Cari kalimat serupa dalam corpus
@@ -326,9 +280,6 @@ export function findSimilarSentences(sentence, threshold = 0.6) {
  * @param {string} patternId - ID dari pattern
  * @returns {object} conversation pattern
  */
-export function getConversationPattern(patternId) {
-  return LanguageCorpus.conversationPatterns.find(p => p.id === patternId) || null;
-}
 
 /**
  * Get semua expression variations untuk sebuah makna
@@ -349,21 +300,6 @@ export function getExpressionVariations(meaning) {
  * @param {string} userMessage - pesan user
  * @returns {object} response configuration
  */
-export function getContextResponse(context, userMessage) {
-  const contextConfig = LanguageCorpus.contextResponses.find(cr => cr.context === context);
-  
-  if (!contextConfig) return null;
-  
-  if (contextConfig.trigger instanceof RegExp) {
-    if (contextConfig.trigger.test(userMessage)) {
-      return contextConfig.response_template;
-    }
-  } else if (userMessage.toLowerCase().includes(contextConfig.trigger.toLowerCase())) {
-    return contextConfig.response;
-  }
-  
-  return null;
-}
 
 /**
  * Analisis sentence dalam corpus

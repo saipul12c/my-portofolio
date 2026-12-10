@@ -3,7 +3,7 @@
  * Maps input types and contexts to appropriate loading animations
  */
 
-export const ANIMATION_MAP = {
+const ANIMATION_MAP = {
   // By input type
   image: 'photo',
   video: 'video',
@@ -70,14 +70,6 @@ export function getAnimationByInput(input = '', inputType = '') {
  * @param {string} context - Context of the request
  * @returns {Object} Animation config with variants
  */
-export function getAnimationConfig(animationType = 'random', context = '') {
-  const variants = getLoadingVariants(context);
-  
-  return {
-    loadingAnimation: animationType,
-    loadingVariants: variants,
-  };
-}
 
 /**
  * Get appropriate loading label variants based on context
@@ -180,10 +172,8 @@ export function getRandomAnimation() {
 }
 
 export default {
-  ANIMATION_MAP,
   ANIMATION_TYPES,
   getAnimationByInput,
-  getAnimationConfig,
   getLoadingVariants,
   getRandomAnimation,
 };

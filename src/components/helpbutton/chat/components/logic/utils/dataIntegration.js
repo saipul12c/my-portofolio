@@ -11,7 +11,7 @@ import { generateComprehensiveAnswer as generateEnhancedAnswer } from './enhance
 /**
  * Load semua data dari JSON files dan parse
  */
-export function loadDataFromKnowledgeBase(knowledgeBase = {}) {
+function loadDataFromKnowledgeBase(knowledgeBase = {}) {
   const data = {
     profile: {},
     cards: [],
@@ -168,7 +168,7 @@ export function loadDataFromKnowledgeBase(knowledgeBase = {}) {
 /**
  * Search across all data sources
  */
-export function searchAcrossDataSources(query, knowledgeBase = {}) {
+function searchAcrossDataSources(query, knowledgeBase = {}) {
   const data = loadDataFromKnowledgeBase(knowledgeBase);
   const normalizedQuery = query.toLowerCase().trim();
   const results = {
@@ -343,7 +343,7 @@ export function searchAcrossDataSources(query, knowledgeBase = {}) {
 /**
  * Get formatted profile information
  */
-export function getProfileInfo(knowledgeBase = {}) {
+function getProfileInfo(knowledgeBase = {}) {
   const data = loadDataFromKnowledgeBase(knowledgeBase);
   const profile = data.profile;
 
@@ -375,7 +375,7 @@ export function getProfileInfo(knowledgeBase = {}) {
 /**
  * Get all skills with formatting
  */
-export function getFormattedSkills(knowledgeBase = {}) {
+function getFormattedSkills(knowledgeBase = {}) {
   const data = loadDataFromKnowledgeBase(knowledgeBase);
   const skills = data.skills;
 
@@ -413,7 +413,7 @@ export function getFormattedSkills(knowledgeBase = {}) {
 /**
  * Get formatted languages & tech stack summary (/bahasa)
  */
-export function getLanguagesSummary(knowledgeBase = {}) {
+function getLanguagesSummary(knowledgeBase = {}) {
   const languages = Array.isArray(knowledgeBase.languages)
     ? knowledgeBase.languages
     : (knowledgeBase.languagesDetail?.all || []);
@@ -448,7 +448,7 @@ export function getLanguagesSummary(knowledgeBase = {}) {
 /**
  * Get certificate summary
  */
-export function getCertificateSummary(knowledgeBase = {}) {
+function getCertificateSummary(knowledgeBase = {}) {
   const data = loadDataFromKnowledgeBase(knowledgeBase);
   const certificates = data.certificates;
 
@@ -471,7 +471,7 @@ export function getCertificateSummary(knowledgeBase = {}) {
 /**
  * Get AI concepts summary
  */
-export function getAIConceptsSummary(knowledgeBase = {}, limit = 5) {
+function getAIConceptsSummary(knowledgeBase = {}, limit = 5) {
   const data = loadDataFromKnowledgeBase(knowledgeBase);
   const aiBase = data.aiBase;
 
@@ -492,7 +492,7 @@ export function getAIConceptsSummary(knowledgeBase = {}, limit = 5) {
 /**
  * Get interests & hobbies
  */
-export function getInterestsInfo(knowledgeBase = {}) {
+function getInterestsInfo(knowledgeBase = {}) {
   const data = loadDataFromKnowledgeBase(knowledgeBase);
   const interests = data.interests;
 
@@ -516,7 +516,7 @@ export function getInterestsInfo(knowledgeBase = {}) {
 /**
  * Get collaborations summary
  */
-export function getCollaborationsSummary(collaborations = []) {
+function getCollaborationsSummary(collaborations = []) {
   if (!collaborations || collaborations.length === 0) {
     return null;
   }
@@ -536,7 +536,7 @@ export function getCollaborationsSummary(collaborations = []) {
 /**
  * Suggest relevant data based on user query
  */
-export function suggestDataBasedOnQuery(query) {
+function suggestDataBasedOnQuery(query) {
   const normalizedQuery = query.toLowerCase().trim();
   const suggestions = {
     showProfile: false,
@@ -753,44 +753,3 @@ export function getDataStatistics(knowledgeBase = {}) {
   };
 }
 
-/**
- * Get Author Profiles Summary
- */
-export function getAuthorProfilesSummary(knowledgeBase = {}) {
-  const data = loadDataFromKnowledgeBase(knowledgeBase);
-  if (!data.authorProfiles || data.authorProfiles.length === 0) return null;
-
-  let output = `✍️ **Daftar Penulis Blog:**\n\n`;
-  for (const auth of data.authorProfiles) {
-    output += `• **${auth.name}**\n  ${auth.bio || ''}\n  *Keahlian: ${auth.expertise || '-'} | Lokasi: ${auth.location || '-'}*\n\n`;
-  }
-  return output;
-}
-
-/**
- * Get Experiences Summary
- */
-export function getExperiencesSummary(knowledgeBase = {}) {
-  const data = loadDataFromKnowledgeBase(knowledgeBase);
-  if (!data.experiences || data.experiences.length === 0) return null;
-
-  let output = `💼 **Riwayat Pengalaman & Karir:**\n\n`;
-  for (const exp of data.experiences) {
-    output += `• **${exp.position || exp.title}** (${exp.company || '-'})\n  Periode: ${exp.period || '-'}\n  ${exp.description || ''}\n\n`;
-  }
-  return output;
-}
-
-/**
- * Get Gallery Summary
- */
-export function getGallerySummary(knowledgeBase = {}) {
-  const data = loadDataFromKnowledgeBase(knowledgeBase);
-  if (!data.gallery || data.gallery.length === 0) return null;
-
-  let output = `🖼️ **Koleksi Galeri & Album:**\n\n`;
-  for (const gal of data.gallery.slice(0, 5)) {
-    output += `• **${gal.title}** (${gal.category || 'Fotografi'})\n  ${gal.desc || ''}\n\n`;
-  }
-  return output;
-}

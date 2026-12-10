@@ -18,7 +18,7 @@ import { analyzeNLU, extractEntities } from './nluDataset.js';
  * KNOWLEDGE STRUCTURE
  * Struktur pengetahuan yang kaya dengan semantic relations
  */
-export const EnhancedKnowledgeBase = {
+const EnhancedKnowledgeBase = {
   /**
    * KNOWLEDGE NODES
    * Setiap konsep adalah sebuah node dengan properties dan relations
@@ -422,15 +422,21 @@ export function findKnowledgeNode(query) {
       score += 1.0;
     }
 
-    // Match pada aliases
-    if (nodeData.aliases.some(alias => normalized.includes(alias) || alias.includes(normalized.split(/\s+/)[0]))) {
+    // Match pada aliases — berbasis kata utuh, bukan substring mentah:
+    // "pakai react yang".includes('ai') === true adalah sumber false-match node AI.
+    const queryWordSet = new Set(normalized.split(/[^a-z0-9]+/).filter(Boolean));
+    const aliasMatched = (nodeData.aliases || []).some(alias => {
+      const aliasWords = alias.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      return aliasWords.length > 0 && aliasWords.every(aw => queryWordSet.has(aw));
+    });
+    if (aliasMatched) {
       score += 0.8;
     }
 
-    // Partial word match
-    const queryWords = normalized.split(/\s+/).filter(w => w.length > 2);
-    const nodeWords = nodeData.name.toLowerCase().split(/\s+/);
-    const commonWords = queryWords.filter(qw => nodeWords.some(nw => nw.includes(qw) || qw.includes(nw)));
+    // Partial word match (hanya kata yang cukup panjang agar tidak substring tak sengaja)
+    const queryWords = normalized.split(/[^a-z0-9]+/).filter(w => w.length > 2);
+    const nodeWords = nodeData.name.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 4);
+    const commonWords = queryWords.filter(qw => qw.length >= 4 && nodeWords.some(nw => nw.includes(qw) || qw.includes(nw)));
     if (commonWords.length > 0) {
       score += 0.5 * (commonWords.length / queryWords.length);
     }
@@ -581,112 +587,15 @@ export function generateComprehensiveAnswer(question, nluResult = null) {
       nodeName: primaryNode.name
     },
     relatedNodes: related.slice(0, 3),
-    confidence: Math.min(0.95, 0.7 + (related.length * 0.1)),
+    // Confidence harus mencerminkan kekuatan match, bukan selalu >=0.7:
+    // match lemah (partial saja) tidak boleh melewati gate 0.6 di pemanggil.
+    confidence: Math.min(0.95, 0.3 + ((primaryNode.matchScore || 0) * 0.5) + (related.length * 0.05)),
     timestamp: new Date().toISOString()
   };
-}
-
-/**
- * Validate dan enrich knowledge dengan semantic checking
- * @param {string} statement - pernyataan yang akan divalidasi
- * @returns {object} validation result
- */
-export function validateKnowledgeStatement(statement) {
-  const entities = extractEntities(statement);
-  const validations = {
-    statement: statement,
-    semanticIntegrity: true,
-    entityValidation: [],
-    relationshipValidation: [],
-    issues: []
-  };
-
-  // Validate setiap entity
-  entities.forEach(entity => {
-    const node = findKnowledgeNode(entity.value);
-    validations.entityValidation.push({
-      entity: entity.value,
-      found: !!node,
-      nodeId: node ? node.id : null
-    });
-
-    if (!node) {
-      validations.semanticIntegrity = false;
-      validations.issues.push(`Entity "${entity.value}" tidak ditemukan dalam knowledge base`);
-    }
-  });
-
-  return validations;
-}
-
-/**
- * Expand knowledge dengan information baru
- * @param {string} newKnowledge - pengetahuan baru yang akan ditambahkan
- * @returns {object} result
- */
-export function expandKnowledgeBase(newKnowledge) {
-  // Parse dan validate new knowledge
-  const validation = validateKnowledgeStatement(newKnowledge);
-
-  if (!validation.semanticIntegrity) {
-    return {
-      success: false,
-      message: 'Knowledge baru mengandung entities yang tidak valid',
-      issues: validation.issues
-    };
-  }
-
-  // Store new knowledge (dalam implementasi real, ini akan disimpan ke database)
-  return {
-    success: true,
-    message: 'Knowledge berhasil ditambahkan',
-    timestamp: new Date().toISOString()
-  };
-}
-
-/**
- * Infer new knowledge dari relationships yang ada
- * @param {string} sourceNodeId - node sumber untuk inferensi
- * @returns {array} inferred knowledge
- */
-export function inferNewKnowledge(sourceNodeId) {
-  const node = EnhancedKnowledgeBase.nodes[sourceNodeId];
-  if (!node) return [];
-
-  const inferences = [];
-  const relationships = EnhancedKnowledgeBase.relationships.filter(
-    r => r.source === sourceNodeId || r.target === sourceNodeId
-  );
-
-  // Simple transitive inference
-  relationships.forEach(rel => {
-    const targetId = rel.source === sourceNodeId ? rel.target : rel.source;
-    const targetRelations = EnhancedKnowledgeBase.relationships.filter(
-      r => (r.source === targetId || r.target === targetId) && 
-          (r.source !== sourceNodeId && r.target !== sourceNodeId)
-    );
-
-    targetRelations.forEach(tRel => {
-      const transitiveTarget = tRel.source === targetId ? tRel.target : tRel.source;
-      inferences.push({
-        source: sourceNodeId,
-        intermediate: targetId,
-        target: transitiveTarget,
-        inference: `${sourceNodeId} → ${targetId} → ${transitiveTarget}`,
-        confidence: rel.weight * tRel.weight
-      });
-    });
-  });
-
-  return inferences;
 }
 
 export default {
-  EnhancedKnowledgeBase,
   findKnowledgeNode,
   getRelatedConcepts,
-  generateComprehensiveAnswer,
-  validateKnowledgeStatement,
-  expandKnowledgeBase,
-  inferNewKnowledge
+  generateComprehensiveAnswer
 };

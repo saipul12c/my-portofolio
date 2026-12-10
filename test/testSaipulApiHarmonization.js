@@ -97,7 +97,7 @@ test('Menghasilkan Proyeksi Tren Pasar (Emas/Saham)', () => {
   const res = generateResponse('prediksi harga emas batangan bulan depan');
   assert.strictEqual(res.intent, 'prediction');
   assert.ok(res.reply.includes('Emas batangan'), 'Harus menyebutkan aset emas');
-  assert.ok(res.reply.includes('Proyeksi Tren'), 'Harus menyajikan proyeksi tren');
+  assert.ok(res.reply.includes('Proyeksi Harga'), 'Harus menyajikan proyeksi harga (dengan batas real-time yang jelas)');
 });
 
 // ==========================================

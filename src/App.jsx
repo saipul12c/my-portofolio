@@ -1,4 +1,5 @@
-import { BrowserRouter as Router, Routes, Route, useLocation, Navigate } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, useLocation, useNavigationType, Navigate } from "react-router-dom";
+import { preloadRoute } from "./routes/routeLoaders";
 import { useEffect, useState, lazy, Suspense } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -127,6 +128,34 @@ import { useRecaptchaVisibility } from './hooks/useRecaptchaVisibility';
 // ✅ NEW: Import RecaptchaProvider
 import { RecaptchaProvider } from './context/RecaptchaContext';
 
+// ✅ Prefetch chunk route tujuan saat intent terdeteksi (hover/focus/touch
+// pada link). Tanpa ini, chunk lazy baru diunduh saat klik — halaman tujuan
+// terasa lama dan membeku di spinner Suspense, terutama kunjungan pertama.
+function RouteIntentPrefetcher() {
+  useEffect(() => {
+    const preloadFromEvent = (event) => {
+      const anchor = event.target?.closest?.("a[href]");
+      if (!anchor) return;
+      const href = anchor.getAttribute("href");
+      if (!href || !href.startsWith("/")) return;
+      try {
+        preloadRoute(new URL(href, window.location.origin).pathname);
+      } catch {
+        // URL tidak valid: abaikan, navigasi normal tetap berjalan.
+      }
+    };
+    document.addEventListener("mouseover", preloadFromEvent, { passive: true });
+    document.addEventListener("focusin", preloadFromEvent);
+    document.addEventListener("touchstart", preloadFromEvent, { passive: true });
+    return () => {
+      document.removeEventListener("mouseover", preloadFromEvent);
+      document.removeEventListener("focusin", preloadFromEvent);
+      document.removeEventListener("touchstart", preloadFromEvent);
+    };
+  }, []);
+  return null;
+}
+
 // ✅ Layout dengan Navbar & Footer (untuk halaman biasa)
 const DefaultLayout = ({ children }) => {
   // useLocation is imported from react-router-dom above
@@ -197,9 +226,21 @@ const PlainLayout = ({ children }) => (
 // ✅ Komponen untuk melacak lokasi halaman dan reCAPTCHA visibility
 function PageTracker() {
   const location = useLocation();
+  const navigationType = useNavigationType();
 
   // Gunakan hook untuk manage reCAPTCHA visibility berdasarkan lokasi
   useRecaptchaVisibility();
+
+  // Reset scroll instan pada navigasi baru (PUSH). Sebelumnya tidak ada
+  // ScrollToTop global: posisi scroll lama dipertahankan (terbuka di tengah
+  // halaman baru) dan halaman yang memakai scroll-to-top `smooth` saat mount
+  // menghabiskan ~1 detik animasi scroll yang terasa seperti lag. Tombol
+  // Back/Forward (POP) tidak diubah agar restorasi scroll browser tetap jalan.
+  useEffect(() => {
+    if (navigationType === "PUSH" && !location.hash) {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    }
+  }, [location.pathname, navigationType, location.hash]);
 
   useEffect(() => {
     if (import.meta && import.meta.env && import.meta.env.DEV) {
@@ -219,7 +260,9 @@ export default function App() {
   // Efek transisi cerdas (Non-blocking Hydration Curtain)
   // Konten utama langsung di-render di DOM agar tidak memblokir crawler/FCP, sementara loader tampil sebagai overlay singkat
   useEffect(() => {
-    const MIN_LOADING_MS = 3000;
+    // Overlay loader menahan interaksi selama tampil: minimum 3 detik
+    // terasa seperti halaman freeze setiap load. 1 detik cukup untuk animasi masuk.
+    const MIN_LOADING_MS = 1000;
     const MAX_LOADING_MS = 6000;
     const startTime = Date.now();
     let timer;
@@ -272,6 +315,7 @@ export default function App() {
                   >
                     {/* Pindahkan usePageTracker ke dalam Router */}
                     <PageTracker />
+                    <RouteIntentPrefetcher />
                     {/* Notifikasi pembaruan versi website */}
                     <UpdateNotification />
                     {/* Notifikasi deteksi Maintenance halaman / layanan secara real-time */}
@@ -282,8 +326,14 @@ export default function App() {
                     </Suspense>
                     <MaintenanceGuard>
                       <Suspense fallback={
-                        <div className="min-h-screen flex items-center justify-center bg-[var(--color-gray-900)]">
-                          <div className="w-10 h-10 border-4 border-cyan-500/30 border-t-cyan-500 rounded-full animate-spin"></div>
+                        <div className="min-h-[60vh] max-w-6xl mx-auto w-full px-6 py-16" aria-busy="true">
+                          <div className="h-10 w-2/3 max-w-md rounded-xl bg-white/10 animate-pulse" />
+                          <div className="mt-6 h-4 w-1/2 max-w-sm rounded bg-white/10 animate-pulse" />
+                          <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                            <div className="h-44 rounded-2xl bg-white/5 animate-pulse" />
+                            <div className="h-44 rounded-2xl bg-white/5 animate-pulse" />
+                            <div className="h-44 rounded-2xl bg-white/5 animate-pulse" />
+                          </div>
                         </div>
                       }>
                         <Routes>

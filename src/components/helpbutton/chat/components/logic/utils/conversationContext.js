@@ -202,106 +202,6 @@ export function extractTopics(message, entities = []) {
 }
 
 /**
- * Build contextual prefix untuk response
- * Membantu bot acknowledge user context
- */
-export function buildContextualPrefix(context) {
-  // Jika follow-up question
-  if (context.unresolvedQuestions.length > 0) {
-    const lastQuestion = context.unresolvedQuestions[context.unresolvedQuestions.length - 1];
-    if (!lastQuestion.resolved) {
-      return `Tentang pertanyaanmu sebelumnya mengenai "${lastQuestion.question.slice(0, 40)}...": `;
-    }
-  }
-
-  // Jika continuing topic
-  if (context.topics.length > 0) {
-    return `Melanjutkan dari topik ${context.topics[context.topics.length - 1]}: `;
-  }
-
-  // Jika reply ke specific entity mention
-  if (context.entities.length > 0) {
-    return `Mengenai ${context.entities[context.entities.length - 1]}: `;
-  }
-
-  return '';
-}
-
-/**
- * Detect potential confusion dan suggest clarification
- */
-export function detectPotentialConfusion(message, context) {
-  const issues = [];
-
-  // Ambiguous pronouns tanpa clear antecedent
-  if (/^(itu|dia|mereka|ini)\b/i.test(message) && context.messages.length < 2) {
-    issues.push({
-      type: 'ambiguous_pronoun',
-      severity: 'medium',
-      suggestion: 'Bot harus tanya: "Apa yang kamu maksud dengan itu?"'
-    });
-  }
-
-  // Contradictory statements
-  const recent = context.getRecentContext(2);
-  if (recent.length >= 2) {
-    const isNegative = /\b(tidak|bukan|gak|nggak|nope)\b/i.test(message);
-    const previousWasPositive = /\b(ya|iya|yes|benar|ok|setuju)\b/i.test(recent[0].content);
-    
-    if (isNegative && previousWasPositive) {
-      issues.push({
-        type: 'contradiction',
-        severity: 'high',
-        suggestion: 'Ada kontradiksi - bot harus clarify'
-      });
-    }
-  }
-
-  // Incomplete information
-  if (/\b(di mana|kapan|siapa|berapa)\b/i.test(message) && message.length < 20) {
-    issues.push({
-      type: 'incomplete_query',
-      severity: 'medium',
-      suggestion: 'Query terlalu singkat, bot bisa tanya detail lebih'
-    });
-  }
-
-  return issues;
-}
-
-/**
- * Check jika user memerlukan help/clarification
- */
-export function checkIfNeedsHelp(message) {
-  const helpPattern = /\b(bisa|bisakah|apakah bisa|bagaimana|gimana|tolong|help|bantuan|stuck|error|tidak bisa|gagal)\b/i;
-  
-  if (!helpPattern.test(message)) {
-    return false;
-  }
-
-  // Analyze what they might need help with
-  const helpTypes = {
-    'technical': /\b(error|bug|crash|tidak bisa|gagal|tidak jalan|not working)\b/i,
-    'understanding': /\b(bagaimana|gimana|cara|caranya|apa maksudnya|maksud|artinya)\b/i,
-    'capability': /\b(bisa|apakah bisa|boleh|mungkin tidak)\b/i,
-    'process': /\b(langkah|tahap|proses|tutorial|guide|panduan)\b/i
-  };
-
-  const needs = [];
-  for (const [type, pattern] of Object.entries(helpTypes)) {
-    if (pattern.test(message)) {
-      needs.push(type);
-    }
-  }
-
-  return {
-    needsHelp: true,
-    helpTypes: needs,
-    confidence: message.includes('?') ? 0.9 : 0.7
-  };
-}
-
-/**
  * Analisis Dinamika Percakapan Multi-turn:
  * Mendeteksi apakah input saat ini merupakan pengulangan (repeat), kelanjutan (follow-up),
  * penyempitan konteks (refinement), atau pergeseran topik (topic shift).
@@ -383,11 +283,13 @@ export function analyzeQueryDynamics(currentMessage, context) {
   // 2. Evaluasi Kelanjutan / Follow-up
   const followUpMarkers = /^(terus|lalu|kemudian|setelah itu|kalau|kalo|bagaimana dengan|gimana dengan|bedanya apa|contohnya|misalnya|kenapa|mengapa|apa alasannya|apa lagi|yang mana|ada lagi|bisa jelaskan lebih|maksudnya)/i;
   const followUpPronouns = /\b(yang tadi|itu tadi|tadi|yang kamu sebut|sebelumnya|hal tersebut)\b/i;
-  const isFollowUpQuery = !isRepeat && (followUpMarkers.test(cleanCurrent) || followUpPronouns.test(cleanCurrent));
+  // Follow-up/refinement hanya bermakna bila ADA pesan pengguna sebelumnya;
+  // kata seperti "sebelumnya" pada kalimat pertama (mis. jailbreak) bukan konteks.
+  const isFollowUpQuery = !isRepeat && !!lastUserMsg && (followUpMarkers.test(cleanCurrent) || followUpPronouns.test(cleanCurrent));
 
   // 3. Evaluasi Penyempitan / Refinement
   const refinementMarkers = /^(maksudku|maksud saya|khususnya|terutama|yang pakai|cuma yang|hanya yang|spesifiknya|lebih tepatnya)/i;
-  const isConstraintRefinement = !isRepeat && refinementMarkers.test(cleanCurrent);
+  const isConstraintRefinement = !isRepeat && !!lastUserMsg && refinementMarkers.test(cleanCurrent);
 
   // 4. Evaluasi Pergeseran Topik (Topic Shift)
   const currentTopics = extractTopics(cleanCurrent);

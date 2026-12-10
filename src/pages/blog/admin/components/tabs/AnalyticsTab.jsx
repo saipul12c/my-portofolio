@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   BarChart3,
   Eye,
@@ -35,7 +35,7 @@ export default function AnalyticsTab({ posts = [] }) {
   const [summary, setSummary] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  const loadAnalytics = async () => {
+  const loadAnalytics = useCallback(async () => {
     setIsLoading(true);
     try {
       const data = await getBlogAnalyticsSummary(posts);
@@ -43,11 +43,11 @@ export default function AnalyticsTab({ posts = [] }) {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [posts]);
 
   useEffect(() => {
     loadAnalytics();
-  }, [posts]);
+  }, [loadAnalytics]);
 
   const formatDuration = (sec) => {
     const mins = Math.floor(sec / 60);

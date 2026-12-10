@@ -14,8 +14,9 @@ const MONTH_IN_MS = 30 * 24 * 60 * 60 * 1000; // 30 hari
 const DEFAULT_INSIGHTS = {
   lastRun: null,
   totalTested: 200,
-  passedCount: 189,
-  accuracyRate: "94.5%",
+  // Belum pernah dievaluasi di perangkat ini — jangan tampilkan angka karangan.
+  passedCount: null,
+  accuracyRate: null,
   strengths: [
     "Pengetahuan Faktual Portofolio & Profil Penulis (100% Akurat)",
     "Pemandu Navigasi Rute Website & Direktori Halaman (96% Presisi)",
@@ -67,7 +68,7 @@ const saveBenchmarkInsights = (data) => {
 /**
  * 🕒 Memeriksa apakah sudah saatnya menjalankan evaluasi bulanan
  */
-export const shouldRunMonthlyBenchmark = () => {
+const shouldRunMonthlyBenchmark = () => {
   if (typeof window === 'undefined') return false;
   try {
     const lastRun = localStorage.getItem(LAST_RUN_KEY);
@@ -85,7 +86,8 @@ export const shouldRunMonthlyBenchmark = () => {
  */
 export const scheduleSilentBenchmarkLearning = (currentKnowledgeBase) => {
   if (typeof window === 'undefined') return;
-  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.PROD) return;
+  // Berjalan juga di production: di-batch via requestIdleCallback dengan
+  // guard perangkat lemah di bawah, dan dataset uji dimuat lazy per evaluasi.
   if (!shouldRunMonthlyBenchmark()) return;
 
   // Proteksi ponsel & perangkat hemat daya: jangan jalankan jika RAM <= 3GB atau mode hemat kuota aktif
@@ -138,7 +140,14 @@ export const scheduleSilentBenchmarkLearning = (currentKnowledgeBase) => {
           } else {
             const res = smartKBQuery(q, kb, { searchDepth: 'quick', threshold: 0.35, maxResults: 1 });
             if (res && res.length > 0) {
-              passed++;
+              // Lolos hanya bila keyword harapan (bila ada) benar-benar muncul —
+              // "ada hasil" saja bukan bukti jawaban benar.
+              const keywords = sit.expectedKeywords || [];
+              if (!keywords.length || keywords.some(k => String(res[0].answer || '').toLowerCase().includes(String(k).toLowerCase()))) {
+                passed++;
+              } else {
+                fallback++;
+              }
             } else {
               fallback++;
             }

@@ -15,8 +15,9 @@ import { readStoredUploadedData } from '../utils/fileProcessor.js';
 import { storageService } from '../utils/storageService';
 import { logResponseQuality, saipulAnalytics } from '../utils/analytics';
 import { isSupabaseConfigured, subscribeOnlinePresence } from '../../../../../../lib/supabaseClient';
-import { recordAITopic } from '../../../../../../utils/ai/sessionMemory';
+import { recordAITopic, getCrossAgentGreeting } from '../../../../../../utils/ai/sessionMemory';
 import { scheduleSilentBenchmarkLearning } from '../../../../../../utils/ai/benchmarkLearner.js';
+import { extractRunnableCodeBlock, runIsolatedJavaScript } from '../../../../../../utils/ai/codeRunner';
 import { streamTextGenerator } from '../utils/streamGenerator.js';
 
 let cachedFallbackKB = null;
@@ -96,6 +97,16 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Model generatif lokal: hanya dimuat bila pengguna mengaktifkan toggle-nya.
+  useEffect(() => {
+    if (!settings?.enableLocalLLM) return;
+    let active = true;
+    import('../../../../../../utils/ai/neural/localGenerative.js')
+      .then((mod) => { if (active) return mod.ensureLocalGenerativeLoaded(); })
+      .catch(() => { /* fallback templat tetap aktif */ });
+    return () => { active = false; };
+  }, [settings?.enableLocalLLM]);
+
   // Track agent presence for live support handover
   useEffect(() => {
     if (!isSupabaseConfigured) return;
@@ -174,6 +185,7 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     }
   }, [settings?.enableAnalytics, settings?.privacyMode]);
   const contextManagerRef = useRef(new ConversationContextManager());
+  const crossAgentGreetingRef = useRef(null);
   const [feedbackStore, setFeedbackStore] = useState(() => {
     try { return storageService.get('saipul_feedback_store', {}); } catch (e) { void e; return {}; }
   });
@@ -710,6 +722,13 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
         }
       } catch { /* ignore */ }
 
+      // Konteks lintas-agent: bila pengguna berpindah dari AI halaman lain
+      // (Blog/Project/Skill) pada giliran pertama, sambungkan secara eksplisit.
+      if (crossAgentGreetingRef.current && (!conversationContext || conversationContext.length === 0)) {
+        replyText = `${crossAgentGreetingRef.current}\n\n${replyText}`;
+      }
+      crossAgentGreetingRef.current = null;
+
       // post-process reply text to improve presentation (clean up formatting, truncate preview)
       const postProcessBotText = (raw) => {
         try {
@@ -731,6 +750,9 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
           // normalize spaces around punctuation
           s = s.replace(/\s+([.,!?;:)])/g, '$1');
           s = s.replace(/([([ ])\s+/g, '$1');
+
+          // Ubah rute halaman dalam backtick (`/projects`) menjadi tautan yang dapat diklik.
+          s = s.replace(/`(\/[a-z][a-z0-9\-/]*)`/g, '[$1]($1)');
 
           // trim long inline code fences or stack traces to keep preview readable
           // Sinkronkan dengan pengaturan maxTokens (1 token ~ 4 karakter)
@@ -831,7 +853,7 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
             const styleA = 'friendly';
             const styleB = 'technical';
             const replyA = getSmartReply(userText, { ...settings, responseStyle: styleA }, conversationContext, kbState, knowledgeStats);
-            const replyB = getSmartReply(userText, { ...settings, responseStyle: styleB, temperature: (settings.temperature || 0.7) + 0.1 }, conversationContext, kbState, knowledgeStats);
+            const replyB = getSmartReply(userText, { ...settings, responseStyle: styleB }, conversationContext, kbState, knowledgeStats);
 
             const textA = typeof replyA === 'string' ? replyA : (replyA && replyA.text) || FRIENDLY_MESSAGES.responseError;
             const textB = typeof replyB === 'string' ? replyB : (replyB && replyB.text) || FRIENDLY_MESSAGES.responseError;
@@ -909,7 +931,25 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
               }
             }
 
-            const targetFullText = replyDisplayText || replyText;
+            // Per enhancements generatif lokal (opt-in): hanya bila jawaban templat
+            // berstatus fallback dan ada konteks retrieval yang cukup kuat.
+            let effectiveReplyText = replyDisplayText || replyText;
+            if (settings?.enableLocalLLM && replyObj?.source?.type === 'fallback') {
+              try {
+                const [{ ensureLocalGenerativeLoaded, generateGroundedAnswer }, { smartKBQuery }] = await Promise.all([
+                  import('../../../../../../utils/ai/neural/localGenerative.js'),
+                  import('../utils/smartKBQuery.js')
+                ]);
+                const passages = smartKBQuery(userText, kbState, { searchDepth: 'standard', threshold: 0.2, maxResults: 3 });
+                const contexts = (passages || []).filter(p => (p.relevanceScore || 0) >= 0.35).map(p => String(p.answer || '').slice(0, 1200));
+                if (contexts.length && await ensureLocalGenerativeLoaded()) {
+                  const generated = await generateGroundedAnswer(userText, contexts);
+                  if (generated) effectiveReplyText = generated;
+                }
+              } catch { /* fallback templat tetap dipakai */ }
+            }
+
+            const targetFullText = effectiveReplyText;
             const botMessageId = `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 
             const botMsg = {
@@ -1038,6 +1078,17 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
             const stored = storageService.get('saipul_chat_reports', []);
             stored.push(enriched);
             storageService.set('saipul_chat_reports', stored);
+            // Kandidat kasus regresi: laporan menjadi antrean lokal untuk ditinjau/ditambahkan ke suite test.
+            try {
+              const candidates = storageService.get('saipul_regression_candidates', []);
+              candidates.push({
+                messageText: String(enriched.messageText || '').slice(0, 200),
+                reason: enriched.reason || null,
+                severity: enriched.severity,
+                timestamp: enriched.timestamp
+              });
+              storageService.set('saipul_regression_candidates', candidates.slice(-50));
+            } catch { /* best-effort */ }
           } else {
             // In privacy mode, do not persist reports with potentially sensitive contact info
             try {
@@ -1103,6 +1154,8 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     const clean = sanitizeInput(textToProcess || '');
     if (!clean || !clean.trim()) return;
 
+    // Tangkap konteks lintas-agent SEBELUM recordAITopic menimpanya dengan agen ini.
+    try { crossAgentGreetingRef.current = getCrossAgentGreeting('SaipulAI'); } catch { crossAgentGreetingRef.current = null; }
     recordAITopic(clean, 'SaipulAI');
 
     // Enforce input rules: reject sensitive personal data in user input (use contextual detector)
@@ -1217,6 +1270,28 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
       }
     } catch (e) {
       console.warn('Clarification detection failed:', e);
+    }
+
+    // Eksekusi latihan kode terisolasi: "jalankan ```js ...```" dieksekusi di
+    // Web Worker dengan timeout & blokir pola berbahaya; bukan jalur jawaban biasa.
+    const runnableCode = extractRunnableCodeBlock(clean);
+    if (runnableCode && /\b(jalankan|run|eksekusi)\b/i.test(clean)) {
+      (async () => {
+        const outcome = await runIsolatedJavaScript(runnableCode);
+        const text = outcome.ok
+          ? `🧪 **Hasil eksekusi:**\n\`\`\`\n${[...(outcome.logs || []), outcome.result && outcome.result !== 'undefined' ? outcome.result : ''].filter(Boolean).join('\n') || '(tidak ada output)'}\n\`\`\``
+          : `🧪 **Eksekusi gagal:** ${outcome.error}${outcome.logs?.length ? `\n\nLog:\n\`\`\`\n${outcome.logs.join('\n')}\n\`\`\`` : ''}`;
+        setMessages(prev => [...prev, {
+          id: `msg_${Date.now()}`,
+          from: 'bot',
+          text,
+          timestamp: new Date().toISOString(),
+          type: 'response',
+          language: 'id',
+          _meta: { source: { type: 'code_runner' }, confidence: outcome.ok ? 1 : 0.5 }
+        }]);
+      })();
+      return;
     }
 
     generateBotReply(userInput, {}, classification);

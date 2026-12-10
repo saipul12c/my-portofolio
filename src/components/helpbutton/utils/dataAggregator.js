@@ -7,4 +7,4 @@ export {
   getKnowledgeStats, 
   findRelatedEntities,
   default 
-} from '../../../utils/ai/knowledgeBase';
+} from '../../../utils/ai/knowledgeBase.js';

@@ -30,6 +30,54 @@
   --color-gray-900: #0f172a;
 }
 
+.dashboard-root.theme-dark {
+  --theme-bg: #020617;
+  --theme-surface: rgba(15, 23, 42, 0.88);
+  --theme-surface-hover: rgba(30, 41, 59, 0.95);
+  --theme-border: rgba(148, 163, 184, 0.18);
+  --theme-text: #f8fafc;
+  --theme-text-muted: rgba(226, 232, 240, 0.64);
+  --theme-accent: #38bdf8;
+}
+
+.dashboard-root.theme-light {
+  --theme-bg: #f1f5f9;
+  --theme-surface: rgba(255, 255, 255, 0.92);
+  --theme-surface-hover: #e2e8f0;
+  --theme-border: rgba(15, 23, 42, 0.14);
+  --theme-text: #0f172a;
+  --theme-text-muted: rgba(15, 23, 42, 0.64);
+  --theme-accent: #0891b2;
+}
+
+.dashboard-root.theme-light [class*="text-white"] {
+  color: var(--theme-text-muted) !important;
+}
+
+.dashboard-root.theme-light [class*="bg-white/"] {
+  background-color: rgba(15, 23, 42, 0.045) !important;
+}
+
+.dashboard-root.theme-light [class*="border-white/"] {
+  border-color: var(--theme-border) !important;
+}
+
+.dashboard-root.theme-light [class*="bg-black/"] {
+  background-color: rgba(15, 23, 42, 0.06) !important;
+}
+
+.dashboard-root.theme-light [class*="text-white"][class*="bg-cyan-500"],
+.dashboard-root.theme-light [class*="text-white"][class*="bg-red-500"],
+.dashboard-root.theme-light [class*="text-white"][class*="bg-green-500"],
+.dashboard-root.theme-light [class*="text-white"][class*="bg-purple-500"] {
+  color: #ffffff !important;
+}
+
+.dashboard-root.theme-light option {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
 html, body {
   overflow-x: hidden;
 }
@@ -89,4 +137,29 @@ input::placeholder {
 
 .animate-shimmer {
   animation: photo-shimmer 1.8s infinite ease-in-out;
+}
+
+/* ===== Scroll Performance =====
+   Situs memakai ratusan backdrop-blur + blur besar; browser harus
+   me-repaint area tersebut setiap frame saat halaman di-scroll.
+   1) Section di luar viewport tidak di-render sama sekali sampai dekat
+      layar (content-visibility), sehingga blur/shadow offscreen tidak
+      ikut di-paint. Section yang berisi elemen sticky dikecualikan
+      karena sticky di dalam konten yang di-skip bisa rusak.
+   2) Radius blur backdrop diperkecil di layar <=1023px (HP/tablet,
+      perangkat yang paling terasa freeze-nya); desktop tidak berubah. */
+main section:not(:has(.sticky)) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 700px;
+}
+
+@media (max-width: 1023px) {
+  .backdrop-blur-md,
+  .backdrop-blur-lg,
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl,
+  .backdrop-blur-3xl {
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
 }

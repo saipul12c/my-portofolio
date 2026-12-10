@@ -412,27 +412,50 @@ export function MaintenanceProvider({ children }) {
     setEmergencyBroadcast(null);
   }, []);
 
+  // Value di-memoize: sebelumnya objek inline baru setiap render provider
+  // (termasuk dari presence-sync yang sering), memicu re-render semua
+  // consumer global (MaintenanceGuard, LaunchGuard, HelpButton, dll.)
+  // di tengah perpindahan halaman.
+  const contextValue = useMemo(
+    () => ({
+      config,
+      scheduleState,
+      nowMs,
+      liveChatMaintenance,
+      loading,
+      syncSource,
+      realtimeStatus,
+      lastSyncedAt,
+      refreshMaintenance,
+      isPreviewMode,
+      setPreviewMode: setIsPreviewMode,
+      bypassTokenInfo,
+      clearBypassToken,
+      liveVisitors,
+      emergencyBroadcast,
+      dismissEmergencyBroadcast,
+    }),
+    [
+      config,
+      scheduleState,
+      nowMs,
+      liveChatMaintenance,
+      loading,
+      syncSource,
+      realtimeStatus,
+      lastSyncedAt,
+      refreshMaintenance,
+      isPreviewMode,
+      bypassTokenInfo,
+      clearBypassToken,
+      liveVisitors,
+      emergencyBroadcast,
+      dismissEmergencyBroadcast,
+    ]
+  );
+
   return (
-    <MaintenanceContext.Provider
-      value={{
-        config,
-        scheduleState,
-        nowMs,
-        liveChatMaintenance,
-        loading,
-        syncSource,
-        realtimeStatus,
-        lastSyncedAt,
-        refreshMaintenance,
-        isPreviewMode,
-        setPreviewMode: setIsPreviewMode,
-        bypassTokenInfo,
-        clearBypassToken,
-        liveVisitors,
-        emergencyBroadcast,
-        dismissEmergencyBroadcast,
-      }}
-    >
+    <MaintenanceContext.Provider value={contextValue}>
       {children}
     </MaintenanceContext.Provider>
   );

@@ -13,7 +13,7 @@ const isBrowser = () => typeof window !== 'undefined' && typeof window.sessionSt
 /**
  * Mengambil memori sesi saat ini
  */
-export const getSessionMemory = () => {
+const getSessionMemory = () => {
   if (!isBrowser()) {
     return { lastTopic: null, lastAgent: null, recentTopics: [], visitCount: 0 };
   }

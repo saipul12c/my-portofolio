@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Shield, Trash2, Download, HardDrive, UploadCloud } from "lucide-react";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { storageService } from "../../logic/utils/storageService";
+import { clearSessionMemory } from "../../../../../../utils/ai/sessionMemory";
 
 export function PrivacySettings({ 
   settings, 
@@ -20,15 +21,28 @@ export function PrivacySettings({
   const fileInputRef = useRef(null);
 
   const handleClearChatHistory = () => {
-    if (typeof window !== "undefined" && window.confirm("Apakah Anda yakin ingin menghapus semua riwayat percakapan? Tindakan ini akan mengembalikan chat ke kondisi awal.")) {
+    if (typeof window !== "undefined" && window.confirm("Hapus SEMUA data AI lokal (riwayat chat, profil yang diingat AI, telemetri analitik, contoh pelatihan, laporan, dan memori sesi)? Dokumen unggahan tidak ikut terhapus (ada tombol tersendiri). Tindakan ini tidak dapat dibatalkan.")) {
       try {
-        storageService.remove("saipul_chat_history");
+        [
+          "saipul_chat_history",
+          "saipul_profile",
+          "saipul_analytics_events",
+          "saipul_response_metrics",
+          "saipul_input_training_v1",
+          "saipul_feedback_store",
+          "saipul_benchmark_insights_v1",
+          "saipul_benchmark_last_run",
+          "saipul_moderation_flags",
+          "saipul_rate",
+          "saipul_regression_candidates"
+        ].forEach(key => storageService.remove(key));
+        try { clearSessionMemory(); } catch { /* session storage opsional */ }
         window.dispatchEvent(new Event("storage"));
         window.dispatchEvent(new CustomEvent("saipul_chat_cleared"));
-        alert("Riwayat chat berhasil dibersihkan!");
+        alert("Semua data AI lokal berhasil dibersihkan!");
       } catch (e) {
         console.error("Error clearing chat history:", e);
-        alert("Gagal menghapus riwayat chat.");
+        alert("Gagal menghapus data AI lokal.");
       }
     }
   };
@@ -55,7 +69,7 @@ export function PrivacySettings({
         </div>
 
         <p className="text-xs text-[var(--saipul-text-muted)]">
-          Unggah dokumen catatan (`.txt`, `.md`, `.csv`, `.json`) untuk dibaca & diindeks isinya. Format biner (`.pdf`, Office, gambar) dicatat sebagai referensi berkas.
+          Unggah dokumen (`.txt`, `.md`, `.csv`, `.json`, `.pdf`, `.docx`, `.xlsx`) untuk dibaca & diindeks isinya. Gambar hanya dicatat metadata (isi piksel belum dianalisis).
         </p>
 
         {/* Input File Tersembunyi */}
@@ -243,7 +257,7 @@ export function PrivacySettings({
             className="px-3 py-2.5 rounded-lg border border-red-500/30 bg-red-500/10 hover:bg-red-500/20 text-red-400 flex items-center justify-center gap-2 text-xs font-medium transition-all active:scale-95"
           >
             <Trash2 size={14} />
-            Hapus Riwayat Chat
+            Hapus Semua Data AI Lokal
           </button>
         </div>
       </div>

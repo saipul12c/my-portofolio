@@ -1,9 +1,10 @@
-import { createRequire } from 'node:module';
 import { createClient } from '@supabase/supabase-js';
-
-const require = createRequire(import.meta.url);
-const projectsRaw = require('../src/data/projects.json');
-const localBlogRaw = require('../src/data/blog/data.json');
+// JSON import atribut ESM (bukan createRequire(import.meta.url)):
+// di bundle CJS Netlify `import.meta.url` menjadi undefined dan
+// createRequire melempar TypeError (502 di /.netlify/functions/sitemap).
+// Import JSON di-inline oleh bundler sehingga bebas format modul.
+import projectsRaw from '../src/data/projects.json' with { type: 'json' };
+import localBlogRaw from '../src/data/blog/data.json' with { type: 'json' };
 
 export const SITE_URL = 'https://syaiful-mukmin.netlify.app';
 const TIMEZONE = 'Asia/Jakarta';

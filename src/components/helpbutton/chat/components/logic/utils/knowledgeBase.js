@@ -76,7 +76,7 @@ export function getKnowledgeResponse(userInput, safeKnowledgeBase, settings) {
             score: bestMatch.relevanceScore,
             category: bestMatch.category || null
           },
-          confidence: Math.min(0.99, bestMatch.relevanceScore + 0.1),
+          confidence: Math.min(0.99, (bestMatch.calibratedConfidence ?? bestMatch.relevanceScore) + 0.1),
           actionChips
         };
       }
@@ -169,8 +169,13 @@ export function getKnowledgeResponse(userInput, safeKnowledgeBase, settings) {
         typeof safeKnowledgeBase.profile === 'object' &&
         safeKnowledgeBase.profile.name) {
       
-      const profileKeywords = ['syaiful', 'profil', 'tentang', 'about', 'siapa'];
-      if (profileKeywords.some(keyword => input.includes(keyword))) {
+      // 'siapa'/'tentang' telanjang terlalu generik (semua pertanyaan "siapa X" akan
+      // terjawab profil) — wajib ada penanda profil yang spesifik.
+      const profileKeywords = ['syaiful', 'profil', 'profile', 'biografi', 'biodata'];
+      const hasProfileIntent = profileKeywords.some(keyword => input.includes(keyword))
+        || /\bsiapa\b[^?.]{0,30}\b(mukmin|pembuat|penulis|author)\b/.test(input)
+        || input.includes('tentang syaiful');
+      if (hasProfileIntent) {
         const profileName = String(safeKnowledgeBase.profile.name);
         const profileDesc = String(safeKnowledgeBase.profile.description || 'Profile tidak tersedia');
         

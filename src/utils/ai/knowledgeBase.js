@@ -98,7 +98,7 @@ export const portalPlatforms = [
 ];
 
 // Direktori Lengkap Seluruh Halaman Website untuk Pemandu Navigasi AI
-export const sitePagesDirectory = [
+const sitePagesDirectory = [
   { path: "/", title: "Beranda Utama", category: "Utama", desc: "Halaman muka portofolio dengan pengenalan interaktif, proyek unggulan, dan statistik utama." },
   { path: "/about", title: "Tentang Saya (About)", category: "Profil", desc: "Profil biografi lengkap, kartu keahlian, filosofi, minat, dan identitas profesional." },
   { path: "/cv-saya", title: "CV Digital Interaktif", category: "Karir", desc: "Curriculum Vitae interaktif mencakup ringkasan profesional, keahlian teknis, dan riwayat pekerjaan." },
@@ -131,7 +131,7 @@ export const sitePagesDirectory = [
   { path: "/contact", title: "Hubungi Penulis / Admin", category: "Kontak", desc: "Formulir interaktif untuk mengirimkan pesan, tawaran kolaborasi, atau feedback." }
 ];
 
-export const getDynamicMaintenanceData = () => {
+const getDynamicMaintenanceData = () => {
   const base = maintenanceData || {};
   const runtimeMaintenanceStatus = getMaintenanceStatusSnapshot();
   if (!runtimeMaintenanceStatus) return base;
@@ -141,7 +141,7 @@ export const getDynamicMaintenanceData = () => {
   };
 };
 
-export const getDiscussionRoomData = () => {
+const getDiscussionRoomData = () => {
   const runtimeDiscussionMessages = getRuntimeDiscussionMessages();
   if (runtimeDiscussionMessages.length > 0) return runtimeDiscussionMessages;
   try {

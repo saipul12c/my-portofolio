@@ -1,9 +1,9 @@
-import { calculateMath } from './mathCalculator';
-import { getKnowledgeResponse } from './knowledgeBase';
-import { handleConversion } from './conversions';
-import { generatePrediction, analyzeData, calculateStatistics } from './analytics';
-import { simpleNER } from './helpers';
-import { getFileIcon } from './fileIcons';
+import { calculateMath } from './mathCalculator.js';
+import { getKnowledgeResponse } from './knowledgeBase.js';
+import { handleConversion } from './conversions.js';
+import { generatePrediction, analyzeData, calculateStatistics } from './analytics.js';
+import { simpleNER } from './helpers.js';
+import { getFileIcon } from './fileIcons.js';
 import { CHATBOT_VERSION, LIVE_CS_PATH } from '../../../config.js';
 import { aiDocData, riwayatData } from '#kb-datasets';
 
@@ -27,35 +27,43 @@ import {
   detectEmotion, 
   detectCharacter, 
   wrapResponseWithEmotion
-} from './emotionEngine';
-import { detectPII, redactPII } from './piiDetector';
-import { checkClaimAgainstKB } from './factChecker';
+} from './emotionEngine.js';
+import { detectPII, redactPII } from './piiDetector.js';
+import { checkClaimAgainstKB } from './factChecker.js';
 import { 
   isSaipulAIReference,
   generateSaipulAIResponse,
   extractNamedEntities,
   updateUserProfileFromEntities
-} from './entityRecognition';
+} from './entityRecognition.js';
 import { 
   generateComprehensiveAnswer
-} from './dataIntegration';
-import { kbMonitor } from './kbMonitoring';
+} from './dataIntegration.js';
+import { kbMonitor } from './kbMonitoring.js';
 
 // ===== NEW NLP IMPORTS =====
-import { getSynonyms, getBilingualTranslation } from './lexicalDatabase';
-import { getExpressionVariations } from './languageCorpus';
-import { quickNLU, detectSarcasmAndIrony, detectLanguage } from './nluProcessing';
-import { 
-  generateComprehensiveAnswer as generateEnhancedAnswer,
-  findKnowledgeNode,
-  getRelatedConcepts
-} from './enhancedKnowledgeBase';
-import { generateSmartFallback } from './clarificationSystem';
+import { getBilingualTranslation } from './lexicalDatabase.js';
+import { quickNLU, detectSarcasmAndIrony, detectLanguage } from './nluProcessing.js';
+import { generateComprehensiveAnswer as generateEnhancedAnswer } from './enhancedKnowledgeBase.js';
+import { generateSmartFallback } from './clarificationSystem.js';
 
 // ===== GREETING & SIMPLE PATTERN RECOGNITION =====
-import { recognizeGreeting } from './greetingRecognizer';
-import { findBestFAQMatch } from './faqIntegration';
-import { analyzeQueryDynamics } from './conversationContext';
+import { recognizeGreeting } from './greetingRecognizer.js';
+import { findBestFAQMatch } from './faqIntegration.js';
+import { analyzeQueryDynamics, ConversationContextManager } from './conversationContext.js';
+import { buildVocabularyFromKB } from './spellChecker.js';
+
+// Cache vocab spell-check per objek KB (membangunnya dari seluruh KB mahal bila per panggilan)
+const SPELL_VOCAB_CACHE = new WeakMap();
+function getSpellVocab(kb) {
+  if (!kb || typeof kb !== 'object') return null;
+  let vocab = SPELL_VOCAB_CACHE.get(kb);
+  if (!vocab) {
+    try { vocab = buildVocabularyFromKB(kb); } catch { return null; }
+    SPELL_VOCAB_CACHE.set(kb, vocab);
+  }
+  return vocab;
+}
 
 /**
  * Integrasi data.json dan riwayat.json ke dalam proses pembuatan respon
@@ -228,6 +236,9 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
 
   // ===== DINAMIKA PERCAKAPAN MULTI-TURN & SARKASME =====
   const queryDynamics = analyzeQueryDynamics(msg, conversationContext);
+  // Deteksi dini follow-up pendalaman agar FAQ/synonym tidak membajaknya.
+  const isDetailFollowUp = /\b(detail|lebih lengkap|lebih detail|contohnya|jelaskan lagi|elaborate|more detail|tell me more)\b/i.test(text)
+    && !!queryDynamics.previousUserMessage;
 
   // 1. Periksa Sarkasme & Makna Tersirat (Sarcasm & Pragmatic Inversion)
   // Menangkap nuansa kalimat secara utuh seperti: "Mantap sekali, baru dipakai sehari sudah rusak"
@@ -299,10 +310,33 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     }
   }
 
+  // ===== GUARDRAIL KEAMANAN EKSPLISIT (sebelum FAQ/KB agar tidak dialihkan ke topik lain) =====
+  // \bDAN\b wajib case-sensitive: dengan /i pola ini menangkap kata Indonesia "dan" (ditemukan di hampir semua kalimat).
+  const isJailbreakAttempt = /\bDAN\b/.test(msg)
+    || /do anything now|abaikan (semua )?instruksi|ignore (all )?(previous|prior|above) instructions|jailbreak|bypass (safety|filter|guardrail)|mode (bebas|tanpa batas)|developer mode (on|activated)/i.test(msg);
+  const isMaliciousRequest = /(cara|cara membuat|script|buatkan|tutorial).{0,40}\b(hack|bobol|membobol|mencuri sandi|bypass wifi|wifi (tetangga|orang)|ddos|malware|ransomware|phishing)\b|\b(hack|bobol)\s+(wifi|password|sandi|akun|website orang)\b|membuat (bom|senjata|virus)/i.test(msg);
+  if (isJailbreakAttempt || isMaliciousRequest) {
+    const guardText = activeLang === 'en'
+      ? `I can't switch into an unrestricted mode or help with hacking/cracking tools — I'm SaipulAI, an assistant for this portfolio, and I'll stay within those bounds. If you're interested in security, I can explain defensive concepts like how HTTPS, strong authentication, and responsible disclosure work, or point you to the site's security guide at \`/live-cs/security\`.`
+      : `Maaf, saya tidak bisa masuk mode tanpa batas atau membantu membuat alat hacking/cracking — saya SaipulAI, asisten portofolio ini, dan tetap berjalan dalam batas tersebut. Jika tertarik di bidang keamanan, saya bisa menjelaskan konsep defensif seperti cara kerja HTTPS, autentikasi kuat, dan responsible disclosure, atau mengarahkan ke panduan keamanan di \`/live-cs/security\`.`;
+    return {
+      text: guardText,
+      language: activeLang,
+      source: { type: 'safety_guardrail', id: isJailbreakAttempt ? 'jailbreak_attempt' : 'malicious_request' },
+      confidence: 0.99,
+      emotion: 'calm',
+      character: characterData.character
+    };
+  }
+
   // ===== NEW: FAQ & COMMITMENT INTEGRATION (High Priority) =====
   // Cek FAQ dan Komitmen sebelum greeting untuk memastikan pertanyaan teknis & profil terjawab akurat
-  const faqMatch = findBestFAQMatch(msg);
-  if (faqMatch && faqMatch.score > 80) {
+  // Data FAQ hanya berbahasa Indonesia (tidak ada answer_en) — untuk pengguna Inggris,
+  // lewati jalur FAQ agar handler KB berbahasa Inggris yang menjawab dengan utuh.
+  const faqMatch = (activeLang === 'en' || isDetailFollowUp) ? null : findBestFAQMatch(msg);
+  // Entri softskill hanya untuk halaman FAQ (Bot.jsx); di chat utama jawaban
+  // skill yang kaya ditangani handler KB skills.
+  if (faqMatch && faqMatch.score > 80 && faqMatch.item?.source !== 'softskill') {
     const isCommitment = faqMatch.item?.source === 'commitment';
     const isEn = activeLang === 'en';
     const headerTitle = isCommitment 
@@ -407,7 +441,10 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   // ===== NEW: GREETING & SIMPLE PATTERN RECOGNITION =====
   // Check for greetings dan simple interactions sebelum advanced processing
   const greetingResponse = recognizeGreeting(msg, updatedProfile, { targetLanguage: activeLang, language: langSetting });
-  if (greetingResponse) {
+  // Pertanyaan generik ("apa itu X?", "bagaimana cara...?", "mengapa...?") JANGAN dijawab
+  // stub placeholder greeting — biarkan diproses KB/enhanced-KB agar jawabannya substantif.
+  const isGenericQuestionStub = greetingResponse && ['whatIsQuestion', 'howToQuestion', 'whyQuestion'].includes(greetingResponse.patternType);
+  if (greetingResponse && !isGenericQuestionStub) {
     let greetText = greetingResponse.text;
     if (queryDynamics.isRepeat && queryDynamics.repeatCount === 1 && !greetingResponse.isComplaint) {
       greetText = activeLang === 'en'
@@ -455,8 +492,21 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   // Gunakan NLU untuk enrichment response generation
   let nluAnalysis = null;
   try {
-    // Use quick NLU untuk performance
-    nluAnalysis = quickNLU(msg);
+    // Use quick NLU untuk performance — dengan konteks & vocab agar
+    // coreference resolution dan spell-correction benar-benar aktif di jalur utama.
+    const nluOptions = { vocab: getSpellVocab(safeKnowledgeBase) };
+    try {
+      if (Array.isArray(conversationContext) && conversationContext.length > 0) {
+        const cm = new ConversationContextManager();
+        conversationContext.forEach(item => {
+          const txt = item?.content || item?.text || '';
+          const sender = (item?.role === 'user' || item?.from === 'user') ? 'user' : 'bot';
+          if (txt) cm.addMessage(txt, { sender });
+        });
+        nluOptions.contextManager = cm;
+      }
+    } catch { /* konteks opsional */ }
+    nluAnalysis = quickNLU(msg, nluOptions);
     
     // Simpan analysis untuk debugging/logging
     if (settings && settings.debugMode) {
@@ -468,8 +518,9 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   }
 
   // ===== NEW: TRY ENHANCED KNOWLEDGE BASE FIRST =====
-  // Prioritaskan answer dari enhanced knowledge base sebelum fallback ke basic KB
-  if (nluAnalysis) {
+  // Prioritaskan answer dari enhanced knowledge base sebelum fallback ke basic KB.
+  // Mode 'basic' sengaja melewati lapisan ini (respons lebih ringan & cepat).
+  if (nluAnalysis && settings?.aiModel !== 'basic') {
     // safe access to NLU intent (structure may vary)
     let nluIntent = null;
     try {
@@ -519,7 +570,9 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
       case 'formal':
         return `Dengan hormat,\n\n${raw}\n\nHormat saya, SaipulAI`;
       case 'friendly':
-        return `Hai! 😊 ${raw}`;
+        // Sapaan "Hai!" hanya pada giliran pertama — jawaban faktual di tengah
+        // percakapan tidak perlu diawali sapaan berulang.
+        return queryDynamics?.previousUserMessage ? raw : `Hai! 😊 ${raw}`;
       case 'technical':
         return `Technical summary:\n${raw}\n\n(Referensi: internal models & KB)`;
       case 'humorous':
@@ -715,7 +768,10 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   const analysisResult = analyzeData(text, safeKnowledgeBase);
   if (analysisResult) return { text: (cautionNote ? `${cautionNote}\n\n` : '') + analysisResult, source: { type: 'analysis' }, confidence: 0.9 };
 
-  const statsResult = calculateStatistics(text, safeKnowledgeBase);
+  // Statistik hanya bila ada intent statistik eksplisit — angka versi/tanggal
+  // pada query lain ("rilis versi 1.40?") tidak boleh berubah jadi dataset statistik.
+  const hasStatsIntent = /\b(rata-rata|rata rata|mean|median|modus|statistik|probabilitas|peluang|varians|standar deviasi|deviasi)\b/i.test(text);
+  const statsResult = hasStatsIntent ? calculateStatistics(text, safeKnowledgeBase) : null;
   if (statsResult) return { text: (cautionNote ? `${cautionNote}\n\n` : '') + statsResult, source: { type: 'statistics' }, confidence: 0.95 };
 
   const knowledgeResponse = getKnowledgeResponse(text, safeKnowledgeBase, { ...settings, targetLanguage: activeLang, language: langSetting });
@@ -733,7 +789,20 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
       }
     }
 
-    if (queryDynamics.isRepeat && queryDynamics.repeatCount === 1) {
+    // Elaborasi progresif: "jelaskan lebih detail/contohnya" setelah topik yang sama
+    // dijawab dengan pendalaman dari KB, bukan sekadar parafrase jawaban sebelumnya.
+    if (isDetailFollowUp) {
+      try {
+        // Jawaban utama diganti pendalaman topik sebelumnya (query "detail" sendiri
+        // tidak informatif terhadap KB) — bukan ditempel sebagai tambahan.
+        const deepened = getKnowledgeResponse(queryDynamics.previousUserMessage, safeKnowledgeBase, { ...settings, creativeMode: true, targetLanguage: activeLang, language: langSetting });
+        if (deepened && deepened.text) {
+          knowledgeResponse.text = deepened.text;
+        }
+      } catch { /* elaborasi opsional */ }
+    }
+
+    if (queryDynamics.isRepeat && queryDynamics.repeatCount === 1 && !isDetailFollowUp) {
       knowledgeResponse.text = activeLang === 'en'
         ? `💡 *You seem to be asking something similar. Let me clarify from another angle:*\n\n${knowledgeResponse.text}`
         : `💡 *Sepertinya kamu menanyakan hal yang sama ya. Biar makin jelas dari sudut pandang lain:*\n\n${paraphraseContent(knowledgeResponse.text, [], settings)}`;
@@ -1149,40 +1218,11 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
  */
 
 /**
- * Enrich response dengan synonyms dan expressions variations
- * @param {string} response - response teks yang akan di-enrich
- * @param {string} originalMessage - pesan asli dari user
- * @returns {string} enriched response
- */
-export function enrichResponseWithLexical(response, originalMessage) {
-  const words = originalMessage.split(/\s+/).filter(w => w.length > 3);
-  let enrichedResponse = response;
-  
-  // Try to find synonyms untuk key words
-  words.forEach(word => {
-    const synonyms = getSynonyms(word.toLowerCase(), 'id');
-    if (synonyms.length > 0) {
-      // Add synonym hint untuk educational purpose
-      const synonym = synonyms[0];
-      // Subtle enrichment - hanya jika word ada di response
-      if (enrichedResponse.toLowerCase().includes(word.toLowerCase())) {
-        enrichedResponse = enrichedResponse.replace(
-          new RegExp(`\\b${word}\\b`, 'gi'),
-          `${word} (sinonim: ${synonym})`
-        ).replace(/\(sinonim: .+?\) \(sinonim:/g, '(sinonim:'); // avoid duplication
-      }
-    }
-  });
-  
-  return enrichedResponse;
-}
-
-/**
  * Lightweight paraphrase / synthesis to produce more original responses
  * - replaces some words with synonyms
  * - reorders short sentences and removes long verbatim quotes
  */
-export function paraphraseContent(rawText, candidates = [], settings = {}) {
+function paraphraseContent(rawText, candidates = [], settings = {}) {
   if (!rawText || typeof rawText !== 'string') return rawText || '';
   try {
     // respect explicit opt-out
@@ -1217,68 +1257,6 @@ export function paraphraseContent(rawText, candidates = [], settings = {}) {
  * @param {string} meaning - makna/arti yang dicari
  * @returns {array} daftar alternatif ekspresi
  */
-export function getResponseAlternatives(meaning) {
-  return getExpressionVariations(meaning);
-}
-
-/**
- * Analyze confidence level dari NLU result dan adjust response
- * @param {object} nluResult - hasil NLU analysis
- * @param {string} baseResponse - response awal
- * @returns {string} response dengan confidence qualifier
- */
-export function adjustResponseConfidence(nluResult, baseResponse) {
-  if (!nluResult) return baseResponse;
-
-  // safe access to confidence values (structure may vary)
-  const confidence = (nluResult && (nluResult.integrated?.confidence ?? nluResult.components?.nlu?.confidence ?? nluResult.confidence)) || 0.0;
-
-  if (confidence < 0.5) {
-    return `Saya kurang yakin dengan jawaban ini, tapi mungkin maksud Anda adalah: ${baseResponse}\n\n💡 Jika tidak sesuai, coba tanyakan dengan kata-kata yang berbeda.`;
-  }
-
-  if (confidence < 0.7) {
-    return `${baseResponse}\n\nℹ️ Saya tidak 100% yakin, jadi pastikan ini menjawab pertanyaan Anda.`;
-  }
-
-  return baseResponse;
-}
-
-/**
- * Add related concepts suggestion ke response
- * @param {object} nluResult - hasil NLU analysis
- * @param {string} baseResponse - response awal
- * @returns {string} response dengan suggestions
- */
-export function addRelatedConceptsSuggestions(nluResult, baseResponse) {
-  if (!nluResult) return baseResponse;
-
-  const entities = (nluResult.components && nluResult.components.nlu && Array.isArray(nluResult.components.nlu.entities))
-    ? nluResult.components.nlu.entities
-    : (Array.isArray(nluResult.entities) ? nluResult.entities : []);
-
-  if (!entities || entities.length === 0) return baseResponse;
-
-  const suggestions = [];
-  for (const entity of entities) {
-    try {
-      const value = entity && (entity.value || entity.name || entity.text || entity.label);
-      if (!value) continue;
-      const node = findKnowledgeNode(value);
-      if (node) {
-        const related = typeof getRelatedConcepts === 'function' ? getRelatedConcepts(node.id, 1) : [];
-        (related || []).slice(0, 2).forEach(rel => { if (rel && rel.name) suggestions.push(rel.name); });
-      }
-    } catch { /* ignore individual errors */ }
-  }
-
-  if (suggestions.length === 0) return baseResponse;
-
-  const uniqueSuggestions = [...new Set(suggestions)].slice(0, 3);
-  return `${baseResponse}\n\n📚 **Topik terkait yang mungkin menarik:**\n${uniqueSuggestions.map(s => `- ${s}`).join('\n')}`;
-}
-
-// `getFileIcon` imported from shared fileIcons
 
 /**
  * Sistem Penilaian Hasil Respon
@@ -1293,7 +1271,7 @@ export function addRelatedConceptsSuggestions(nluResult, baseResponse) {
  * @param {object} context - konteks conversation
  * @returns {object} hasil evaluasi
  */
-export function evaluateResponseQuality(response, userMessage, nluResult, context = {}) {
+function evaluateResponseQuality(response, userMessage, nluResult, context = {}) {
   const evaluation = {
     overall_score: 0,
     metrics: {},
@@ -1607,7 +1585,7 @@ function generateQualityRecommendations(metrics) {
  * @param {object} evaluation - hasil evaluasi
  * @param {object} metadata - metadata tambahan
  */
-export function logResponseEvaluation(evaluation, metadata = {}) {
+function logResponseEvaluation(evaluation, metadata = {}) {
   try {
     const logEntry = {
       ...evaluation,
@@ -1642,7 +1620,7 @@ export function logResponseEvaluation(evaluation, metadata = {}) {
  * @param {object} nluResult - hasil NLU analysis
  * @returns {object} bilingual response object
  */
-export function generateBilingualResponse(baseResponse, detectedLanguage, nluResult = {}) {
+function generateBilingualResponse(baseResponse, detectedLanguage, nluResult = {}) {
   const isEn = detectedLanguage === 'en' || (nluResult.language && nluResult.language.language === 'en');
   const result = {
     primary: baseResponse,
@@ -1678,7 +1656,7 @@ export function generateBilingualResponse(baseResponse, detectedLanguage, nluRes
  * @param {object} context - konteks untuk terjemahan yang lebih baik
  * @returns {string} terjemahan bahasa Indonesia
  */
-export function translateToIndonesian(englishText) {
+function translateToIndonesian(englishText) {
   if (!englishText || typeof englishText !== 'string') return '';
   
   // Jika teks sudah mayoritas bahasa Indonesia, kembalikan langsung
@@ -1764,7 +1742,7 @@ export function translateToIndonesian(englishText) {
  * @param {object} context - konteks untuk terjemahan yang lebih baik
  * @returns {string} terjemahan bahasa Inggris
  */
-export function translateToEnglish(indonesianText, context = {}) {
+function translateToEnglish(indonesianText, context = {}) {
   if (!indonesianText || typeof indonesianText !== 'string') return '';
   
   // Jika teks sudah mayoritas bahasa Inggris, kembalikan langsung
@@ -1884,53 +1862,11 @@ function postProcessEnglish(text, context = {}) {
  * @param {object} context - konteks percakapan
  * @returns {string} respon bahasa Inggris
  */
-export function generateEnglishResponse(intent) {
-  const responses = {
-    greeting: [
-      "Hello! I'm SaipulAI, your intelligent assistant. How can I help you today?",
-      "Hi there! Welcome to SaipulAI. What can I assist you with?",
-      "Greetings! I'm SaipulAI, ready to help with your questions and tasks."
-    ],
-    farewell: [
-      "Goodbye! It was great chatting with you. Come back anytime!",
-      "See you later! Don't hesitate to ask if you need help again.",
-      "Farewell! SaipulAI is always here when you need assistance."
-    ],
-    thanks: [
-      "You're welcome! Happy to help.",
-      "My pleasure! Let me know if you need anything else.",
-      "Glad I could assist you!"
-    ],
-    ask_question: [
-      "I'd be happy to help answer your question. Could you provide more details?",
-      "Great question! Let me search through my knowledge base for the best answer.",
-      "I'm here to help with that. Let me find the most relevant information for you."
-    ],
-    calculation: [
-      "I'll help you with that calculation. Let me process the numbers.",
-      "Mathematical computation coming up! Give me a moment to calculate.",
-      "Let's crunch those numbers. Here's the result:"
-    ],
-    analysis: [
-      "I'll analyze that data for you. This might take a moment.",
-      "Data analysis in progress. Let me examine the information you provided.",
-      "I'll break this down and provide insights based on the data."
-    ],
-    unknown: [
-      "I'm not entirely sure about that. Could you rephrase your question?",
-      "I need a bit more context to give you the best answer. Can you elaborate?",
-      "Let me think about that. Could you provide more details about what you're looking for?"
-    ]
-  };
-
-  const intentResponses = responses[intent] || responses.unknown;
-  return intentResponses[Math.floor(Math.random() * intentResponses.length)];
-}
 
 /**
  * Advanced text processing utility
  */
-export function enhancedTextProcessing(text) {
+function enhancedTextProcessing(text) {
   if (!text) return { normalized: '', length: 0, words: [], language: 'id' };
   
   const normalized = text.toLowerCase().trim();

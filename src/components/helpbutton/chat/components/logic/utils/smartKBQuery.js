@@ -179,8 +179,48 @@ export function smartKBQuery(userQuery, knowledgeBase, options = {}) {
     } catch { /* fallback aman */ }
   }
 
+  // Gate out-of-domain: hasil lemah (synonym/fuzzy/related) wajib punya cakupan
+  // kata konten yang nyata; tanpa ini kueri di luar domain (mis. sejarah kekaisaran)
+  // terjawab percaya diri oleh entri yang tidak relevan.
+  const qContentWords = [...new Set(userQuery.toLowerCase().split(/[^a-z0-9]+/)
+    .filter(w => w.length > 2 && !(typeof INDONESIAN_STOPWORDS !== 'undefined' && INDONESIAN_STOPWORDS.has(w))))];
+  const coverageOf = (r) => {
+    if (!qContentWords.length) return 1;
+    const hayTokens = new Set(`${r.question || ''} ${r.answer || ''}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+    const phrasePresent = (phrase) => {
+      const toks = String(phrase).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      return toks.length > 0 && toks.every(t => hayTokens.has(t));
+    };
+    const matched = qContentWords.filter(w => {
+      if (hayTokens.has(w)) return true;
+      try { return (getSynonyms(w) || []).some(phrasePresent); } catch { return false; }
+    }).length;
+    return matched / qContentWords.length;
+  };
+  const isWeakSource = (r) => /^(synonym_|fuzzy_|related_|tfidf_|neural_)/.test(r.source || '');
+  // Gate coverage HANYA untuk strategi pencocokan kata lemah; hasil neural
+  // dinilai dari skor semantiknya sendiri (bukan cakupan kata literal).
+  const isGateWeakSource = (r) => /^(synonym_|fuzzy_|related_|tfidf_)/.test(r.source || '');
+  const gatedResults = qContentWords.length >= 3
+    ? results.filter(r => {
+        if (!isGateWeakSource(r)) return true;
+        // Pencocokan kata utuh (token), bukan substring: "kedua" ⊂ "keduanya" dan
+        // "tang" ⊂ "tentang" tidak boleh dihitung sebagai cakupan.
+        return coverageOf(r) >= 0.34;
+      })
+    : results;
+  // Kalibrasi: confidence strategi lemah diturunkan sebanding coverage kata
+  // kontennya. Skor ranking TIDAK diubah (urutan seleksi hasil tetap dari skor
+  // strategi) — field terpisah ini yang dipakai sebagai confidence ke pengguna.
+  const calibratedResults = gatedResults.map(r => {
+    if (!isWeakSource(r) || qContentWords.length < 3) return r;
+    const coverage = coverageOf(r);
+    const calibrated = Math.round(r.relevanceScore * (0.6 + 0.4 * coverage) * 100) / 100;
+    return { ...r, calibratedConfidence: calibrated, rawRelevanceScore: r.relevanceScore };
+  });
+
   // Deduplicate dan sort
-  const deduplicated = deduplicateResults(results);
+  const deduplicated = deduplicateResults(calibratedResults);
   const sorted = deduplicated.sort((a, b) => b.relevanceScore - a.relevanceScore);
   const final = sorted.slice(0, maxResults);
 
@@ -219,12 +259,12 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
   const isEnTarget = options.targetLanguage === 'en' || options.language === 'en';
 
   // 0. English Specialized Direct Routing Handlers (First-Class Multi-Language Support)
-  if (isEnTarget || /\b(who is|tell me about|experience|career|project|projects|skill|skills|certificate|contact|hire)\b/i.test(lowerQuery)) {
+  if (isEnTarget || /\b(who is|tell me about|experience|career|project|projects|skill|skills|certificat\w*|contact|hire)\b/i.test(lowerQuery)) {
     if (lowerQuery.includes('who is muhammad syaiful mukmin') || lowerQuery.includes('who is syaiful') || (lowerQuery.includes('who is') && lowerQuery.includes('syaiful')) || (lowerQuery.includes('about') && lowerQuery.includes('syaiful'))) {
       results.push({
         source: 'profile_direct_en',
         question: 'Muhammad Syaiful Mukmin Biography',
-        answer: '👨‍💻 **Muhammad Syaiful Mukmin - Software Engineer & Full-Stack Developer**\n\nMuhammad Syaiful Mukmin is a dedicated Software Engineer and Full-Stack Web Developer specialized in crafting interactive web applications, EduTech systems, and local client-side intelligent agents.',
+        answer: `👨‍💻 **${knowledgeBase.profile?.name || 'Muhammad Syaiful Mukmin'} - Software Engineer & Full-Stack Developer**\n\n${knowledgeBase.profile?.name || 'Muhammad Syaiful Mukmin'} is a dedicated Software Engineer and Full-Stack Web Developer specialized in crafting interactive web applications, EduTech systems, and local client-side intelligent agents.`,
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -237,7 +277,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'experience_direct_en',
         question: 'Work Experience & Career',
-        answer: '💼 **Work Experience & Career Track Record**\n\nMuhammad Syaiful Mukmin has active experience as a Full-Stack Web Developer & EduTech Specialist, building innovative web solutions and collaborating on freelance projects since 2023.',
+        answer: (Array.isArray(knowledgeBase.experiences) && knowledgeBase.experiences.length
+          ? `💼 **Work Experience & Career Track Record**\n\n${knowledgeBase.experiences.slice(0, 3).map(e => `• **${e.position || e.title}** — ${e.company || ''} (${e.period || '-'})`).join('\n')}`
+          : '💼 **Work Experience & Career Track Record**\n\nMuhammad Syaiful Mukmin has active experience as a Full-Stack Web Developer & EduTech Specialist, building innovative web solutions and collaborating on freelance projects since 2023.'),
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -250,7 +292,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'project_direct_en',
         question: 'Featured Web Projects',
-        answer: '🚀 **Featured Web Projects by Syaiful**\n\nSyaiful has designed and developed 22+ modern web applications using modern web technologies (React, Tailwind CSS, Supabase, and Node.js). You can explore the interactive showcase on the `/projects` page.',
+        answer: `🚀 **Featured Web Projects by Syaiful**\n\nSyaiful has designed and developed ${Array.isArray(knowledgeBase.projects) && knowledgeBase.projects.length ? `${knowledgeBase.projects.length}+` : '22+'} modern web applications using modern web technologies (React, Tailwind CSS, Supabase, and Node.js).${Array.isArray(knowledgeBase.projects) && knowledgeBase.projects.length ? ` Highlights: ${knowledgeBase.projects.slice(0, 5).map(p => p.title).filter(Boolean).join(', ')}.` : ''} You can explore the interactive showcase on the \`/projects\` page.`,
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -263,7 +305,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'specialization_direct_en',
         question: 'Specialization & Tech Stack',
-        answer: '🎯 **Core Specialization & Tech Stack**\n\nMuhammad Syaiful Mukmin specializes in Frontend & Full-Stack Web Development, modern React architectures, Tailwind CSS, clean code practices, and fast client-side application logic.',
+        answer: (Array.isArray(knowledgeBase.specializations) && knowledgeBase.specializations.length
+          ? `🎯 **Core Specialization & Tech Stack**\n\n${knowledgeBase.specializations.slice(0, 4).map(s => `• **${s.title}** — ${s.description || ''}`).join('\n')}`
+          : '🎯 **Core Specialization & Tech Stack**\n\nMuhammad Syaiful Mukmin specializes in Frontend & Full-Stack Web Development, modern React architectures, Tailwind CSS, clean code practices, and fast client-side application logic.'),
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -276,7 +320,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'certificate_direct_en',
         question: 'Official Certifications & Credentials',
-        answer: '🏆 **Official Certifications**\n\nSyaiful holds accredited certifications from reputable institutions (Dicoding Academy, Course Networking, and formal technology training centers) validating proficiency in frontend engineering, web architecture, and clean code.',
+        answer: (Array.isArray(knowledgeBase.certificates) && knowledgeBase.certificates.length
+          ? `🏆 **Official Certifications** (${knowledgeBase.certificates.length})\n\n${knowledgeBase.certificates.slice(0, 8).map(c => `• **${c.title || c.name}** — ${c.issuer || c.provider || c.organization?.name || 'Accredited institution'}`).join('\n')}`
+          : '🏆 **Official Certifications**\n\nSyaiful holds accredited certifications from reputable institutions (Dicoding Academy, Course Networking, and formal technology training centers) validating proficiency in frontend engineering, web architecture, and clean code.'),
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -289,7 +335,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'contact_direct_en',
         question: 'Contact & Collaboration',
-        answer: '💼 **Collaboration & Web Development Services**\n\nSyaiful is open for modern web development collaborations and freelance opportunities: responsive web applications, landing pages, and interactive UI systems. Reach out via `/contact` or DM on Instagram `@saipul16_`.',
+        answer: `💼 **Collaboration & Web Development Services**\n\nSyaiful is open for modern web development collaborations and freelance opportunities: responsive web applications, landing pages, and interactive UI systems. Reach out via \`/contact\` or DM on Instagram \`${(knowledgeBase.portalPlatforms || []).find(p => /instagram/i.test(p.platform || ''))?.username || '@saipul16_'}\`.`,
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -302,7 +348,13 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'languages_direct_en',
         question: 'Languages Spoken by Syaiful',
-        answer: '🌐 **Languages Spoken by Muhammad Syaiful Mukmin**\n\nSyaiful is proficient in four languages:\n• **Indonesian** (Native / Primary Language)\n• **Banjar** (Indigenous Language of South Kalimantan)\n• **English** (Technical Documentation & Professional Communication)\n• **Arabic** (Academic & Religious Studies)',
+        answer: (() => {
+          const sehari = (knowledgeBase.languages || []).filter(l => l.category === 'bahasa_sehari_hari');
+          if (sehari.length) {
+            return `🌐 **Languages Spoken by ${knowledgeBase.profile?.name || 'Muhammad Syaiful Mukmin'}**\n\n${sehari.map(l => `• **${l.name || l.nama}**${l.tingkat ? ` (${l.tingkat})` : ''}`).join('\n')}`;
+          }
+          return '🌐 **Languages Spoken by Muhammad Syaiful Mukmin**\n\nSyaiful is proficient in four languages:\n• **Indonesian** (Native / Primary Language)\n• **Banjar** (Indigenous Language of South Kalimantan)\n• **English** (Technical Documentation & Professional Communication)\n• **Arabic** (Academic & Religious Studies)';
+        })(),
         relevanceScore: 0.99,
         matchedWords: queryWords.length,
         matchType: 'exact',
@@ -316,11 +368,25 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
 
   // 0. High-Precision Specialized Intent Handlers (O(1) Direct Routing untuk 200 Situasi Nyata)
   // Menjamin kepastian jawaban dan konsistensi kata kunci tanpa dipengaruhi fluktuasi threshold
-  if (lowerQuery.includes('siapa itu muhammad syaiful mukmin') || (lowerQuery.includes('siapa') && lowerQuery.includes('syaiful mukmin'))) {
+  if (/\b(siapa|who)\b[^?.]{0,40}\b(pembuat|creator|author|developer|pengembang|yang membuat|dibuat oleh)\b/i.test(lowerQuery)
+    || /\b(pembuat|creator)\b[^?.]{0,30}\b(website|situs|portofolio|site|web ini)\b/i.test(lowerQuery)) {
+    const profile = knowledgeBase?.profile || {};
+    const creatorName = profile.name || 'Muhammad Syaiful Mukmin';
+    results.push({
+      source: 'creator_direct',
+      question: 'Pembuat Website / Portofolio',
+      answer: `👨‍💻 Portofolio ini dibuat oleh **${creatorName}** — ${profile.description || 'Software Engineer & Full-Stack Web Developer yang membangun berbagai proyek web interaktif, sistem edukasi EduTech, serta arsitektur kecerdasan buatan lokal (termasuk SaipulAI ini).'}\n\nKunjungi rute \`/about\` untuk profil lengkapnya.`,
+      relevanceScore: 0.99,
+      matchedWords: queryWords.length,
+      matchType: 'exact'
+    });
+  } else if (lowerQuery.includes('siapa itu muhammad syaiful mukmin') || (lowerQuery.includes('siapa') && lowerQuery.includes('syaiful mukmin'))) {
     results.push({
       source: 'profile_direct',
       question: 'Profil & Biografi Syaiful',
-      answer: 'Muhammad Syaiful Mukmin adalah seorang Software Engineer dan Full-Stack Web Developer berdedikasi yang membangun berbagai proyek web interaktif, sistem edukasi EduTech, serta arsitektur kecerdasan buatan lokal.',
+      answer: (knowledgeBase?.profile?.description
+        ? `${knowledgeBase.profile.name || 'Muhammad Syaiful Mukmin'} — ${knowledgeBase.profile.description}`
+        : 'Muhammad Syaiful Mukmin adalah seorang Software Engineer dan Full-Stack Web Developer berdedikasi yang membangun berbagai proyek web interaktif, sistem edukasi EduTech, serta arsitektur kecerdasan buatan lokal.'),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -329,7 +395,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'experience_direct',
       question: 'Pengalaman Kerja & Karir Syaiful',
-      answer: '💼 **Pengalaman Kerja & Karir Syaiful**\n\nMuhammad Syaiful Mukmin berpengalaman sebagai Full Stack Web Developer & EduTech Specialist, dengan rekam jejak aktif mengerjakan berbagai proyek web inovatif dan kolaborasi Freelance sejak 2023.',
+      answer: (Array.isArray(knowledgeBase.experiences) && knowledgeBase.experiences.length
+        ? `💼 **Pengalaman Kerja & Karir Syaiful**\n\n${knowledgeBase.experiences.slice(0, 3).map(e => `• **${e.position || e.title}** — ${e.company || ''} (${e.period || '-'})`).join('\n')}`
+        : '💼 **Pengalaman Kerja & Karir Syaiful**\n\nMuhammad Syaiful Mukmin berpengalaman sebagai Full Stack Web Developer & EduTech Specialist, dengan rekam jejak aktif mengerjakan berbagai proyek web inovatif dan kolaborasi Freelance sejak 2023.'),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -344,7 +412,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'project_direct',
       question: 'Daftar Proyek Web Unggulan',
-      answer: '🚀 **Katalog Projek Web Unggulan Syaiful**\n\nSyaiful telah merancang dan membangun 22+ projek aplikasi web modern menggunakan beragam teknologi terkini (React, Tailwind CSS, Supabase, dan Node.js). Anda dapat meninjau katalog lengkapnya di rute `/projects`.',
+      answer: `🚀 **Katalog Projek Web Unggulan Syaiful**\n\nSyaiful telah merancang dan membangun ${Array.isArray(knowledgeBase.projects) && knowledgeBase.projects.length ? `${knowledgeBase.projects.length}+` : '22+'} projek aplikasi web modern menggunakan beragam teknologi terkini (React, Tailwind CSS, Supabase, dan Node.js).${Array.isArray(knowledgeBase.projects) && knowledgeBase.projects.length ? `\n\nDi antaranya: ${knowledgeBase.projects.slice(0, 5).map(p => p.title).filter(Boolean).join(', ')}.` : ''} Anda dapat meninjau katalog lengkapnya di rute \`/projects\`.`,
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -353,7 +421,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'visi_direct',
       question: 'Visi Hidup & Karir Syaiful',
-      answer: '🎯 **Visi Hidup & Karir Syaiful**\n\nMenjadi seorang pendidik dan kreator media edukatif yang adaptif terhadap kemajuan teknologi digital, sekaligus menginspirasi melalui pembelajaran kreatif, interaktif, dan berdampak serta terus menghadirkan inovasi solusi nyata.',
+      answer: (knowledgeBase.visiMisi?.visi
+        ? `🎯 **Visi Hidup & Karir Syaiful**\n\n${knowledgeBase.visiMisi.visi}`
+        : '🎯 **Visi Hidup & Karir Syaiful**\n\nMenjadi seorang pendidik dan kreator media edukatif yang adaptif terhadap kemajuan teknologi digital, sekaligus menginspirasi melalui pembelajaran kreatif, interaktif, dan berdampak serta terus menghadirkan inovasi solusi nyata.'),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -362,7 +432,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'certificate_direct',
       question: 'Sertifikasi & Kredensial Resmi',
-      answer: '🏆 **Sertifikat & Lisensi Resmi Syaiful**\n\nSyaiful mengantongi berbagai sertifikat kompetensi resmi dari penerbit terkemuka (Dicoding Academy, Course Networking, dan lembaga pelatihan teknologi resmi) yang memvalidasi keahlian di bidang frontend, arsitektur web, dan clean code.',
+      answer: (Array.isArray(knowledgeBase.certificates) && knowledgeBase.certificates.length
+        ? `🏆 **Sertifikat & Lisensi Resmi Syaiful** (${knowledgeBase.certificates.length} sertifikat)\n\n${knowledgeBase.certificates.slice(0, 8).map(c => `• **${c.title || c.name}** — ${c.issuer || c.provider || c.organization?.name || 'Lembaga Resmi'}`).join('\n')}`
+        : '🏆 **Sertifikat & Lisensi Resmi Syaiful**\n\nSyaiful mengantongi berbagai sertifikat kompetensi resmi dari penerbit terkemuka (Dicoding Academy, Course Networking, dan lembaga pelatihan teknologi resmi) yang memvalidasi keahlian di bidang frontend, arsitektur web, dan clean code.'),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -371,7 +443,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'commitment_direct',
       question: 'Komitmen Kerja & Kode Etik',
-      answer: '🤝 **Komitmen Kerja & Kode Etik Layanan**\n\nSyaiful memegang komitmen penuh terhadap standar Clean Code, jaminan kualitas sistem, integritas penyelesaian proyek tepat waktu, dan dedikasi profesional dalam setiap karya teknologi yang dihadirkan.',
+      answer: (Array.isArray(knowledgeBase.commitments) && knowledgeBase.commitments.length
+        ? `🤝 **Komitmen Kerja & Kode Etik Layanan**\n\n${knowledgeBase.commitments.slice(0, 3).map(c => `• **${c.title}** — ${c.short_desc || c.desc || ''}`).join('\n')}`
+        : '🤝 **Komitmen Kerja & Kode Etik Layanan**\n\nSyaiful memegang komitmen penuh terhadap standar Clean Code, jaminan kualitas sistem, integritas penyelesaian proyek tepat waktu, dan dedikasi profesional dalam setiap karya teknologi yang dihadirkan.'),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -380,7 +454,9 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'specialization_direct',
       question: 'Spesialisasi & Tech Stack',
-      answer: '🎯 **Spesialisasi & Keahlian Utama Syaiful**\n\nMuhammad Syaiful Mukmin memiliki Spesialisasi utama di bidang Frontend Web Development menggunakan framework React modern, Tailwind CSS, dan arsitektur web performa tinggi.',
+      answer: (Array.isArray(knowledgeBase.specializations) && knowledgeBase.specializations.length
+        ? `🎯 **Spesialisasi & Keahlian Utama Syaiful**\n\n${knowledgeBase.specializations.slice(0, 4).map(s => `• **${s.title}** — ${s.description || ''}`).join('\n')}`
+        : '🎯 **Spesialisasi & Keahlian Utama Syaiful**\n\nMuhammad Syaiful Mukmin memiliki Spesialisasi utama di bidang Frontend Web Development menggunakan framework React modern, Tailwind CSS, dan arsitektur web performa tinggi.'),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -389,7 +465,13 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'languages_direct',
       question: 'Kemampuan Bahasa Syaiful',
-      answer: '🌐 **Kemampuan Bahasa Muhammad Syaiful Mukmin**\n\nSyaiful menguasai empat bahasa untuk komunikasi dan karya:\n• **Bahasa Indonesia** (Native / Bahasa Utama)\n• **Bahasa Banjar** (Bahasa Daerah Asli Kalimantan Selatan)\n• **Bahasa Inggris** (Komunikasi Teknis & Dokumen Profesional)\n• **Bahasa Arab** (Studi Akademik dan Keagamaan)',
+      answer: (() => {
+        const sehari = (knowledgeBase.languages || []).filter(l => l.category === 'bahasa_sehari_hari');
+        if (sehari.length) {
+          return `🌐 **Kemampuan Bahasa ${knowledgeBase.profile?.name || 'Muhammad Syaiful Mukmin'}**\n\n${sehari.map(l => `• **Bahasa ${l.name || l.nama}**${l.tingkat ? ` (${l.tingkat})` : ''}${l.deskripsi ? ` — ${String(l.deskripsi).slice(0, 90)}` : ''}`).join('\n')}`;
+        }
+        return '🌐 **Kemampuan Bahasa Muhammad Syaiful Mukmin**\n\nSyaiful menguasai empat bahasa untuk komunikasi dan karya:\n• **Bahasa Indonesia** (Native / Bahasa Utama)\n• **Bahasa Banjar** (Bahasa Daerah Asli Kalimantan Selatan)\n• **Bahasa Inggris** (Komunikasi Teknis & Dokumen Profesional)\n• **Bahasa Arab** (Studi Akademik dan Keagamaan)';
+      })(),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -398,7 +480,13 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'zodiac_direct',
       question: 'Karakteristik Zodiak Aries',
-      answer: '♈ **Zodiak Aries (Elemen Api)**\n\nDalam database zodiak, Aries merupakan rasi bintang berelemen Api yang berada di bawah naungan planet Mars. Karakternya dikenal berani, penuh inisiatif, tangguh, dan berenergi dinamis dalam memecahkan masalah koding rumit.',
+      answer: (() => {
+        const z = (knowledgeBase.zodiac || []).find(x => /aries/i.test(x.nama || x.name || ''));
+        if (z) {
+          return `${z.simbol || '♈'} **Zodiak ${z.nama} (Elemen ${z.elemen || '-'})**\n\nRasi ${z.nama} (${z.tanggal || '-'}) berada di bawah naungan planet ${z.planet_penguasa || '-'} dengan kualitas ${z.kualitas || '-'}. ${z.deskripsi || z.karakteristik || ''}`.trim();
+        }
+        return '♈ **Zodiak Aries (Elemen Api)**\n\nDalam database zodiak, Aries merupakan rasi bintang berelemen Api yang berada di bawah naungan planet Mars. Karakternya dikenal berani, penuh inisiatif, tangguh, dan berenergi dinamis dalam memecahkan masalah koding rumit.';
+      })(),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -407,7 +495,13 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'qodam_direct',
       question: 'Arti Qodam Harimau Putih',
-      answer: '🐅 **Fitur Cek Qodam Harimau Putih**\n\nQodam Harimau Putih di website ini berasosiasi dengan elemen tanah dan energi spiritual yang mencerminkan ketenangan batin, keteguhan prinsip, serta kepemimpinan karismatik yang tangguh sebagai pemimpin positif.',
+      answer: (() => {
+        const q = (knowledgeBase.qodam || []).find(x => /harimau putih/i.test(x.nama || x.name || ''));
+        if (q) {
+          return `🐅 **Fitur Cek Qodam ${q.nama}**\n\nQodam ini berasosiasi dengan elemen ${(q.elemen || '').toLowerCase()}: ${q.deskripsi || ''}${q.kekuatan ? `\n• **Kekuatan**: ${q.kekuatan}` : ''}`;
+        }
+        return '🐅 **Fitur Cek Qodam Harimau Putih**\n\nQodam Harimau Putih di website ini berasosiasi dengan elemen tanah dan energi spiritual yang mencerminkan ketenangan batin, keteguhan prinsip, serta kepemimpinan karismatik yang tangguh sebagai pemimpin positif.';
+      })(),
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -461,7 +555,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'streaming_direct',
       question: 'Fitur Streaming & Video Edukasi',
-      answer: '🎬 **Fitur Streaming & Shorts Portofolio**\n\nWebsite ini dilengkapi modul media multimedia edukatif di rute `/streming`:\n• **Video Panjang**: Pembahasan materi, demo proyek, dan rekaman kegiatan edukatif.\n• **Shorts**: Konten tips koding vertikal dan cuplikan visual pagelaran seni.\n• **Interaksi**: Mendukung like, bookmark, dan obrolan komentar realtime antar pengguna.',
+      answer: `🎬 **Fitur Streaming & Shorts Portofolio**\n\nWebsite ini dilengkapi modul media multimedia edukatif di rute \`/streming\`:\n• **Video Panjang**: ${Array.isArray(knowledgeBase.streamingVideos) && knowledgeBase.streamingVideos.length ? `${knowledgeBase.streamingVideos.length} video — ${knowledgeBase.streamingVideos.slice(0, 3).map(v => v.title).filter(Boolean).join(', ')}` : 'Pembahasan materi, demo proyek, dan rekaman kegiatan edukatif.'}\n• **Shorts**: ${Array.isArray(knowledgeBase.streamingShorts) && knowledgeBase.streamingShorts.length ? `${knowledgeBase.streamingShorts.length} video pendek — ${knowledgeBase.streamingShorts.slice(0, 3).map(v => v.title).filter(Boolean).join(', ')}` : 'Konten tips koding vertikal dan cuplikan visual pagelaran seni.'}\n• **Interaksi**: Mendukung like, bookmark, dan obrolan komentar realtime antar pengguna.`,
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -2016,12 +2110,90 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     }
   }
 
+  // 14rel. Komposisi relasional proyek ↔ teknologi ↔ skill/sertifikat terkait
+  if (/\b(proyek|project)\b/i.test(lowerQuery) && /\b(teknologi|tech|skill|keahlian|dibangun|pakai|stack)\b/i.test(lowerQuery) && Array.isArray(knowledgeBase.projects)) {
+    let bestProject = null;
+    let bestOverlap = 0;
+    for (const p of knowledgeBase.projects) {
+      const titleTokens = String(p.title || '').toLowerCase().split(/[^a-z0-9]+/).filter(t => t.length > 3);
+      const overlap = titleTokens.filter(t => lowerQuery.includes(t)).length;
+      if (overlap > bestOverlap) { bestOverlap = overlap; bestProject = p; }
+    }
+    if (!bestProject && knowledgeBase.projects.length) {
+      bestProject = knowledgeBase.projects.find(p => (p.tech || []).some(t => lowerQuery.includes(String(t).toLowerCase()))) || null;
+      if (bestProject) bestOverlap = 1;
+    }
+    if (bestProject && bestOverlap > 0) {
+      const techList = Array.isArray(bestProject.tech) ? bestProject.tech : [];
+      const techText = techList.join(', ').toLowerCase();
+      const relatedSkills = (knowledgeBase.skills || [])
+        .filter(s => techList.some(t => `${s.name || ''} ${s.description || ''} ${s.category || ''}`.toLowerCase().includes(String(t).toLowerCase())))
+        .slice(0, 4)
+        .map(s => s.name)
+        .filter(Boolean);
+      const relatedCerts = (knowledgeBase.certificates || [])
+        .filter(c => techList.some(t => `${c.title || c.name || ''} ${c.issuer || ''}`.toLowerCase().includes(String(t).toLowerCase())))
+        .slice(0, 3)
+        .map(c => c.title || c.name)
+        .filter(Boolean);
+      results.push({
+        source: 'project_relational',
+        question: `Relasi Proyek: ${bestProject.title}`,
+        answer: `🚀 **Proyek: ${bestProject.title}**\n\n${bestProject.description || bestProject.overview || ''}\n\n• **Teknologi yang dipakai**: ${techText || 'teknologi web modern'}${relatedSkills.length ? `\n• **Skill terkait**: ${relatedSkills.join(', ')}` : ''}${relatedCerts.length ? `\n• **Sertifikat terkait**: ${relatedCerts.join(', ')}` : ''}`,
+        relevanceScore: 0.985,
+        matchedWords: queryWords.length,
+        matchType: 'relational'
+      });
+    }
+  }
+
+  // 14a. Search di Roadmap Versi (plannedVersions)
+  if (Array.isArray(knowledgeBase.plannedVersions) && knowledgeBase.plannedVersions.length > 0
+    && (/\b(roadmap|rencana rilis|versi berikutnya|planned|upcoming)\b/i.test(lowerQuery) || /\bv?\d+\.\d+\.\d+\b/.test(lowerQuery))) {
+    const list = knowledgeBase.plannedVersions
+      .map(pv => `• **${pv.version}** (${pv.status || 'PLANNED'} · ${pv.date || 'Coming Soon'}) — ${pv.description || ''}`)
+      .join('\n');
+    results.push({
+      source: 'planned_versions_direct',
+      question: 'Roadmap Versi Mendatang',
+      answer: `🗺️ **Roadmap Versi Mendatang**\n\n${list}\n\nDetail di rute \`/help/version\`.`,
+      relevanceScore: 0.995,
+      matchedWords: queryWords.length,
+      matchType: 'exact'
+    });
+  }
+
+  // 14b. Search di Video Pendek / Shorts Streaming
+  if (/\bshorts?\b/i.test(lowerQuery) && Array.isArray(knowledgeBase.streamingShorts) && knowledgeBase.streamingShorts.length > 0) {
+    const list = knowledgeBase.streamingShorts
+      .map(s => `• **${s.title}** — ${s.channel || 'Kanal SaipulAI'}${s.duration ? ` (${s.duration})` : ''}${s.views ? ` · ${s.views}` : ''}`)
+      .join('\n');
+    results.push({
+      source: 'streaming_shorts_direct',
+      question: 'Video Pendek / Shorts',
+      answer: `🎞️ **Video Pendek (Shorts)**\n\n${list}\n\nTonton di rute \`/streming\`.`,
+      relevanceScore: 0.995,
+      matchedWords: queryWords.length,
+      matchType: 'exact'
+    });
+  }
+
   // 15. Search di Akun Sosial Media & Platform Kontak (/portal, /contact)
   if (lowerQuery.includes('instagram') || lowerQuery.includes('linkedin') || lowerQuery.includes('sosial media') || lowerQuery.includes('sosmed')) {
+    // Dibangun dari data KB (portalPlatforms) agar tidak ada salinan fakta hardcode.
+    const platforms = Array.isArray(knowledgeBase.portalPlatforms) ? knowledgeBase.portalPlatforms : [];
+    const platformLines = platforms
+      .filter(p => p && p.platform)
+      .map(p => `• **${p.platform}**: ${p.username ? `[${p.username}](${p.url})` : p.url} — ${p.desc || ''}`)
+      .join('\n');
+    const profileEmail = knowledgeBase.profile?.email || knowledgeBase.profile?.contactEmail || '';
+    const answer = platformLines
+      ? `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nAnda dapat terhubung langsung dengan Syaiful melalui saluran resmi berikut:\n\n${platformLines}${profileEmail ? `\n• **Email**: \`${profileEmail}\`` : ''}\n• **Halaman Kontak**: Kunjungi rute \`/contact\` untuk mengirim pesan langsung.`
+      : `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nAnda dapat terhubung langsung dengan Syaiful melalui saluran resmi berikut:\n\n• **Instagram**: [@saipul16_](https://instagram.com/saipul16_) — Dokumentasi visual & cerita kreatif.\n• **LinkedIn**: [Muhammad Syaiful Mukmin](https://linkedin.com/in/saipul16_) — Koneksi profesional & software engineering.\n• **Website Resmi**: [syaiful-mukmin.netlify.app](/) — Pusat portofolio & SaipulAI.\n• **Halaman Kontak**: Kunjungi rute \`/contact\` untuk mengirim pesan langsung.`;
     results.push({
       source: 'portal_platforms',
       question: 'Kontak & Akun Media Sosial Resmi Syaiful',
-      answer: `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nAnda dapat terhubung langsung dengan Syaiful melalui saluran resmi berikut:\n\n• **Instagram**: [@saipul16_](https://instagram.com/saipul16_) — Dokumentasi visual & cerita kreatif.\n• **LinkedIn**: [Muhammad Syaiful Mukmin](https://linkedin.com/in/saipul16_) — Koneksi profesional & software engineering.\n• **Website Resmi**: [syaiful-mukmin.netlify.app](/) — Pusat portofolio & SaipulAI.\n• **Email**: \`syaifulmukmin.dev@gmail.com\``,
+      answer,
       relevanceScore: 0.97,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -2030,7 +2202,8 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
 
   // 16. Search di Direktori Halaman Website (Pemandu Navigasi AI)
   if (Array.isArray(knowledgeBase.sitePages)) {
-    const isNavRequest = lowerQuery.includes('halaman') || lowerQuery.includes('rute') || lowerQuery.includes('link') || lowerQuery.includes('menu') || lowerQuery.includes('buka') || lowerQuery.includes('di mana') || lowerQuery.includes('dimana') || lowerQuery.includes('direktori') || lowerQuery.includes('masuk ke');
+    // Word-boundary untuk kata tunggal: includes('link') ikut cocok pada "linkedin".
+    const isNavRequest = /\b(halaman|rute|link|menu|buka|direktori)\b/.test(lowerQuery) || lowerQuery.includes('di mana') || lowerQuery.includes('dimana') || lowerQuery.includes('masuk ke');
 
     let specificTarget = null;
     if (lowerQuery.includes('cv') || lowerQuery.includes('resume')) specificTarget = '/cv-saya';
@@ -2044,7 +2217,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     else if (lowerQuery.includes('kontak') || lowerQuery.includes('contact') || lowerQuery.includes('pesan')) specificTarget = '/contact';
     else if (lowerQuery.includes('pengaturan') || lowerQuery.includes('settings') || lowerQuery.includes('nada bicara') || lowerQuery.includes('chatbot')) specificTarget = '/help/chatbot/settings';
 
-    if (specificTarget && (isNavRequest || lowerQuery.includes('link') || lowerQuery.includes('rute') || lowerQuery.includes('di mana') || lowerQuery.includes('dimana'))) {
+    if (specificTarget && isNavRequest) {
       const targetPage = knowledgeBase.sitePages.find(p => p.path === specificTarget) || { path: specificTarget, title: 'Halaman Portofolio', category: 'Navigasi', desc: 'Akses langsung halaman terkait.' };
       let extraNote = '';
       if (specificTarget === '/help/faq') {
@@ -2181,7 +2354,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
       results.push({
         source: 'benchmark_learner',
         question: `Evaluasi & Pembelajaran Mandiri SaipulAI`,
-        answer: `📊 **Hasil Evaluasi & Pembelajaran Mandiri SaipulAI**\n\nSaipulAI dilengkapi sistem evaluasi mandiri yang menjalankan **200 situasi nyata** secara berkala (sebulan sekali) di latar belakang untuk menguji ketepatan dan batas kemampuan.\n\n• **Tingkat Akurasi**: ${bl.accuracyRate || '94.5%'}\n• **Total Situasi Diuji**: ${bl.totalTested || 200} Skenario\n\n**Kekuatan Utama:**\n${strengthsList}\n\n**Batas yang Terus Disempurnakan:**\n${boundariesList}`,
+        answer: `📊 **Hasil Evaluasi & Pembelajaran Mandiri SaipulAI**\n\nSaipulAI dilengkapi sistem evaluasi mandiri yang menjalankan **200 situasi nyata** secara berkala (sebulan sekali) di latar belakang untuk menguji ketepatan dan batas kemampuan.\n\n• **Tingkat Akurasi**: ${bl.accuracyRate || 'belum dievaluasi di perangkat ini'}\n• **Total Situasi Diuji**: ${bl.totalTested || 200} Skenario\n\n**Kekuatan Utama:**\n${strengthsList}\n\n**Batas yang Terus Disempurnakan:**\n${boundariesList}`,
         relevanceScore: 0.95,
         matchedWords: queryWords.length,
         matchType: 'exact'
@@ -2213,6 +2386,7 @@ export function getUniversalKnowledgeEntries(kb) {
       text: `${title} ${text}`.toLowerCase(),
       answer: fullAnswer || text,
       url,
+      route: url,
       metadata
     });
   };
@@ -2421,6 +2595,13 @@ export function getUniversalKnowledgeEntries(kb) {
       addEntry('comingsoon', cs.title, cs.description || '', full, '/coming-soon');
     }
   }
+  if (Array.isArray(kb.plannedVersions)) {
+    for (const pv of kb.plannedVersions) {
+      const details = Array.isArray(pv.details) ? pv.details.join('; ') : '';
+      const full = `🗺️ **Roadmap: ${pv.version} (${pv.status || 'PLANNED'})**\n\n${pv.description || ''}${details ? `\n• **Rencana**: ${details}` : ''}\n• **Estimasi**: ${pv.date || 'Coming Soon'}`;
+      addEntry('plannedVersions', `Roadmap ${pv.version}`, `${pv.description || ''} ${details} ${pv.type || ''}`, full, '/help/version');
+    }
+  }
   if (kb.maintenance && typeof kb.maintenance === 'object') {
     const m = kb.maintenance;
     const activeNames = Array.isArray(m.activePages) ? m.activePages.map((p) => `${p.label} ${p.key}`).join(' ') : '';
@@ -2430,7 +2611,12 @@ export function getUniversalKnowledgeEntries(kb) {
   // 19. Streaming Video & Shorts (src/data/streming/videosData.json & shortsData.json)
   if (Array.isArray(kb.streamingVideos)) {
     for (const sv of kb.streamingVideos) {
-      addEntry('streamingVideos', sv.title, `${sv.description || ''} ${sv.category || ''}`, `🎬 **Video Streaming: ${sv.title}**\n\n${sv.description || ''}${sv.views ? `\n• **Tayangan**: ${sv.views}` : ''}`, '/');
+      addEntry('streamingVideos', sv.title, `${sv.description || ''} ${sv.category || ''}`, `🎬 **Video Streaming: ${sv.title}**\n\n${sv.description || ''}${sv.views ? `\n• **Tayangan**: ${sv.views}` : ''}`, '/streming');
+    }
+  }
+  if (Array.isArray(kb.streamingShorts)) {
+    for (const sh of kb.streamingShorts) {
+      addEntry('streamingShorts', sh.title, `${sh.channel || ''} short video vertikal`, `🎞️ **Short: ${sh.title}**\n\n• **Kanal**: ${sh.channel || '-'}${sh.views ? `\n• **Tayangan**: ${sh.views}` : ''}${sh.duration ? `\n• **Durasi**: ${sh.duration}` : ''}`, '/streming');
     }
   }
 
@@ -2650,26 +2836,6 @@ function deduplicateResults(results) {
   return deduplicated;
 }
 
-/**
- * Augment response dengan related information
- */
-export function augmentResponseWithContext(response, knowledgeBase, userQuery) {
-  const related = smartKBQuery(userQuery, knowledgeBase, {
-    searchDepth: 'standard',
-    maxResults: 3
-  });
-
-  if (related.length > 1) {
-    const suggestions = related.slice(1).map(r => r.question).join('\n• ');
-
-    response.suggestedQuestions = [
-      `Kamu juga tertarik dengan:\n• ${suggestions}`,
-      `Topik terkait yang mungkin kamu mau tahu:\n• ${suggestions}`
-    ];
-  }
-
-  return response;
-}
 
 /**
  * Clear cache (optional)
@@ -2678,23 +2844,3 @@ export function clearKBCache() {
   QUERY_CACHE.clear();
 }
 
-/**
- * Get cache stats (for monitoring)
- */
-export function getCacheStats() {
-  return {
-    itemsInCache: QUERY_CACHE.size,
-    cacheSize: JSON.stringify([...QUERY_CACHE]).length,
-    ttl: CACHE_TTL
-  };
-}
-
-/**
- * Batch search untuk multiple queries
- */
-export function batchKBQuery(queries, knowledgeBase, options = {}) {
-  return queries.map(query => ({
-    query,
-    results: smartKBQuery(query, knowledgeBase, options)
-  }));
-}

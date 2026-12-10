@@ -1,12 +1,13 @@
 /**
  * Netlify Function Wrapper for SaipulAI API
  * Endpoint: /.netlify/functions/saipul -> diproksikan dari /api/saipul
+ *
+ * Sengaja memakai named import/export `handler` (bukan default) agar
+ * bundler Netlify (esbuild -> CJS) tidak salah membungkus default-import.
  */
 
-import saipulHandler from '../../api/saipul.js';
+import { handleNetlifyEvent } from '../../api/saipul.js';
 
-export const handler = async (event, context) => {
-  return await saipulHandler(event, context);
+export const handler = async (event) => {
+  return await handleNetlifyEvent(event);
 };
-
-export default saipulHandler;

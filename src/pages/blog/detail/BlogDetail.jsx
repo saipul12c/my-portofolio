@@ -260,6 +260,51 @@ function BlogGalleryItem({ img, index, title, onOpenLightbox }) {
   );
 }
 
+/**
+ * Bar progress baca yang diperbarui langsung ke DOM via ref + rAF.
+ * Versi sebelumnya memakai state React yang di-set pada SETIAP event
+ * scroll, sehingga seluruh halaman artikel ter-render ulang terus-menerus
+ * selama scroll (penyebab utama freeze di halaman ini).
+ */
+function ReadingProgressBar() {
+  const barRef = useRef(null);
+
+  useEffect(() => {
+    let ticking = false;
+    const update = () => {
+      const totalHeight = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = totalHeight > 0
+        ? Math.min(1, Math.max(0, window.scrollY / totalHeight))
+        : 0;
+      if (barRef.current) {
+        barRef.current.style.transform = `scaleX(${progress})`;
+      }
+    };
+    const handleScroll = () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(() => {
+          update();
+          ticking = false;
+        });
+      }
+    };
+    update();
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => window.removeEventListener("scroll", handleScroll);
+  }, []);
+
+  return (
+    <div className="fixed top-0 left-0 w-full h-1.5 z-50 bg-gray-900/60 backdrop-blur-md">
+      <div
+        ref={barRef}
+        className="h-full w-full origin-left bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-500 shadow-[0_0_12px_rgba(6,182,212,0.8)]"
+        style={{ transform: "scaleX(0)" }}
+      />
+    </div>
+  );
+}
+
 export default function BlogDetail() {
   const { slug } = useParams();
   const navigate = useNavigate();
@@ -279,7 +324,6 @@ export default function BlogDetail() {
   const [isLiked, setIsLiked] = useState(false);
   const [isBookmarked, setIsBookmarked] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
-  const [readingProgress, setReadingProgress] = useState(0);
   const [lightboxImage, setLightboxImage] = useState(null);
   const [showTOC, setShowTOC] = useState(true);
   const [relatedLimit, _setRelatedLimit] = useState(6);
@@ -345,15 +389,23 @@ export default function BlogDetail() {
     return list;
   }, [post?.content]);
 
-  // 3. Scroll listener untuk reading progress & back-to-top
+  // 3. Visibilitas tombol back-to-top: rAF-throttled dan hanya setState
+  // bila ambang benar-benar berubah (progress bar diurus ReadingProgressBar).
   useEffect(() => {
+    let ticking = false;
+    let currentShow = false;
     const handleScroll = () => {
-      const totalHeight = document.documentElement.scrollHeight - window.innerHeight;
-      if (totalHeight > 0) {
-        const progress = (window.scrollY / totalHeight) * 100;
-        setReadingProgress(Math.min(100, Math.max(0, progress)));
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(() => {
+          const shouldShow = window.scrollY > 400;
+          if (shouldShow !== currentShow) {
+            currentShow = shouldShow;
+            setShowScrollTop(shouldShow);
+          }
+          ticking = false;
+        });
       }
-      setShowScrollTop(window.scrollY > 400);
     };
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
@@ -484,15 +536,6 @@ export default function BlogDetail() {
       setIsSubmittingComment(false);
     }
   };
-
-  // Handle scroll untuk tombol back to top
-  useEffect(() => {
-    const handleScroll = () => {
-      setShowScrollTop(window.scrollY > 400);
-    };
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
 
   // Scroll to top function
   const scrollToTop = () => {
@@ -692,12 +735,7 @@ export default function BlogDetail() {
         />
       )}
       {/* 🚀 Reading Progress Bar */}
-      <div className="fixed top-0 left-0 w-full h-1.5 z-50 bg-gray-900/60 backdrop-blur-md">
-        <div
-          className="h-full bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-500 shadow-[0_0_12px_rgba(6,182,212,0.8)] transition-all duration-75 ease-out"
-          style={{ width: `${readingProgress}%` }}
-        />
-      </div>
+      <ReadingProgressBar />
 
       {/* Scroll to Top Button */}
       {showScrollTop && (

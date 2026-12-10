@@ -6,7 +6,6 @@ import { ErrorBoundary } from "react-error-boundary";
 import { useRecaptcha } from "../context/useRecaptcha";
 import { useMaintenance } from "../context/useMaintenance";
 import { useNavigate } from "react-router-dom";
-import { runWhenIdle } from "../utils/deviceProfiler";
 
 // Dynamic imports untuk Chatbot & Settings agar bundle awal ringan di HP
 const ChatbotWindow = lazy(() =>
@@ -25,10 +24,20 @@ const loadKnowledgeBaseAsync = () => {
   if (cachedKB) return Promise.resolve({ kb: cachedKB, stats: cachedStats });
   if (kbLoadingPromise) return kbLoadingPromise;
 
-  kbLoadingPromise = import("../utils/ai/knowledgeBase")
+  kbLoadingPromise = import("./helpbutton/utils/dataAggregator.js")
     .then(({ getUnifiedKnowledgeBase, getKnowledgeStats }) => {
       cachedKB = getUnifiedKnowledgeBase();
       cachedStats = getKnowledgeStats();
+      // Aktifkan jalur transformer 384-D + panaskan indeks embedding 256-D
+      // di latar belakang (non-blocking), agar query pertama tidak membeku.
+      if (typeof window !== 'undefined') {
+        import("../utils/ai/neural/deepNeuralPipeline")
+          .then((pipeline) => {
+            pipeline.warmUpNeuralIndex(cachedKB);
+            return pipeline.ensureLargeScaleTransformerLoaded();
+          })
+          .catch(() => { /* jalur native tetap aktif */ });
+      }
       return { kb: cachedKB, stats: cachedStats };
     })
     .catch((err) => {
@@ -74,12 +83,10 @@ export default function HelpButton() {
   const { config: maintenanceConfig } = useMaintenance();
   const navigate = useNavigate();
 
-  // Predictive background prefetch saat browser HP idle
-  useEffect(() => {
-    runWhenIdle(() => {
-      prefetchChatbotAssets();
-    }, 3500);
-  }, []);
+  // Prefetch aset chatbot hanya dari intent (hover/touch tombol, lihat
+  // handleIntentPrefetch): prefetch idle mengunduh chunk ChatbotWindow +
+  // KnowledgeBase di latar belakang dan berebut CPU/jaringan dengan konten
+  // halaman (mis. video autoplay di homepage).
 
   // Listen for navigation events from chatbot components
   useEffect(() => {

@@ -28,6 +28,128 @@ import softskillsData from "../data/skills/softskills.json";
 import specializationsData from "../data/skills/specializations.json";
 import experiencesData from "../data/pengalaman/experiences.json";
 
+/**
+ * Video yang hanya diunduh/diputar saat terlihat di viewport.
+ * Sebelumnya semua card memakai autoPlay: 4 Shorts pertama saja ±26 MB
+ * (30 MB total folder rapat) terunduh & ter-decode sekaligus, termasuk
+ * saat di luar layar — sumber utama homepage terasa berat dan freeze.
+ */
+function LazyPlayVideo({ src, poster, className, onLoadedData, onError }) {
+  const videoRef = useRef(null);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          el.play().catch(() => {});
+        } else {
+          el.pause();
+        }
+      },
+      { threshold: 0.25 }
+    );
+    observer.observe(el);
+    const handleVisibility = () => {
+      if (document.hidden) el.pause();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, []);
+
+  return (
+    <video
+      ref={videoRef}
+      src={src}
+      poster={poster}
+      muted
+      loop
+      playsInline
+      preload="none"
+      onLoadedData={onLoadedData}
+      onError={onError}
+      className={className}
+    />
+  );
+}
+
+/** Countdown terisolasi: tick 1 detiknya cukup me-render komponen ini,
+ *  bukan seluruh Home (1760 baris) seperti sebelumnya. */
+function LaunchCountdown({ launchDate, labels, themeClasses, IconComponent }) {
+  const [remaining, setRemaining] = useState({ years: 0, days: 0, hours: 0, minutes: 0, seconds: 0 });
+
+  useEffect(() => {
+    if (!launchDate) return;
+    const launch = new Date(launchDate).getTime();
+    const update = () => {
+      const distance = launch - Date.now();
+      if (distance <= 0) {
+        setRemaining({ years: 0, days: 0, hours: 0, minutes: 0, seconds: 0 });
+        return;
+      }
+      const dayMs = 1000 * 60 * 60 * 24;
+      const yearMs = dayMs * 365;
+      const y = Math.floor(distance / yearMs);
+      const remainder = distance % yearMs;
+      setRemaining({
+        years: y,
+        days: Math.floor(remainder / dayMs),
+        hours: Math.floor((remainder % dayMs) / (1000 * 60 * 60)),
+        minutes: Math.floor((remainder % (1000 * 60 * 60)) / (1000 * 60)),
+        seconds: Math.floor((remainder % (1000 * 60)) / 1000),
+      });
+    };
+    update();
+    const interval = setInterval(() => {
+      if (!document.hidden) update();
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [launchDate]);
+
+  const labelYears = labels?.years || "Years";
+  const labelDays = labels?.days || "Days";
+  const labelHours = labels?.hours || "Hours";
+  const labelMinutes = labels?.minutes || "Minutes";
+  const labelSeconds = labels?.seconds || "Seconds";
+
+  const items = remaining.years > 0
+    ? [
+        { value: remaining.years, label: labelYears },
+        { value: remaining.days, label: labelDays },
+        { value: remaining.hours, label: labelHours },
+        { value: remaining.minutes, label: labelMinutes },
+      ]
+    : [
+        { value: remaining.days, label: labelDays },
+        { value: remaining.hours, label: labelHours },
+        { value: remaining.minutes, label: labelMinutes },
+        { value: remaining.seconds, label: labelSeconds },
+      ];
+
+  return (
+    <div className={`bg-black/30 rounded-xl p-6 border ${themeClasses.boxBorder}`}>
+      <div className="flex items-center gap-2 justify-center mb-4">
+        <IconComponent className={`w-4 h-4 ${themeClasses.accentText}`} />
+        <p className={`text-sm ${themeClasses.accentText} font-semibold text-center`}>
+          ⏰ Launch Countdown
+        </p>
+      </div>
+      <div className="grid grid-cols-4 gap-3 text-center">
+        {items.map((item, index) => (
+          <div key={index} className={`${themeClasses.boxBg} rounded-lg p-3 border ${themeClasses.boxBorder} transition-colors`}>
+            <div className="text-2xl font-bold text-white">{item.value}</div>
+            <div className={`text-xs ${themeClasses.accentText} mt-1`}>{item.label}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // 📸 Komponen Card Galeri dengan Optimasi Pemuatan Gambar & Multi-Layer Error Fallback
 function OptimizedGalleryCard({ item, isActive }) {
   const [isLoaded, setIsLoaded] = useState(false);
@@ -105,12 +227,9 @@ function OptimizedGalleryCard({ item, isActive }) {
             </p>
           </div>
         ) : isVideo ? (
-          <video
-            src={displaySrc}
-            muted
-            loop
-            autoPlay
-            playsInline
+          <LazyPlayVideo
+            src={typeof item?.src === "string" ? item.src : displaySrc}
+            poster={item?.poster || item?.thumbnail || undefined}
             onLoadedData={() => setIsLoaded(true)}
             onError={handleMediaError}
             className={`w-full h-full object-cover group-hover:scale-110 transition-transform duration-500 ${isLoaded ? "opacity-100" : "opacity-0"
@@ -177,11 +296,6 @@ export default function Home() {
   const [comingSoon, setComingSoon] = useState([]);
   const [currentComingSoonIndex, setCurrentComingSoonIndex] = useState(0);
   const [isHoveredComingSoon, setIsHoveredComingSoon] = useState(false);
-  const [days, setDays] = useState(0);
-  const [years, setYears] = useState(0);
-  const [hours, setHours] = useState(0);
-  const [minutes, setMinutes] = useState(0);
-  const [seconds, setSeconds] = useState(0);
 
   // 🔄 Load data dari JSON & Supabase
   useEffect(() => {
@@ -221,6 +335,7 @@ export default function Home() {
     if (!comingSoon || comingSoon.length <= 1 || isHoveredComingSoon) return;
 
     const rotateInterval = setInterval(() => {
+      if (document.hidden) return;
       setCurrentComingSoonIndex((prev) => (prev + 1) % comingSoon.length);
     }, 6000);
 
@@ -232,6 +347,7 @@ export default function Home() {
     if (!blogs || blogs.length <= 1 || isHoveredBlog) return;
 
     const blogInterval = setInterval(() => {
+      if (document.hidden) return;
       setCurrentBlogIndex((prev) => (prev + 1) % blogs.length);
     }, 3000);
 
@@ -254,6 +370,7 @@ export default function Home() {
     const slotCount = Math.min(6, gallery.length);
 
     const galleryInterval = setInterval(() => {
+      if (document.hidden) return;
       setActiveGallerySlot((currentSlot) => {
         const slotToUpdate = currentSlot % slotCount;
         const nextSlot = (slotToUpdate + 1) % slotCount;
@@ -319,6 +436,7 @@ export default function Home() {
     const slotCount = Math.min(4, shorts.length);
 
     const shortsInterval = setInterval(() => {
+      if (document.hidden) return;
       setActiveShortSlot((currentSlot) => {
         const slotToUpdate = currentSlot % slotCount;
         const nextSlot = (slotToUpdate + 1) % slotCount;
@@ -356,55 +474,6 @@ export default function Home() {
       return nextSlot;
     });
   };
-
-  // 🕒 Countdown timer untuk proyek coming soon yang sedang aktif
-  useEffect(() => {
-    const currentProject = comingSoon?.[currentComingSoonIndex] || comingSoon?.[0];
-    if (!currentProject?.launchDate) return;
-
-    const launchDate = new Date(currentProject.launchDate).getTime();
-
-    const updateCountdown = () => {
-      const now = new Date().getTime();
-      const distance = launchDate - now;
-
-      if (distance > 0) {
-        const dayMs = 1000 * 60 * 60 * 24;
-        const yearMs = dayMs * 365;
-
-        const y = Math.floor(distance / yearMs);
-        let remainder = distance % yearMs;
-
-        const d = y > 0 ? Math.floor(remainder / dayMs) : Math.floor(distance / dayMs);
-        if (y > 0) {
-          remainder = remainder % dayMs;
-        } else {
-          remainder = distance % dayMs;
-        }
-
-        const h = Math.floor(remainder / (1000 * 60 * 60));
-        const m = Math.floor((remainder % (1000 * 60 * 60)) / (1000 * 60));
-        const s = Math.floor((remainder % (1000 * 60)) / 1000);
-
-        setYears(y);
-        setDays(d);
-        setHours(h);
-        setMinutes(m);
-        setSeconds(s);
-      } else {
-        setYears(0);
-        setDays(0);
-        setHours(0);
-        setMinutes(0);
-        setSeconds(0);
-      }
-    };
-
-    updateCountdown();
-    const interval = setInterval(updateCountdown, 1000);
-
-    return () => clearInterval(interval);
-  }, [comingSoon, currentComingSoonIndex]);
 
   // Fungsi getIconComponent untuk mapping icon
   const getIconComponent = (iconName) => {
@@ -510,9 +579,9 @@ export default function Home() {
       />
       {/* Background glow effects */}
       <div className="absolute inset-0 -z-10">
-        <div className="absolute top-10 left-10 w-64 h-64 bg-cyan-500/20 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute bottom-10 right-10 w-72 h-72 bg-purple-500/20 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute top-1/2 right-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl animate-pulse animation-delay-2000" />
+        <div className="absolute top-10 left-10 w-64 h-64 bg-cyan-500/20 rounded-full blur-3xl" />
+        <div className="absolute bottom-10 right-10 w-72 h-72 bg-purple-500/20 rounded-full blur-3xl" />
+        <div className="absolute top-1/2 right-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl animation-delay-2000" />
       </div>
 
       {/* ━━━ HERO SECTION ━━━ */}
@@ -1160,43 +1229,13 @@ export default function Home() {
                           </div>
                         )}
 
-                        {/* Countdown Timer */}
-                        <div className={`bg-black/30 rounded-xl p-6 border ${themeClasses.boxBorder}`}>
-                          <div className="flex items-center gap-2 justify-center mb-4">
-                            <IconComponent className={`w-4 h-4 ${themeClasses.accentText}`} />
-                            <p className={`text-sm ${themeClasses.accentText} font-semibold text-center`}>
-                              ⏰ Launch Countdown
-                            </p>
-                          </div>
-                          <div className="grid grid-cols-4 gap-3 text-center">
-                            {(() => {
-                              const labelYears = project?.countdownLabels?.years || "Years";
-                              const labelDays = project?.countdownLabels?.days || "Days";
-                              const labelHours = project?.countdownLabels?.hours || "Hours";
-                              const labelMinutes = project?.countdownLabels?.minutes || "Minutes";
-                              const labelSeconds = project?.countdownLabels?.seconds || "Seconds";
-
-                              const items = years > 0 ? [
-                                { value: years, label: labelYears },
-                                { value: days, label: labelDays },
-                                { value: hours, label: labelHours },
-                                { value: minutes, label: labelMinutes }
-                              ] : [
-                                { value: days, label: labelDays },
-                                { value: hours, label: labelHours },
-                                { value: minutes, label: labelMinutes },
-                                { value: seconds, label: labelSeconds }
-                              ];
-
-                              return items.map((item, index) => (
-                                <div key={index} className={`${themeClasses.boxBg} rounded-lg p-3 border ${themeClasses.boxBorder} transition-colors`}>
-                                  <div className="text-2xl font-bold text-white">{item.value}</div>
-                                  <div className={`text-xs ${themeClasses.accentText} mt-1`}>{item.label}</div>
-                                </div>
-                              ));
-                            })()}
-                          </div>
-                        </div>
+                        {/* Countdown Timer (terisolasi agar tick 1 detik tidak me-render ulang seluruh Home) */}
+                        <LaunchCountdown
+                          launchDate={project?.launchDate}
+                          labels={project?.countdownLabels}
+                          themeClasses={themeClasses}
+                          IconComponent={IconComponent}
+                        />
 
                         {/* CTA Button */}
                         <div className="flex gap-3 pt-4">
@@ -1654,7 +1693,7 @@ export default function Home() {
                 displayedShortIndices.length;
 
               return (
-                <div key={slotIndex} className="relative h-72 rounded-xl overflow-hidden">
+                <div key={slotIndex} className="relative mx-auto w-full max-w-[340px] aspect-[9/16] rounded-xl overflow-hidden">
                   <AnimatePresence mode="wait">
                     <motion.div
                       key={item.id || item.src || shortIdx}
@@ -1666,20 +1705,15 @@ export default function Home() {
                     >
                       <Link to={`/gallery/shorts/${item.id}`} className="block h-full group">
                         <div
-                          className={`relative h-72 rounded-xl overflow-hidden cursor-pointer bg-slate-900/90 border transition-all duration-500 shadow-lg ${
+                          className={`relative h-full rounded-xl overflow-hidden cursor-pointer bg-slate-900/90 border transition-all duration-500 shadow-lg ${
                             isActive
                               ? "border-pink-400/60 ring-1 ring-pink-400/30 shadow-pink-500/20"
                               : "border-white/10 hover:border-pink-400/50"
                           }`}
                         >
-                          <video
+                          <LazyPlayVideo
                             src={item.src}
                             poster={item.poster || item.thumbnail}
-                            muted
-                            loop
-                            autoPlay
-                            playsInline
-                            preload="metadata"
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                           />
 

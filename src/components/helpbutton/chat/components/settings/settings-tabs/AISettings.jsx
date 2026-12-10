@@ -1,6 +1,54 @@
-import { MessageSquare, Sparkles, Brain, Calculator } from "lucide-react";
+import { useMemo } from "react";
+import { MessageSquare, Sparkles, Brain, Calculator, BarChart3 } from "lucide-react";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { AI_MODELS, TOKEN_OPTIONS } from "../settingsConfig";
+import { storageService } from "../../logic/utils/storageService";
+
+function AIQualityPanel() {
+  const stats = useMemo(() => {
+    try {
+      const metrics = storageService.get('saipul_response_metrics', []);
+      const list = Array.isArray(metrics) ? metrics : [];
+      const withConf = list.filter(m => typeof m.confidence === 'number');
+      const avgConf = withConf.length ? Math.round((withConf.reduce((a, m) => a + m.confidence, 0) / withConf.length) * 100) : null;
+      const lowCount = list.filter(m => (typeof m.confidence === 'number' && m.confidence < 0.5) || String(m.source || '').includes('none')).length;
+      const candidates = storageService.get('saipul_regression_candidates', []);
+      return {
+        total: list.length,
+        avgConf,
+        lowShare: list.length ? Math.round((lowCount / list.length) * 100) : 0,
+        candidates: Array.isArray(candidates) ? candidates.length : 0
+      };
+    } catch {
+      return { total: 0, avgConf: null, lowShare: 0, candidates: 0 };
+    }
+  }, []);
+
+  return (
+    <div className="p-3 bg-[var(--saipul-bg-input)] border border-[var(--saipul-border)] rounded-lg space-y-2">
+      <h4 className="text-sm font-medium flex items-center gap-1.5" style={{ color: 'var(--saipul-text-primary)' }}>
+        <BarChart3 size={15} style={{ color: 'var(--saipul-accent)' }} /> Kualitas Respons (perangkat ini)
+      </h4>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="p-2 rounded-lg" style={{ background: 'var(--saipul-bg-card)', border: '1px solid var(--saipul-border)' }}>
+          <div className="text-base font-bold" style={{ color: 'var(--saipul-text-primary)' }}>{stats.total}</div>
+          <div className="text-[10px]" style={{ color: 'var(--saipul-text-secondary)' }}>Respons tercatat</div>
+        </div>
+        <div className="p-2 rounded-lg" style={{ background: 'var(--saipul-bg-card)', border: '1px solid var(--saipul-border)' }}>
+          <div className="text-base font-bold" style={{ color: 'var(--saipul-text-primary)' }}>{stats.avgConf !== null ? `${stats.avgConf}%` : '—'}</div>
+          <div className="text-[10px]" style={{ color: 'var(--saipul-text-secondary)' }}>Rata-rata keyakinan</div>
+        </div>
+        <div className="p-2 rounded-lg" style={{ background: 'var(--saipul-bg-card)', border: '1px solid var(--saipul-border)' }}>
+          <div className="text-base font-bold" style={{ color: 'var(--saipul-text-primary)' }}>{stats.lowShare}%</div>
+          <div className="text-[10px]" style={{ color: 'var(--saipul-text-secondary)' }}>Keyakinan rendah</div>
+        </div>
+      </div>
+      <p className="text-[11px]" style={{ color: 'var(--saipul-text-secondary)' }}>
+        Kandidat regresi dari laporan pengguna: <strong>{stats.candidates}</strong> (tersimpan lokal; tidak dikirim ke mana pun).
+      </p>
+    </div>
+  );
+}
 
 export function AISettings({ settings, handleSave }) {
   const RESPONSE_STYLES = [
@@ -130,7 +178,39 @@ export function AISettings({ settings, handleSave }) {
             id="autoSuggestions"
           />
         </div>
+
+        <div className="flex items-center justify-between p-3 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
+          <div className="flex items-center gap-2">
+            <Brain size={16} className="text-[var(--saipul-accent)]" />
+            <div>
+              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Model Generatif Lokal (beta)</span>
+              <p className="text-xs text-[var(--saipul-text-secondary)]">Unduh model bahasa kecil (±200 MB) untuk membantu menjawab di luar templat. Berjalan 100% di perangkat; nonaktif secara default.</p>
+            </div>
+          </div>
+          <ToggleSwitch
+            checked={settings.enableLocalLLM}
+            onChange={(value) => handleSave("enableLocalLLM", value)}
+            id="enableLocalLLM"
+          />
+        </div>
+
+        <div className="flex items-center justify-between p-3 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
+          <div className="flex items-center gap-2">
+            <Brain size={16} className="text-[var(--saipul-accent)]" />
+            <div>
+              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Pemahaman Gambar (beta)</span>
+              <p className="text-xs text-[var(--saipul-text-secondary)]">Caption otomatis untuk gambar yang diunggah via model lokal (unduhan pertama ±100 MB). Nonaktif secara default.</p>
+            </div>
+          </div>
+          <ToggleSwitch
+            checked={settings.enableVision}
+            onChange={(value) => handleSave("enableVision", value)}
+            id="enableVision"
+          />
+        </div>
       </div>
+
+      <AIQualityPanel />
     </div>
   );
 }

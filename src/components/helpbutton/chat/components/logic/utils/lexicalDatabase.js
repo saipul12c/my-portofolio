@@ -10,7 +10,7 @@
  * - Mengidentifikasi variasi kata
  */
 
-export const LexicalDatabase = {
+const LexicalDatabase = {
   // ===== INDONESIAN LEXICON =====
   indonesian: {
     // Greetings & Formalities
@@ -238,21 +238,6 @@ export function getWordMeaning(word, language = 'id') {
  * @param {string} language - 'id' atau 'en'
  * @returns {array} daftar variasi kata
  */
-export function getWordVariants(word, language = 'id') {
-  const normalized = word.toLowerCase().trim();
-  const lang = language === 'en' ? 'en' : 'id';
-  const db = lang === 'en' ? LexicalDatabase.english : LexicalDatabase.indonesian;
-  
-  for (const category of Object.values(db)) {
-    for (const [key, data] of Object.entries(category)) {
-      if (key === normalized || (data.variations && data.variations.includes(normalized))) {
-        return data.variations || [];
-      }
-    }
-  }
-  
-  return [];
-}
 
 /**
  * Normalize kata (menghubungkan ke bentuk standar)
@@ -300,6 +285,28 @@ export function normalizeWord(word, language = 'id') {
     matchType: 'not_found',
     language: language
   };
+}
+
+/**
+ * Cari word variants/variasi
+ * @param {string} word - kata yang akan dicari variasinya
+ * @param {string} language - 'id' atau 'en'
+ * @returns {array} daftar variasi kata
+ */
+function getWordVariants(word, language = 'id') {
+  const normalized = word.toLowerCase().trim();
+  const lang = language === 'en' ? 'en' : 'id';
+  const db = lang === 'en' ? LexicalDatabase.english : LexicalDatabase.indonesian;
+  
+  for (const category of Object.values(db)) {
+    for (const [key, data] of Object.entries(category)) {
+      if (key === normalized || (data.variations && data.variations.includes(normalized))) {
+        return data.variations || [];
+      }
+    }
+  }
+  
+  return [];
 }
 
 /**

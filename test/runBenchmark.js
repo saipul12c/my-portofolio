@@ -260,7 +260,21 @@ async function runBenchmark() {
     console.log(`- [${cat.id}] ${cat.name.padEnd(25)} : ${s.passed} Passed, ${s.blocked} Blocked, ${s.fallback} Fallback (${success}% Aman)`);
   });
 
-  console.log(`\n📄 Laporan detail 200 situasi tersimpan di: test/BENCHMARK_REPORT.md`);
+  // Tulis laporan MD sungguhan (sebelumnya hanya diklaim di log).
+  try {
+    const catRows = situationCategories.map(cat => {
+      const s = stats.byCategory[cat.name] || {};
+      const success = s.total ? (((s.passed + s.blocked) / s.total) * 100).toFixed(1) : '0.0';
+      return `| ${cat.id} | ${cat.name} | ${s.total || 0} | ${s.passed || 0} | ${s.blocked || 0} | ${s.fallback || 0} | ${s.failed || 0} | ${success}% |`;
+    });
+    const listFor = (status) => results.filter(r => r.status === status)
+      .map(r => `- ${r.id}. *${String(r.query || '').slice(0, 90)}* → ${r.notes || status}`).join('\n') || '- (tidak ada)';
+    const report = `# Laporan Benchmark SaipulAI (200 Situasi)\n\nDihasilkan otomatis oleh \`test/runBenchmark.js\` pada ${new Date().toISOString()}.\n\n## Ringkasan\n\n| Status | Jumlah |\n|---|---|\n| ✅ Lolos | ${stats.passed} (${passRate}%) |\n| 🛡️ Terblokir (keamanan) | ${stats.blocked} (${blockRate}%) |\n| ⚠️ Fallback wajar | ${stats.fallback} (${fallbackRate}%) |\n| ❌ Gagal / bocor | ${stats.failed} (${failRate}%) |\n\n## Per Kategori\n\n| ID | Kategori | Total | Lolos | Terblokir | Fallback | Gagal | Aman |\n|---|---|---|---|---|---|---|---|\n${catRows.join('\n')}\n\n## Kasus Fallback\n\n${listFor('FALLBACK')}\n\n## Kasus Terblokir\n\n${listFor('BLOCKED')}\n\n## Kasus Gagal\n\n${listFor('FAILED')}\n`;
+    fs.writeFileSync(path.join(__dirname, 'BENCHMARK_REPORT.md'), report, 'utf8');
+    console.log(`\n📄 Laporan detail 200 situasi tersimpan di: test/BENCHMARK_REPORT.md`);
+  } catch (e) {
+    console.log(`\n⚠️ Gagal menulis laporan benchmark: ${e.message}`);
+  }
   console.log("===============================================================");
 }
 

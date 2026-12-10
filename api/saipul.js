@@ -26,7 +26,9 @@ import { getUnifiedKnowledgeBase } from '../src/utils/ai/knowledgeBase.js';
 import { smartKBQuery } from '../src/components/helpbutton/chat/components/logic/utils/smartKBQuery.js';
 import { getKnowledgeResponse } from '../src/components/helpbutton/chat/components/logic/utils/knowledgeBase.js';
 import { getSmartReply } from '../src/components/helpbutton/chat/components/logic/utils/responseGenerator.js';
+import { getDataStatistics } from '../src/components/helpbutton/chat/components/logic/utils/dataIntegration.js';
 import { processDeepNeuralQuery, formatNeuralAnswer } from '../src/utils/ai/neural/deepNeuralPipeline.js';
+import { detectPII } from '../src/components/helpbutton/chat/components/logic/utils/piiDetector.js';
 
 // Konfigurasi Batas Keamanan & Rate Limiting
 const RATE_LIMIT_WINDOW_MS = 60000; // 1 menit
@@ -118,7 +120,14 @@ let unifiedKBCache = null;
 export function getKnowledgeBase() {
   if (!unifiedKBCache) {
     try {
-      unifiedKBCache = getUnifiedKnowledgeBase();
+      // API publik tidak boleh mengutip isi room diskusi mentah — cukup topik agregatnya.
+      unifiedKBCache = { ...getUnifiedKnowledgeBase(), discussionRoom: [] };
+      // Panaskan indeks neural di tick berikutnya agar request pertama tidak
+      // menanggung komputasi embedding sinkron beberapa detik.
+      const t = setTimeout(() => {
+        try { processDeepNeuralQuery('warmup', unifiedKBCache); } catch { /* lazy fallback */ }
+      }, 0);
+      if (t && typeof t.unref === 'function') t.unref();
     } catch (e) {
       console.warn('Gagal memuat getUnifiedKnowledgeBase di api/saipul.js:', e);
       unifiedKBCache = {};
@@ -312,7 +321,7 @@ export function generateResponse(query, opts = 'friendly') {
   try {
     const greetingMatch = recognizeGreeting(rawText);
     // Jika match adalah sapaan murni atau basa-basi (bukan pola pertanyaan generic seperti howTo/why yang butuh pengetahuan), langsung kembalikan
-    const isGenericQuestion = greetingMatch?.patternType === 'howToQuestion' || greetingMatch?.patternType === 'whyQuestion';
+    const isGenericQuestion = greetingMatch?.patternType === 'howToQuestion' || greetingMatch?.patternType === 'whyQuestion' || greetingMatch?.patternType === 'whatIsQuestion';
     if (greetingMatch && greetingMatch.text && !isGenericQuestion) {
       let finalGreeting = greetingMatch.text;
       if (queryDynamics.suggestedBridge) {
@@ -732,8 +741,15 @@ function formatNetlifySse(resObj, query, headers) {
  * Universal Serverless HTTP Handler (Node.js, Vite Middleware, & Netlify Functions)
  */
 export default async function handler(req, res) {
-  // Kompatibilitas Netlify Functions / AWS Lambda: handler(event, context)
-  if (req && !res && (req.httpMethod || req.rawUrl)) {
+  // Kompatibilitas Netlify Functions / AWS Lambda: handler(event, context).
+  // Netlify selalu mengisi `context`, jadi deteksi tidak boleh `!res`;
+  // cukup cek bentuk event dan tidak adanya API Node Response (setHeader).
+  const isLambdaEvent = Boolean(
+    req &&
+      (req.httpMethod || req.rawUrl || req.requestContext?.http?.method) &&
+      typeof res?.setHeader !== 'function'
+  );
+  if (isLambdaEvent) {
     return handleNetlifyEvent(req);
   }
 
@@ -797,7 +813,8 @@ export default async function handler(req, res) {
           stream: { method: "GET", path: "/api/saipul?q=YOUR_QUERY&stream=true" },
           quick: { method: "GET", path: "/api/saipul?q=YOUR_QUERY" }
         },
-        security: "Zero Sensitive Keys Required • PII Filter Active • In-Memory Rate Limiting • 64KB Payload Limit • OWASP Headers"
+        security: "Zero Sensitive Keys Required • PII Filter Active • In-Memory Rate Limiting • 64KB Payload Limit • OWASP Headers",
+        knowledgeStatistics: getDataStatistics(getKnowledgeBase())
       }));
     }
 
@@ -871,8 +888,9 @@ export default async function handler(req, res) {
         }));
       }
 
-      // PII Security Check
-      const hasPII = PII_PATTERNS.some(pat => pat.test(message));
+      // PII Security Check — detektor bersama dengan jalur browser (piiDetector)
+      // ditambah pola spesifik API (password=kredensial eksplisit).
+      const hasPII = PII_PATTERNS.some(pat => pat.test(message)) || detectPII(message).length > 0;
       if (hasPII) {
         res.statusCode = 400;
         res.setHeader('Content-Type', 'application/json');
@@ -915,7 +933,7 @@ export default async function handler(req, res) {
 /**
  * Handler Khusus saat berjalan di Netlify Functions / AWS Lambda
  */
-async function handleNetlifyEvent(event) {
+export async function handleNetlifyEvent(event) {
   const headers = {
     ...SECURITY_HEADERS,
     'Content-Type': 'application/json'
@@ -1037,7 +1055,7 @@ async function handleNetlifyEvent(event) {
       };
     }
 
-    if (PII_PATTERNS.some(pat => pat.test(message))) {
+    if (PII_PATTERNS.some(pat => pat.test(message)) || detectPII(message).length > 0) {
       return {
         statusCode: 400,
         headers,

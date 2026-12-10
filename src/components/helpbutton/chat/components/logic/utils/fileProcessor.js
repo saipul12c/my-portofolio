@@ -1,3 +1,5 @@
+import LZString from 'lz-string';
+
 export const STORAGE_KEYS = {
   UPLOADED_DATA: 'saipul_uploaded_data',
   FILE_METADATA: 'saipul_file_metadata'
@@ -27,11 +29,13 @@ export function formatFileSize(bytes) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
+const LZ_PREFIX = 'LZ:';
+
 function maybeDecompress(v) {
   try {
     if (!v) return null;
-    if (typeof window !== 'undefined' && window.LZString && typeof window.LZString.decompress === 'function') {
-      const decompressed = window.LZString.decompress(v);
+    if (typeof v === 'string' && v.startsWith(LZ_PREFIX)) {
+      const decompressed = LZString.decompressFromUTF16(v.slice(LZ_PREFIX.length));
       if (decompressed) return JSON.parse(decompressed);
     }
     return JSON.parse(v);
@@ -47,8 +51,11 @@ function maybeDecompress(v) {
 function maybeCompress(obj) {
   try {
     const str = JSON.stringify(obj);
-    if (typeof window !== 'undefined' && window.LZString && typeof window.LZString.compress === 'function') {
-      return window.LZString.compress(str);
+    const compressed = LZString.compressToUTF16(str);
+    // Hanya pakai format terkompresi (prefix LZ:) bila benar-benar lebih kecil;
+    // payload kecil disimpan polos agar mudah diperiksa di storage.
+    if (compressed && compressed.length < str.length) {
+      return `${LZ_PREFIX}${compressed}`;
     }
     return str;
   } catch {
@@ -171,9 +178,11 @@ export function removeSingleUploadedFile(fileName) {
     localStorage.setItem(STORAGE_KEYS.UPLOADED_DATA, maybeCompress(updatedData));
     localStorage.setItem(STORAGE_KEYS.FILE_METADATA, maybeCompress(updatedMetadata));
 
-    window.dispatchEvent(new CustomEvent('saipul_kb_updated', {
-      detail: { knowledgeBase: null, uploadedData: updatedData, fileMetadata: updatedMetadata }
-    }));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('saipul_kb_updated', {
+        detail: { knowledgeBase: null, uploadedData: updatedData, fileMetadata: updatedMetadata }
+      }));
+    }
 
     return { updatedData, updatedMetadata };
   } catch (err) {
@@ -206,8 +215,59 @@ export function validateFile(file, settings = {}) {
   return { ok: true, extension };
 }
 
+const BINARY_TEXT_EXTENSIONS = ['pdf', 'docx', 'doc', 'xlsx', 'xls'];
+
+// Ekstraksi teks asli untuk berkas biner — library dimuat lazy HANYA saat
+// jenis berkas ini diunggah, sehingga tidak membebani bundle awal.
+async function extractBinaryText(file, extension) {
+  const buffer = await file.arrayBuffer();
+  if (extension === 'pdf') {
+    const readWith = async (pdfjs) => {
+      const pdf = await pdfjs.getDocument({ data: buffer }).promise;
+      const pages = [];
+      for (let p = 1; p <= pdf.numPages; p++) {
+        const page = await pdf.getPage(p);
+        const tc = await page.getTextContent();
+        pages.push(tc.items.map(it => it.str).join(' '));
+      }
+      return pages.join('\n');
+    };
+    // Di Node (test/smoke) build utama pdf.js crash; legacy build yang dipakai.
+    if (typeof window === 'undefined') {
+      const legacy = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      return readWith(legacy);
+    }
+    try {
+      const pdfjs = await import('pdfjs-dist/build/pdf.mjs');
+      try {
+        const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+        pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default || workerMod;
+      } catch { /* tanpa worker eksplisit pdf.js memakai fake worker */ }
+      return await readWith(pdfjs);
+    } catch {
+      // Fallback lingkungan non-browser (Node/legacy)
+      const legacy = await import('pdfjs-dist/legacy/build/pdf.mjs');
+      return readWith(legacy);
+    }
+  }
+  if (extension === 'docx' || extension === 'doc') {
+    const mod = await import('mammoth');
+    const mammoth = mod.default || mod;
+    const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+    return result.value || '';
+  }
+  if (extension === 'xlsx' || extension === 'xls') {
+    const mod = await import('xlsx');
+    const XLSX = mod.default || mod;
+    const wb = XLSX.read(buffer, { type: 'array' });
+    return wb.SheetNames.map(name => `[Sheet: ${name}]\n${XLSX.utils.sheet_to_csv(wb.Sheets[name])}`).join('\n');
+  }
+  return '';
+}
+
 /**
- * Ekstraktor teks cerdas untuk berkas teks, markdown, CSV tabel, dan JSON
+ * Ekstraktor teks cerdas untuk berkas teks, markdown, CSV tabel, JSON,
+ * serta PDF/DOCX/XLSX biner (ekstraksi isi sungguhan, bukan metadata).
  */
 export function processFileGeneric(file, settings = {}) {
   return new Promise((resolve, reject) => {
@@ -216,6 +276,46 @@ export function processFileGeneric(file, settings = {}) {
       if (!validation.ok) return reject(new Error(validation.reason));
 
       const extension = validation.extension;
+
+      const isImage = ['jpg', 'jpeg', 'png'].includes(extension);
+      if (BINARY_TEXT_EXTENSIONS.includes(extension) || (isImage && settings.enableVision)) {
+        (async () => {
+          let textContent = '';
+          let extractionNote = '';
+          try {
+            if (isImage) {
+              // Jalur vision opsional (toggle enableVision): caption lokal, fallback metadata.
+              const { ensureImageCaptionLoaded, captionImage } = await import('../../../../../../utils/ai/neural/imageUnderstanding.js');
+              if (await ensureImageCaptionLoaded()) {
+                const caption = await captionImage(file);
+                if (caption) textContent = `Caption gambar: ${caption}`;
+              }
+              if (!textContent.trim()) extractionNote = 'caption tidak tersedia (model vision nonaktif/gagal dimuat)';
+            } else {
+              textContent = (await extractBinaryText(file, extension) || '').slice(0, 500_000);
+              if (!textContent.trim()) extractionNote = 'konten kosong/tidak terbaca';
+            }
+          } catch (e) {
+            extractionNote = `gagal dibaca (${e.message || 'format tidak didukung'})`;
+          }
+          const finalText = textContent.trim()
+            ? `[Dokumen ${extension.toUpperCase()}: ${file.name}]\n${textContent}`
+            : `[Dokumen ${extension.toUpperCase()}: ${file.name}] Ukuran: ${formatFileSize(file.size)}. Konten belum dapat dibaca (${extractionNote}) — hanya metadata berkas yang terindeks.`;
+          const extracted = extractSentences(finalText, settings.maxSentences || 250);
+          resolve({
+            fileName: file.name,
+            content: finalText,
+            sentences: extracted.slice(0, 300),
+            uploadDate: new Date().toISOString(),
+            wordCount: finalText ? finalText.split(/\s+/).filter(Boolean).length : 0,
+            fileType: file.type || `application/${extension}`,
+            extension,
+            size: file.size
+          });
+        })().catch(reject);
+        return;
+      }
+
       const reader = new FileReader();
 
       reader.onload = (e) => {
@@ -278,28 +378,13 @@ export function processFileGeneric(file, settings = {}) {
               }
               break;
 
-            case 'pdf':
-              textContent = `[Dokumen PDF: ${file.name}]\nUkuran: ${formatFileSize(file.size)}. Dokumen PDF telah terindeks sebagai referensi berkas.`;
-              customSentences.push(`File PDF bernama ${file.name} dengan ukuran ${formatFileSize(file.size)} telah diunggah.`);
-              break;
-
-            case 'doc':
-            case 'docx':
-              textContent = `[Dokumen Word: ${file.name}]\nUkuran: ${formatFileSize(file.size)}. Dokumen Word telah terindeks sebagai referensi berkas.`;
-              customSentences.push(`File dokumen Word bernama ${file.name} telah diunggah ke Knowledge Base.`);
-              break;
-
-            case 'xls':
-            case 'xlsx':
-              textContent = `[Spreadsheet Excel: ${file.name}]\nUkuran: ${formatFileSize(file.size)}. Lembar kerja Excel telah terindeks sebagai referensi berkas.`;
-              customSentences.push(`File spreadsheet Excel bernama ${file.name} telah terdaftar di memori SaipulAI.`);
-              break;
+            // pdf/doc/docx/xls/xlsx ditangani jalur biner di atas (ekstraksi isi asli).
 
             case 'jpg':
             case 'jpeg':
             case 'png':
-              textContent = `[Gambar: ${file.name}]\nTipe: ${file.type}, Ukuran: ${formatFileSize(file.size)}.`;
-              customSentences.push(`File gambar visual ${file.name} telah diunggah.`);
+              textContent = `[Gambar: ${file.name}]\nTipe: ${file.type}, Ukuran: ${formatFileSize(file.size)}. (Analisis isi piksel gambar belum tersedia — hanya metadata yang terindeks.)`;
+              customSentences.push(`File gambar visual ${file.name} telah diunggah (metadata saja, isi piksel belum dianalisis).`);
               break;
 
             default:

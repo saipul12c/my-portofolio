@@ -38,7 +38,8 @@ test('Prediksi harga emas menghasilkan analisis terstruktur dan tidak null', () 
   assert.ok(res, 'Respon prediksi harga tidak boleh null');
   assert.ok(typeof res === 'string' && res.length > 50, 'Respon harus berupa teks terperinci');
   assert.ok(res.includes('Emas batangan'), 'Respon harus menyebutkan Emas batangan');
-  assert.ok(res.includes('Proyeksi Tren'), 'Respon harus memuat proyeksi tren');
+  assert.ok(res.includes('Proyeksi Harga'), 'Respon harus memuat proyeksi harga');
+  assert.ok(res.includes('tidak terhubung ke feed'), 'Respon harus jujur soal batas data real-time, bukan mengarang harga');
 });
 
 test('Prediksi cuaca tidak menghasilkan "item terkait" dan memuat informasi lokasi', () => {

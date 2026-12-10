@@ -293,61 +293,81 @@ async function handleContactSubmission(body, clientIp) {
   };
 }
 
-export default async function handler(req, res) {
-  // Mode Netlify Functions / AWS Lambda: handler(event, context)
-  if (req && !res && (req.httpMethod || req.rawUrl)) {
-    const method = (req.httpMethod || 'GET').toUpperCase();
-    if (method === 'OPTIONS') {
-      return { statusCode: 204, headers: SECURITY_HEADERS, body: '' };
-    }
-    if (method === 'GET') {
-      const result = await handleContactFetch();
-      return {
-        statusCode: result.statusCode,
-        headers: SECURITY_HEADERS,
-        body: JSON.stringify(result.payload)
-      };
-    }
-    if (!['POST', 'PATCH', 'DELETE'].includes(method)) {
-      return {
-        statusCode: 405,
-        headers: SECURITY_HEADERS,
-        body: JSON.stringify({ success: false, error: 'Metode tidak diizinkan.' })
-      };
-    }
-
-    try {
-      const rawBody = req.body || '{}';
-      if (Buffer.byteLength(rawBody) > MAX_PAYLOAD_BYTES) {
-        return {
-          statusCode: 413,
-          headers: SECURITY_HEADERS,
-          body: JSON.stringify({ success: false, error: 'Ukuran payload melebihi batas.' })
-        };
-      }
-      const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : rawBody;
-      const clientIp = req.headers?.['x-nf-client-connection-ip'] || req.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || '127.0.0.1';
-      const result =
-        method === 'PATCH'
-          ? await handleContactUpdate(parsed)
-          : method === 'DELETE'
-            ? await handleContactDelete(parsed)
-            : await handleContactSubmission(parsed, clientIp);
-      return {
-        statusCode: result.statusCode,
-        headers: SECURITY_HEADERS,
-        body: JSON.stringify(result.payload)
-      };
-    } catch {
-      return {
-        statusCode: 400,
-        headers: SECURITY_HEADERS,
-        body: JSON.stringify({ success: false, error: 'Format JSON tidak valid.' })
-      };
-    }
+/**
+ * Adapter Netlify Functions / AWS Lambda: handler(event, context).
+ * Dipakai lewat named export agar bundler Netlify tidak bergantung pada
+ * interop default-import (`import_contact.default is not a function`).
+ * Argumen kedua (context) sengaja diabaikan: deteksi Lambda tidak boleh
+ * bergantung pada `context` kosong, karena Netlify selalu mengisinya.
+ */
+export async function handleContactEvent(event) {
+  const method = (event?.httpMethod || event?.requestContext?.http?.method || 'GET').toUpperCase();
+  if (method === 'OPTIONS') {
+    return { statusCode: 204, headers: SECURITY_HEADERS, body: '' };
+  }
+  if (method === 'GET') {
+    const result = await handleContactFetch();
+    return {
+      statusCode: result.statusCode,
+      headers: SECURITY_HEADERS,
+      body: JSON.stringify(result.payload)
+    };
+  }
+  if (!['POST', 'PATCH', 'DELETE'].includes(method)) {
+    return {
+      statusCode: 405,
+      headers: SECURITY_HEADERS,
+      body: JSON.stringify({ success: false, error: 'Metode tidak diizinkan.' })
+    };
   }
 
-  // Mode Node.js / Vite Middleware
+  try {
+    const rawBody =
+      event?.isBase64Encoded && typeof event.body === 'string'
+        ? Buffer.from(event.body, 'base64').toString('utf8')
+        : event?.body || '{}';
+    if (Buffer.byteLength(rawBody) > MAX_PAYLOAD_BYTES) {
+      return {
+        statusCode: 413,
+        headers: SECURITY_HEADERS,
+        body: JSON.stringify({ success: false, error: 'Ukuran payload melebihi batas.' })
+      };
+    }
+    const parsed = typeof rawBody === 'string' ? JSON.parse(rawBody) : rawBody;
+    const clientIp = event.headers?.['x-nf-client-connection-ip'] || event.headers?.['x-forwarded-for']?.split(',')[0]?.trim() || '127.0.0.1';
+    const result =
+      method === 'PATCH'
+        ? await handleContactUpdate(parsed)
+        : method === 'DELETE'
+          ? await handleContactDelete(parsed)
+          : await handleContactSubmission(parsed, clientIp);
+    return {
+      statusCode: result.statusCode,
+      headers: SECURITY_HEADERS,
+      body: JSON.stringify(result.payload)
+    };
+  } catch {
+    return {
+      statusCode: 400,
+      headers: SECURITY_HEADERS,
+      body: JSON.stringify({ success: false, error: 'Format JSON tidak valid.' })
+    };
+  }
+}
+
+function isLambdaEvent(req, res) {
+  return Boolean(
+    req &&
+      (req.httpMethod || req.rawUrl || req.requestContext?.http?.method) &&
+      typeof res?.setHeader !== 'function'
+  );
+}
+
+/**
+ * Adapter Node.js / Vite Middleware: handler(req, res).
+ * Dipakai vite.config.js lewat default export (tetap dipertahankan).
+ */
+export async function handleContactMiddleware(req, res) {
   Object.entries(SECURITY_HEADERS).forEach(([k, v]) => res.setHeader(k, v));
 
   if (req.method === 'OPTIONS') {
@@ -386,3 +406,14 @@ export default async function handler(req, res) {
     }));
   }
 }
+
+/**
+ * Dispatcher kompatibilitas: Lambda bila argumen pertama berbentuk event
+ * (walaupun context ikut diteruskan), selain itu mode Node/Vite.
+ */
+export async function handler(req, res) {
+  if (isLambdaEvent(req, res)) return handleContactEvent(req);
+  return handleContactMiddleware(req, res);
+}
+
+export default handler;

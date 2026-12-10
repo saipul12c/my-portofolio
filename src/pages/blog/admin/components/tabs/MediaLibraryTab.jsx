@@ -24,12 +24,10 @@ import {
   getGalleryImages, 
   getGalleryVideos, 
   getGalleryShorts, 
-  getCustomUploadedMedia, 
-  saveCustomUpload, 
-  deleteCustomUpload, 
+  getCustomUploadedMedia,
+  deleteCustomUpload,
   uploadMediaToCloud,
-  searchUnsplashPhotos, 
-  compressImageFile,
+  searchUnsplashPhotos,
   UNSPLASH_PRESETS
 } from '../../services/blogMediaService';
 

@@ -22,6 +22,9 @@ import {
 import ReportModal from "./ReportModal";
 import { useState, useEffect, useCallback } from "react";
 import { MultiLoadingAnimation } from "./LoadingAnimations";
+import { ANIMATION_TYPES, getRandomAnimation } from "../utils/animationMapper.js";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { LIVE_CS_PATH } from "../../../config.js";
 
 // Helper untuk menguraikan alur berpikir & penalaran asisten AI yang alami dan ramah pengguna
@@ -66,7 +69,6 @@ function getTransparencyInfo(message, isEnglish = false) {
 
   let label = isEnglish ? 'Knowledge Base' : 'Basis Pengetahuan';
   let icon = '🧠';
-  let defaultConf = 0.92;
   let stepUnderstand = isEnglish ? 'Analyzing user topic and query intent.' : 'Menganalisis topik dan maksud kueri pengguna.';
   let stepSearch = isEnglish ? 'Scanning the most relevant information from verified portfolio databases.' : 'Menelusuri informasi yang paling relevan dari basis data portofolio resmi.';
   let stepFormulate = isEnglish ? 'Structuring an accurate, informative, and clear response.' : 'Menyusun respon yang akurat, informatif, dan mudah dipahami.';
@@ -78,7 +80,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Recognizing questions regarding portfolio profile and professional commitments.' : 'Mengenali pertanyaan seputar profil, keahlian, dan komitmen profesional.';
       stepSearch = isEnglish ? 'Matching details against verified FAQ items and core dedication pillars.' : 'Mencocokkan informasi dari dokumentasi tanya jawab dan pilar komitmen resmi.';
       stepFormulate = isEnglish ? 'Displaying verified answers with clear references.' : 'Menampilkan jawaban terverifikasi dengan rujukan yang jelas.';
-      defaultConf = 0.95;
       break;
     case 'calculator':
       label = isEnglish ? 'Smart Calculator' : 'Kalkulator Cerdas';
@@ -86,7 +87,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Detecting mathematical expressions and formulas.' : 'Mendeteksi ekspresi perhitungan dan rumus matematis.';
       stepSearch = isEnglish ? 'Verifying numerical parameters and rules of arithmetic.' : 'Memverifikasi parameter angka dan kaidah operasi perhitungan.';
       stepFormulate = isEnglish ? 'Executing precision calculations.' : 'Melakukan kalkulasi presisi dan menyajikan hasil perhitungan.';
-      defaultConf = 0.99;
       break;
     case 'conversion':
       label = isEnglish ? 'Unit Converter' : 'Konversi Satuan';
@@ -94,7 +94,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Identifying initial values and units.' : 'Mengidentifikasi besaran nilai dan unit satuan awal.';
       stepSearch = isEnglish ? 'Applying standard metric and conversion coefficients.' : 'Menyesuaikan faktor konversi satuan metrik & standar internasional.';
       stepFormulate = isEnglish ? 'Displaying accurate conversion results.' : 'Menghitung hasil konversi dan menyajikannya secara akurat.';
-      defaultConf = 0.99;
       break;
     case 'rag':
     case 'uploaded_file':
@@ -103,7 +102,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Reading query context regarding attached documents or files.' : 'Membaca konteks pertanyaan terkait dokumen atau file yang dilampirkan.';
       stepSearch = isEnglish ? 'Scanning the most relevant document segments.' : 'Menelusuri bagian teks dokumen yang paling relevan dengan topik.';
       stepFormulate = isEnglish ? 'Summarizing findings into a clear response.' : 'Menyimpulkan isi dokumen ke dalam ringkasan jawaban.';
-      defaultConf = 0.90;
       break;
     case 'project':
     case 'projects':
@@ -112,7 +110,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Detecting queries about projects, software, and tech stack.' : 'Mendeteksi pertanyaan mengenai proyek, karya, dan teknologi.';
       stepSearch = isEnglish ? 'Accessing web engineering catalogs and project demos.' : 'Mengakses katalog rekayasa web, teknologi, dan showcase proyek.';
       stepFormulate = isEnglish ? 'Describing architecture, tech stack, and links.' : 'Menyajikan deskripsi proyek, teknologi yang digunakan, dan informasi terkait.';
-      defaultConf = 0.92;
       break;
     case 'certificate':
     case 'certificates':
@@ -121,7 +118,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Detecting queries about licenses and credentials.' : 'Mendeteksi kueri tentang sertifikasi, lisensi, dan piagam.';
       stepSearch = isEnglish ? 'Reviewing competency certificates and issuing institutions.' : 'Menelusuri arsip sertifikasi kompetensi dan lembaga penerbit resmi.';
       stepFormulate = isEnglish ? 'Detailing credential records and certifications.' : 'Menampilkan rincian kredensial dan bidang keahlian resmi.';
-      defaultConf = 0.92;
       break;
     case 'skill':
     case 'softskill':
@@ -131,7 +127,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Analyzing queries about technical and soft skills.' : 'Menganalisis pertanyaan terkait kompetensi dan soft skills.';
       stepSearch = isEnglish ? 'Retrieving interpersonal and full-stack engineering proficiency.' : 'Mengambil profil keahlian interpersonal dan penguasaan teknis.';
       stepFormulate = isEnglish ? 'Summarizing skill depth and real-world application.' : 'Merangkum tingkat keahlian dan implementasi praktisnya.';
-      defaultConf = 0.90;
       break;
     case 'ai_identity':
     case 'ai_capabilities':
@@ -141,7 +136,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Recognizing questions about SaipulAI identity and features.' : 'Mengenali pertanyaan seputar identitas dan kapabilitas SaipulAI.';
       stepSearch = isEnglish ? 'Loading system capabilities and guidelines.' : 'Memuat spesifikasi fungsi dan panduan asisten virtual.';
       stepFormulate = isEnglish ? 'Greeting user and describing assistive functions.' : 'Menyapa pengguna dan menjelaskan bantuan yang dapat diberikan.';
-      defaultConf = 0.95;
       break;
     case 'time':
       label = isEnglish ? 'Global Time' : 'Waktu Global';
@@ -149,7 +143,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Detecting time or timezone requests.' : 'Mendeteksi permintaan waktu atau zona wilayah.';
       stepSearch = isEnglish ? 'Adjusting local system time references and standard time zones.' : 'Menyesuaikan referensi waktu sistem lokal dan standar zona waktu.';
       stepFormulate = isEnglish ? 'Displaying accurate date and time information.' : 'Menampilkan informasi tanggal dan jam secara akurat.';
-      defaultConf = 0.98;
       break;
     case 'policy':
     case 'reported':
@@ -159,7 +152,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Checking content compliance with ethics and privacy standards.' : 'Memeriksa kesesuaian konten dengan standar etika dan privasi.';
       stepSearch = isEnglish ? 'Applying sensitive data protection filters.' : 'Menerapkan filter perlindungan data sensitif.';
       stepFormulate = isEnglish ? 'Providing safe, policy-compliant guidance.' : 'Menyampaikan saran interaksi yang aman dan sesuai kebijakan.';
-      defaultConf = 0.95;
       break;
     case 'live_cs':
     case 'live_cs_referral':
@@ -169,7 +161,6 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Detecting consultation or personal assistance needs.' : 'Mendeteksi kebutuhan konsultasi atau bantuan personal.';
       stepSearch = isEnglish ? 'Checking live discussion room status and agent availability.' : 'Memeriksa status ketersediaan ruang diskusi dan agen manusia.';
       stepFormulate = isEnglish ? 'Providing direct guidance to connect to live conversation.' : 'Menyediakan panduan langsung untuk terhubung ke sesi percakapan.';
-      defaultConf = 0.95;
       break;
     default:
       label = isEnglish ? 'AI Reasoning' : 'Penalaran AI';
@@ -177,12 +168,13 @@ function getTransparencyInfo(message, isEnglish = false) {
       stepUnderstand = isEnglish ? 'Understanding query context and input keywords.' : 'Memahami konteks pertanyaan dan kata kunci yang Anda masukkan.';
       stepSearch = isEnglish ? 'Retrieving optimal references from portfolio knowledge base.' : 'Mencari referensi terbaik dari basis pengetahuan portofolio.';
       stepFormulate = isEnglish ? 'Structuring clear and relevant information.' : 'Menyusun informasi yang relevan dan siap dibaca.';
-      defaultConf = 0.88;
       break;
   }
 
-  const confidence = rawConf !== null ? rawConf : defaultConf;
-  const percent = Math.min(100, Math.max(10, Math.round(confidence * 100)));
+  // Confidence yang tidak dilaporkan engine ditampilkan sebagai tidak diketahui,
+  // bukan angka karangan per tipe sumber.
+  const confidence = rawConf !== null ? rawConf : null;
+  const percent = confidence !== null ? Math.min(100, Math.max(10, Math.round(confidence * 100))) : null;
 
   return {
     label,
@@ -291,28 +283,17 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
       return;
     }
 
-    const expected = String(message._meta.expectedText || '');
-    const cps = Number(message._meta.cps || 30);
-    const msPerChar = Math.max(20, Math.round(1000 / cps));
-    let i = 0;
+    // Placeholder hanya animasi + label. Reveal per-char dihapus: teks final
+    // sudah di-stream per-kata oleh useChatbot (streamTextGenerator).
     setTypingText('');
 
     // Set animation type - could be from message metadata or random
     const animationType = message._meta?.loadingAnimation || 'random';
-    if (animationType === 'random') {
-      const animations = ['thinking', 'wave', 'photo', 'video', 'pulse', 'shimmer', 'orbit', 'bouncing', 'spotlight', 'dna'];
-      setLoadingAnimationType(animations[Math.floor(Math.random() * animations.length)]);
+    if (animationType === 'random' || !ANIMATION_TYPES.includes(animationType)) {
+      setLoadingAnimationType(getRandomAnimation());
     } else {
       setLoadingAnimationType(animationType);
     }
-
-    const charInterval = setInterval(() => {
-      i += 1;
-      setTypingText(expected.slice(0, i));
-      if (i >= expected.length) {
-        clearInterval(charInterval);
-      }
-    }, msPerChar);
 
     // loading label rotator
     const variants = Array.isArray(message._meta.loadingVariants) && message._meta.loadingVariants.length > 0 ? message._meta.loadingVariants : ['Memikirkan...'];
@@ -327,7 +308,6 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
     }, 400);
 
     return () => {
-      clearInterval(charInterval);
       clearInterval(dotsInterval);
       setTypingText('');
       setLoadingLabel('');
@@ -459,7 +439,7 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
               <MultiLoadingAnimation type={loadingAnimationType} />
               <div className="text-sm text-gray-400">{loadingLabel}</div>
             </div>
-            <div className="whitespace-pre-wrap mt-2">{renderInline(typingText || '…')}</div>
+            {typingText && <div className="whitespace-pre-wrap mt-2">{renderInline(typingText)}</div>}
           </div>
         ) : (
           (hiddenByReports ? (
@@ -484,17 +464,24 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
                         <span>{transparency.label}</span>
                       </span>
 
-                      {/* Badge Keyakinan (Confidence) */}
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border font-medium ${
-                        transparency.percent >= 75
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          : transparency.percent >= 50
-                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
-                          : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                      }`}>
-                        <span>🎯</span>
-                        <span>{transparency.percent >= 80 ? 'Sangat Relevan' : `${transparency.percent}% Relevan`}</span>
-                      </span>
+                      {/* Badge Keyakinan (Confidence) — hanya bila engine melaporkannya */}
+                      {transparency.percent !== null ? (
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border font-medium ${
+                          transparency.percent >= 75
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : transparency.percent >= 50
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                        }`}>
+                          <span>🎯</span>
+                          <span>{transparency.percent >= 80 ? 'Sangat Relevan' : `${transparency.percent}% Relevan`}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border border-white/15 text-slate-400 font-medium" title={isEnglish ? 'Engine did not report a confidence score' : 'Engine tidak melaporkan skor keyakinan'}>
+                          <span>🎯</span>
+                          <span>{isEnglish ? 'Relevance: —' : 'Relevansi: —'}</span>
+                        </span>
+                      )}
 
                       {/* Badge Bahasa Aktif */}
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-medium text-[10px]">
@@ -631,7 +618,40 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
                   </button>
                 </div>
               )}
-              {formatTextToElements(displayedText)}
+              {isUser || message?.isStreaming ? formatTextToElements(displayedText) : (
+                <div className="text-sm leading-relaxed chat-markdown">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      a: ({ href, children }) => {
+                        const isInternal = typeof href === 'string' && href.startsWith('/');
+                        return (
+                          <a
+                            href={href}
+                            className="text-cyan-300 underline underline-offset-2 hover:text-cyan-200 break-all"
+                            {...(isInternal
+                              ? { onClick: (e) => { e.preventDefault(); try { window.dispatchEvent(new CustomEvent('saipul_navigate', { detail: { path: href } })); } catch { /* ignore */ } } }
+                              : { target: '_blank', rel: 'noreferrer noopener' })}
+                          >
+                            {children}
+                          </a>
+                        );
+                      },
+                      pre: ({ children }) => <pre className="overflow-x-auto bg-black/30 rounded-lg p-3 my-2 text-[12px] leading-relaxed">{children}</pre>,
+                      code: ({ children }) => <code className="bg-black/30 rounded px-1 py-0.5 text-[12px]">{children}</code>,
+                      table: ({ children }) => <div className="overflow-x-auto my-2"><table className="border-collapse text-[12px]">{children}</table></div>,
+                      th: ({ children }) => <th className="border border-white/20 px-2 py-1 text-left">{children}</th>,
+                      td: ({ children }) => <td className="border border-white/15 px-2 py-1">{children}</td>,
+                      h1: ({ children }) => <div className="text-base font-bold my-2">{children}</div>,
+                      h2: ({ children }) => <div className="text-sm font-bold my-2">{children}</div>,
+                      h3: ({ children }) => <div className="text-sm font-semibold my-1.5">{children}</div>,
+                      blockquote: ({ children }) => <blockquote className="border-l-2 border-cyan-400/50 pl-3 my-2 opacity-90">{children}</blockquote>
+                    }}
+                  >
+                    {displayedText}
+                  </ReactMarkdown>
+                </div>
+              )}
               {message?.isStreaming && (
                 <span 
                   aria-hidden="true" 

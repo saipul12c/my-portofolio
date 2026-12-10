@@ -15,7 +15,7 @@ const EMOTION_NEGATORS = new Set([
 const EMOTION_CONTRAST = /\b(tetapi|tapi|namun|melainkan|hanya saja|akan tetapi|padahal|sebaliknya|but|however|yet)\b/i;
 
 // Definisi emosi dan karakteristik
-export const EMOTIONS = {
+const EMOTIONS = {
   happy: {
     name: 'bahagia',
     emoji: '😊',
@@ -118,7 +118,7 @@ export const EMOTIONS = {
 };
 
 // Karakter/Personality Traits
-export const CHARACTER_TRAITS = {
+const CHARACTER_TRAITS = {
   mentor: {
     name: 'Mentor/Pembimbing',
     description: 'Peran sebagai pembimbing yang sabar dan mendidik',
@@ -410,98 +410,3 @@ export function wrapResponseWithEmotion(responseText, emotionData, characterData
   return wrappedResponse;
 }
 
-/**
- * Adjust response length based on emotion
- */
-export function adjustResponseLength(baseResponse, emotionModifiers = {}) {
-  if (!emotionModifiers || !emotionModifiers.verbosity) {
-    return baseResponse;
-  }
-
-  const verbosity = emotionModifiers.verbosity || 1;
-  
-  // Jika verbosity < 1, shorten response
-  if (verbosity < 1) {
-    const lines = baseResponse.split('\n');
-    const shortened = lines.slice(0, Math.max(1, Math.floor(lines.length * verbosity)));
-    return shortened.join('\n');
-  }
-  
-  // Jika verbosity > 1, expand response dengan context
-  if (verbosity > 1) {
-    const endWithExclamation = !baseResponse.endsWith('!');
-    return baseResponse + (endWithExclamation ? '\n\nAda pertanyaan lebih lanjut?' : '');
-  }
-
-  return baseResponse;
-}
-
-/**
- * Create rich response object dengan emotion & character
- */
-export function createEmotionalResponse(text, emotionData, characterData, baseResponse = {}) {
-  return {
-    ...baseResponse,
-    text: text,
-    emotion: {
-      primary: emotionData.primary?.emotion,
-      emoji: emotionData.primary?.emoji,
-      confidence: emotionData.confidence,
-      all: emotionData.all?.map(e => e.emotion) || []
-    },
-    character: {
-      type: characterData.character,
-      name: characterData.details?.name,
-      score: characterData.score
-    },
-    metadata: {
-      hasEmotion: emotionData.confidence > 0.3,
-      hasCharacter: characterData.score > 0,
-      timestamp: new Date().toISOString()
-    }
-  };
-}
-
-/**
- * Generate personality-driven greeting
- */
-export function generatePersonalityGreeting(userName = null) {
-  const greetings = {
-    friend: [
-      `Hai${userName ? `, ${userName}` : ''}! 👋 Semangat hari ini? Aku siap membantu!`,
-      `Halo teman! 😊 Lama gak chat, apa kabar?`,
-      `Yo! Kembali lagi? Aku kangen! 🎉`
-    ],
-    mentor: [
-      `Selamat datang${userName ? `, ${userName}` : ''}! 📚 Mari kita lanjutkan pembelajaran!`,
-      `Senang melihatmu kembali. Ada yang ingin kita pelajari hari ini?`,
-      `Kembali untuk belajar? Aku punya banyak insight untuk dibagikan!`
-    ],
-    analyst: [
-      `Welcome${userName ? `, ${userName}` : ''}. Mari kita analisis data hari ini.`,
-      `Siap melakukan analisis mendalam? Data menunggu.`,
-      `Session baru dimulai. Metrik apa yang ingin kita lihat?`
-    ],
-    creative: [
-      `Halo kreator! 🎨 Punya ide baru hari ini?`,
-      `Semangat kreatif menyala? Mari kita ciptakan sesuatu!`,
-      `Kembali dengan imajinasi segar? Aku excited!`
-    ],
-    supporter: [
-      `Halo${userName ? `, ${userName}` : ''}! 🌟 Aku percaya padamu! Apa targetmu hari ini?`,
-      `Kamu pasti bisa! Apa yang bisa aku bantu untuk kesuksesanmu?`,
-      `Mari kita capai tujuan bersama! 💪`
-    ]
-  };
-
-  const characters = Object.keys(CHARACTER_TRAITS);
-  const randomChar = characters[Math.floor(Math.random() * characters.length)];
-  const greetingList = greetings[randomChar] || greetings.friend;
-  const randomGreeting = greetingList[Math.floor(Math.random() * greetingList.length)];
-
-  return {
-    text: randomGreeting,
-    character: randomChar,
-    emotion: 'happy'
-  };
-}

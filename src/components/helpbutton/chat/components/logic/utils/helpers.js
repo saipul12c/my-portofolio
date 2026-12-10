@@ -1,4 +1,4 @@
-import { detectPII } from './piiDetector';
+import { detectPII } from './piiDetector.js';
 
 export function extractThemes(userMessages) {
   const themes = [];
@@ -145,7 +145,8 @@ export function simpleNER(text) {
     if (nameMatch) out.names.push(nameMatch[1].trim());
 
     // locations: "dari <Place>" or "in <Place>" (short)
-    const locMatch = text.match(/(?:dari|from|in)\s+([A-Za-z\s-]{2,40})/i);
+    // \b wajib: tanpa itu kata "in" di dalam "linkedin instagram" terdeteksi sebagai lokasi.
+    const locMatch = text.match(/\b(?:dari|from|in)\s+([A-Za-z\s-]{2,40})/i);
     if (locMatch) out.locations.push(locMatch[1].trim());
 
     // simple ISO-like date detection YYYY-MM-DD or DD/MM/YYYY
@@ -159,6 +160,10 @@ export function simpleNER(text) {
 
 // --- Auto-training helpers (lightweight client-side storage) ---
 const TRAINING_KEY = 'saipul_input_training_v1';
+
+export function getUserTrainingExamples() {
+  return loadUserTraining();
+}
 
 function loadUserTraining() {
   try {
@@ -176,28 +181,8 @@ function saveUserTraining(arr) {
 }
 
 // Exported helpers for UI actions
-export function exportUserTraining() {
-  try {
-    return loadUserTraining();
-  } catch { return []; }
-}
 
-export function importUserTraining(arr) {
-  try {
-    if (!Array.isArray(arr)) return false;
-    // cap and sanitize
-    const cleaned = arr.slice(-500).map(a => ({ text: String(a.text || '').slice(0, 2000), label: String(a.label || 'statement') }));
-    saveUserTraining(cleaned);
-    return true;
-  } catch { return false; }
-}
 
-export function clearUserTraining() {
-  try {
-    saveUserTraining([]);
-    return true;
-  } catch { return false; }
-}
 
 export function containsPII(text) {
   try {

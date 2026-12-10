@@ -33,10 +33,24 @@ export default function DaftarListApp() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
 
+    // rAF-throttled + hanya setState saat ambang berubah, agar tidak
+    // memicu render pada setiap event scroll.
+    let ticking = false;
+    let currentShow = false;
     const handleScroll = () => {
-      setShowScrollTop(window.scrollY > 400);
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(() => {
+          const shouldShow = window.scrollY > 400;
+          if (shouldShow !== currentShow) {
+            currentShow = shouldShow;
+            setShowScrollTop(shouldShow);
+          }
+          ticking = false;
+        });
+      }
     };
-    window.addEventListener("scroll", handleScroll);
+    window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
