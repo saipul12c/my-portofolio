@@ -1,8 +1,12 @@
 export { default as ProfessionalSummary } from './ProfessionalSummary';
+export { default as Specializations } from './Specializations';
 export { default as WorkExperience } from './WorkExperience';
 export { default as FeaturedProjects } from './FeaturedProjects';
+export { default as ClientCollaborations } from './ClientCollaborations';
 export { default as TechnicalSkills } from './TechnicalSkills';
 export { default as Education } from './Education';
 export { default as Languages } from './Languages';
 export { default as Certifications } from './Certifications';
+export { default as VisualPortfolio } from './VisualPortfolio';
+export { default as HobbiesInterests } from './HobbiesInterests';
 export { default as AdditionalInfo } from './AdditionalInfo';

@@ -15,7 +15,9 @@ let generativePipeline = null;
 let generativeStatus = 'idle'; // idle | loading | ready | unavailable
 let loadPromise = null;
 
-const MODEL_NAME = 'Xenova/SmolLM2-360M-Instruct';
+// Repo Qwen1.5-0.5B-Chat terverifikasi publik & tersedia quantized di HF hub
+// (repo SmolLM2 Xenova mengembalikan 401 dari jaringan ini saat smoke test).
+const MODEL_NAME = 'Xenova/Qwen1.5-0.5B-Chat';
 
 export async function ensureLocalGenerativeLoaded(onProgress = null) {
   if (generativeStatus === 'ready') return true;
@@ -26,11 +28,19 @@ export async function ensureLocalGenerativeLoaded(onProgress = null) {
       let pipelineFn = null;
       if (typeof window !== 'undefined') {
         try {
-          if (window.transformers?.pipeline) {
-            pipelineFn = window.transformers.pipeline;
-          } else {
-            const cdnModule = await import(/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2').catch(() => null);
-            if (cdnModule?.pipeline) pipelineFn = cdnModule.pipeline;
+          let transformersModule = window.transformers || null;
+          if (!transformersModule?.pipeline) {
+            transformersModule = await import(/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/+esm').catch(() => null);
+          }
+          if (transformersModule?.pipeline) {
+            // Tanpa ini, model di-fetch relatif ke origin halaman (/models/…)
+            // dan menerima index.html — terbukti lewat smoke test browser.
+            if (transformersModule.env) {
+              transformersModule.env.remoteHost = 'https://huggingface.co';
+          transformersModule.env.allowLocalModels = false;
+              transformersModule.env.remotePathTemplate = '{model}/resolve/main/{file}';
+            }
+            pipelineFn = transformersModule.pipeline;
           }
         } catch { /* lanjut ke percobaan Node di bawah */ }
       }

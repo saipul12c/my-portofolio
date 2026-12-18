@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Database,
   RefreshCw,
@@ -34,6 +34,7 @@ import {
   clearCachedMaintenanceState,
   clearClientRuntimeErrors,
   computeConfigDiff,
+  fetchMaintenanceLogs,
   readClientRuntimeErrors,
   readMaintenanceMetrics,
   resetMaintenanceMetrics,
@@ -71,6 +72,37 @@ export default function LogsDatabaseTab({
   const [diffLog, setDiffLog] = useState(null);
   const [clientErrors, setClientErrors] = useState(() => readClientRuntimeErrors());
   const [metrics, setMetrics] = useState(() => readMaintenanceMetrics());
+  const [serverLogs, setServerLogs] = useState(null);
+  const [serverLogsHasMore, setServerLogsHasMore] = useState(false);
+  const [serverSearching, setServerSearching] = useState(false);
+
+  useEffect(() => {
+    const onErrorLogged = () => setClientErrors(readClientRuntimeErrors());
+    window.addEventListener('saipul_client_error_logged', onErrorLogged);
+    return () => window.removeEventListener('saipul_client_error_logged', onErrorLogged);
+  }, []);
+
+  const handleServerQueryLogs = async (append = false) => {
+    setServerSearching(true);
+    try {
+      const offset = append && Array.isArray(serverLogs) ? serverLogs.length : 0;
+      const res = await fetchMaintenanceLogs(100, offset, {
+        action: logActionFilter,
+        adminName: logAdminFilter,
+        dateFrom: logDateFrom,
+        dateTo: logDateTo,
+        search: logSearch,
+      });
+      const rows = res.logs || [];
+      setServerLogs((prev) => (append && Array.isArray(prev) ? [...prev, ...rows] : rows));
+      setServerLogsHasMore(Boolean(res.hasMore));
+      if (!append) {
+        onShowToast?.('success', `Ditemukan ${rows.length} log langsung dari Supabase.`);
+      }
+    } finally {
+      setServerSearching(false);
+    }
+  };
 
   const handleRunDiagnostics = async () => {
     setDiagLoading(true);
@@ -161,12 +193,15 @@ export default function LogsDatabaseTab({
     [logs]
   );
 
+  const activeLogSource = serverLogs !== null ? serverLogs : logs;
+
   const filteredLogs = useMemo(() => {
+    if (serverLogs !== null) return serverLogs;
     const q = logSearch.trim().toLowerCase();
     const fromMs = logDateFrom ? new Date(`${logDateFrom}T00:00:00`).getTime() : null;
     const toMs = logDateTo ? new Date(`${logDateTo}T23:59:59.999`).getTime() : null;
 
-    return logs.filter((log) => {
+    return activeLogSource.filter((log) => {
       if (logActionFilter !== 'ALL' && log.action !== logActionFilter) return false;
       if (logAdminFilter !== 'ALL' && log.admin_name !== logAdminFilter) return false;
       if (fromMs !== null || toMs !== null) {
@@ -183,7 +218,7 @@ export default function LogsDatabaseTab({
         JSON.stringify(log.details || {}).toLowerCase().includes(q)
       );
     });
-  }, [logs, logSearch, logActionFilter, logAdminFilter, logDateFrom, logDateTo]);
+  }, [activeLogSource, serverLogs, logSearch, logActionFilter, logAdminFilter, logDateFrom, logDateTo]);
 
   const diffEntries = useMemo(() => {
     if (!diffLog?.details?.snapshot) return [];
@@ -584,6 +619,27 @@ export default function LogsDatabaseTab({
               Reset Tanggal
             </button>
           )}
+          <button
+            type="button"
+            disabled={serverSearching || logsTableMissing}
+            onClick={() => handleServerQueryLogs(false)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 font-semibold cursor-pointer disabled:opacity-40"
+          >
+            <Search className="w-3 h-3" />
+            <span>{serverSearching ? 'Mencari di Server...' : 'Query Langsung ke Supabase'}</span>
+          </button>
+          {serverLogs !== null && (
+            <button
+              type="button"
+              onClick={() => {
+                setServerLogs(null);
+                setServerLogsHasMore(false);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 cursor-pointer"
+            >
+              Kembali ke Cache Lokal
+            </button>
+          )}
         </div>
 
         {filteredLogs.length === 0 ? (
@@ -647,15 +703,17 @@ export default function LogsDatabaseTab({
               );
             })}
 
-            {hasMoreLogs && (
+            {((serverLogs === null && hasMoreLogs) || (serverLogs !== null && serverLogsHasMore)) && (
               <div className="pt-2 text-center">
                 <button
                   type="button"
-                  disabled={loadingLogs}
-                  onClick={onLoadMoreLogs}
+                  disabled={loadingLogs || serverSearching}
+                  onClick={() =>
+                    serverLogs !== null ? handleServerQueryLogs(true) : onLoadMoreLogs()
+                  }
                   className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer disabled:opacity-50"
                 >
-                  {loadingLogs ? 'Memuat...' : 'Muat Lebih Banyak Log'}
+                  {loadingLogs || serverSearching ? 'Memuat...' : 'Muat Lebih Banyak Log'}
                 </button>
               </div>
             )}
@@ -668,9 +726,15 @@ export default function LogsDatabaseTab({
         <div className="p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-white">Statistik Blokir & Bypass Lokal</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-white">Statistik Blokir & Bypass Lokal</h3>
+                <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] text-gray-400">
+                  Browser Lokal
+                </span>
+              </div>
               <p className="text-xs text-gray-400">
-                Menghitung berapa kali layar maintenance tampil vs penggunaan bypass pada sesi/browser ini.
+                Menghitung layar maintenance vs bypass pada browser ini
+                {metrics.lastHitAt ? ` • Terakhir: ${new Date(metrics.lastHitAt).toLocaleString('id-ID')}` : ''}.
               </p>
             </div>
             <button
@@ -699,6 +763,21 @@ export default function LogsDatabaseTab({
               <p className="text-xl font-black text-emerald-300 mt-1">{metrics.adminBypassHits || 0}</p>
             </div>
           </div>
+          {metrics.byPath && Object.keys(metrics.byPath).length > 0 && (
+            <div className="pt-2 border-t border-white/10 flex flex-wrap gap-1.5">
+              {Object.entries(metrics.byPath)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 6)
+                .map(([p, count]) => (
+                  <span
+                    key={p}
+                    className="px-2 py-0.5 rounded-lg bg-slate-950/80 border border-white/10 text-[10px] font-mono text-gray-300"
+                  >
+                    {p}: <strong className="text-teal-300">{count}</strong>
+                  </span>
+                ))}
+            </div>
+          )}
         </div>
 
         <div className="p-6 rounded-3xl bg-slate-900/80 border border-white/10 space-y-4">

@@ -11,6 +11,7 @@ import { normalizeAuthorSlug } from "./services/authorProfileService";
 import blogService from "./helpers/BlogService";
 
 // Import komponen modular
+import { FiFileText, FiBookmark, FiTag, FiSearch } from "react-icons/fi";
 import BlogHeader from "./components/BlogHeader";
 import BlogControls from "./components/BlogControls";
 import BlogGrid from "./components/BlogGrid";
@@ -244,8 +245,11 @@ export default function Blog() {
         description="Artikel teknologi, pemrograman web, AI, pendidikan, dan catatan perjalanan oleh Syaiful Mukmin."
         canonicalPath="/blog"
       />
-      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-12 sm:py-16 lg:py-20 text-gray-50 relative" style={{ zIndex: 1 }}>
-        <BlogHeader />
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-10 sm:py-14 lg:py-16 text-gray-50 relative" style={{ zIndex: 1 }}>
+        <BlogHeader
+          totalPosts={processedBlogs.length}
+          totalCategories={Math.max(0, categories.length - 1)}
+        />
 
         <BlogControls
           blogs={processedBlogs}
@@ -278,15 +282,29 @@ export default function Blog() {
         )}
 
         {/* Stats */}
-        <div className="flex flex-wrap gap-3 sm:gap-4 mb-6 sm:mb-8 text-xs sm:text-sm text-gray-400">
-          <span>📄 {filteredBlogs.length} artikel ditemukan</span>
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 mb-6 sm:mb-8 text-xs sm:text-sm text-slate-400">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-900/80 border border-white/10 text-slate-200">
+            <FiFileText className="w-3.5 h-3.5 text-cyan-400" />
+            {filteredBlogs.length} artikel ditemukan
+          </span>
           {showBookmarkedOnly && (
-            <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2 py-0.5 rounded-full flex items-center gap-1">
-              🔖 Koleksi Tersimpan
+            <span className="inline-flex items-center gap-1.5 bg-amber-500/15 text-amber-300 border border-amber-500/30 px-3 py-1 rounded-lg">
+              <FiBookmark className="w-3.5 h-3.5" />
+              Koleksi Tersimpan
             </span>
           )}
-          {selectedCategory !== "all" && <span>📂 Kategori: {selectedCategory}</span>}
-          {debouncedSearchTerm && <span>🔍 Pencarian: "{debouncedSearchTerm}"</span>}
+          {selectedCategory !== "all" && (
+            <span className="inline-flex items-center gap-1.5 bg-cyan-500/10 text-cyan-300 border border-cyan-500/20 px-3 py-1 rounded-lg">
+              <FiTag className="w-3.5 h-3.5" />
+              {selectedCategory}
+            </span>
+          )}
+          {debouncedSearchTerm && (
+            <span className="inline-flex items-center gap-1.5 bg-purple-500/10 text-purple-300 border border-purple-500/20 px-3 py-1 rounded-lg">
+              <FiSearch className="w-3.5 h-3.5" />
+              "{debouncedSearchTerm}"
+            </span>
+          )}
         </div>
 
         {/* No Results */}
@@ -304,6 +322,12 @@ export default function Blog() {
               handleShowTooltip={handleShowTooltip}
               handleHideTooltip={handleHideTooltip}
               showTooltip={showTooltip}
+              showSpotlight={
+                currentPage === 1 &&
+                !effectiveSearchTerm &&
+                selectedCategory === "all" &&
+                !showBookmarkedOnly
+              }
             />
 
             <BlogPagination
@@ -332,22 +356,28 @@ export default function Blog() {
 function NoResults({ isBookmark = false }) {
   if (isBookmark) {
     return (
-      <div className="text-center py-16 sm:py-20 bg-gray-800/30 rounded-xl sm:rounded-2xl border border-gray-700/50">
-        <div className="text-5xl sm:text-6xl mb-4">🔖</div>
-        <p className="text-gray-300 text-base sm:text-lg mb-2 font-medium">Belum ada artikel yang Anda simpan</p>
-        <p className="text-xs sm:text-sm text-gray-400 max-w-md mx-auto px-4">
-          Jelajahi artikel blog dan klik tombol <strong>"Simpan"</strong> pada artikel untuk memasukkannya ke koleksi favorit Anda!
+      <div className="text-center py-16 sm:py-20 bg-slate-900/60 rounded-2xl border border-white/10 px-4">
+        <div className="w-14 h-14 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto mb-4">
+          <FiBookmark className="w-6 h-6" />
+        </div>
+        <p className="text-slate-200 text-base sm:text-lg mb-2 font-semibold">
+          Belum ada artikel yang Anda simpan
+        </p>
+        <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">
+          Buka artikel dan klik tombol <strong>"Simpan"</strong> untuk memasukkannya ke koleksi favorit Anda.
         </p>
       </div>
     );
   }
 
   return (
-    <div className="text-center py-16 sm:py-20 bg-gray-800/30 rounded-xl sm:rounded-2xl border border-gray-700/50">
-      <div className="text-5xl sm:text-6xl mb-4">🔍</div>
-      <p className="text-gray-400 text-base sm:text-lg mb-3">Tidak ada hasil ditemukan</p>
-      <p className="text-xs sm:text-sm text-gray-500 max-w-md mx-auto px-4">
-        Coba gunakan kata kunci lain, ubah filter, atau jelajahi kategori yang berbeda.
+    <div className="text-center py-16 sm:py-20 bg-slate-900/60 rounded-2xl border border-white/10 px-4">
+      <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mx-auto mb-4">
+        <FiSearch className="w-6 h-6" />
+      </div>
+      <p className="text-slate-200 text-base sm:text-lg mb-2 font-semibold">Tidak ada hasil ditemukan</p>
+      <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">
+        Coba gunakan kata kunci lain, ubah filter, atau pilih topik yang berbeda.
       </p>
     </div>
   );

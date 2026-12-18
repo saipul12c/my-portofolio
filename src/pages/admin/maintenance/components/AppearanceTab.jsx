@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import {
   Save,
   Plus,
@@ -17,6 +17,7 @@ import {
   Wand2,
   ArrowUp,
   ArrowDown,
+  Eye,
 } from 'lucide-react';
 import maintenanceData from '../../../../data/maintenance/maintenanceData.json';
 import {
@@ -24,6 +25,8 @@ import {
   MAINTENANCE_MESSAGE_TEMPLATES,
   MAINTENANCE_THEMES,
 } from '../../../../config/maintenancePresets';
+
+const Maintenance = lazy(() => import('../../../errors/Maintenance'));
 
 function toLocalDateTimeInput(isoValue) {
   if (!isoValue) return '';
@@ -50,6 +53,7 @@ export default function AppearanceTab({
   const [newMessage, setNewMessage] = useState('');
   const [newStepLabel, setNewStepLabel] = useState('');
   const [newCta, setNewCta] = useState({ label: '', url: '', style: 'secondary' });
+  const [showSplitPreview, setShowSplitPreview] = useState(false);
 
   const updateField = (field, value) => {
     setDraftConfig((prev) => ({ ...prev, [field]: value }));
@@ -181,13 +185,31 @@ export default function AppearanceTab({
   };
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSaveTextSettings();
-      }}
-      className="space-y-6"
-    >
+    <div className={showSplitPreview ? 'grid grid-cols-1 xl:grid-cols-12 gap-6 items-start' : ''}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSaveTextSettings();
+        }}
+        className={`space-y-6 ${showSplitPreview ? 'xl:col-span-7' : ''}`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-slate-900/80 border border-white/10 text-xs">
+          <span className="text-gray-300">
+            Ingin melihat perubahan secara langsung saat mengedit?
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowSplitPreview((p) => !p)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-semibold border cursor-pointer transition-colors ${
+              showSplitPreview
+                ? 'bg-teal-500 text-slate-950 border-teal-400'
+                : 'bg-white/5 hover:bg-white/10 text-teal-200 border-white/10'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>{showSplitPreview ? 'Tutup Split-View Preview' : 'Buka Split-View Live Preview'}</span>
+          </button>
+        </div>
       {isDirty && (
         <div className="p-4 rounded-2xl bg-amber-500/15 border border-amber-400/40 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
           <span>
@@ -804,6 +826,34 @@ export default function AppearanceTab({
           <span>{saving ? 'Menyimpan ke Database...' : 'Simpan Pengaturan Tampilan ke Database'}</span>
         </button>
       </div>
-    </form>
+      </form>
+
+      {showSplitPreview && (
+        <div className="xl:col-span-5 xl:sticky xl:top-28 rounded-3xl border border-white/10 bg-slate-900/80 overflow-hidden shadow-2xl">
+          <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between text-xs">
+            <span className="font-bold text-teal-300 flex items-center gap-1.5">
+              <Eye className="w-3.5 h-3.5" />
+              Live Split-View Preview (Global)
+            </span>
+            <span className="text-[11px] text-gray-400">Otomatis mengikuti draft</span>
+          </div>
+          <div className="max-h-[75vh] overflow-y-auto">
+            <Suspense
+              fallback={
+                <div className="h-64 flex items-center justify-center">
+                  <div className="w-7 h-7 border-4 border-teal-500/30 border-t-teal-400 rounded-full animate-spin" />
+                </div>
+              }
+            >
+              <Maintenance
+                isPreview
+                previewConfig={{ ...draftConfig, globalEnabled: true }}
+                scope="global"
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

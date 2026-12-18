@@ -39,6 +39,8 @@ function fromLocalDateTimeInput(localVal) {
 export default function PageCustomizerModal({
   item,
   existingPageConfig,
+  allEntries = [],
+  allPageConfigs = {},
   legacyNote,
   saving,
   onClose,
@@ -64,6 +66,7 @@ export default function PageCustomizerModal({
   const [newMsg, setNewMsg] = useState('');
   const [newStepLabel, setNewStepLabel] = useState('');
   const [newCta, setNewCta] = useState({ label: '', url: '', style: 'secondary' });
+  const [extraTargets, setExtraTargets] = useState([]);
 
   useEffect(() => {
     if (!item) return;
@@ -85,6 +88,7 @@ export default function PageCustomizerModal({
         ? [...existingPageConfig.ctaLinks]
         : [],
     });
+    setExtraTargets([]);
   }, [item, existingPageConfig, legacyNote]);
 
   if (!item) return null;
@@ -98,6 +102,29 @@ export default function PageCustomizerModal({
       footerNote: defaults.footerNote || '',
       messages: Array.isArray(defaults.messages) ? [...defaults.messages] : [],
     }));
+  };
+
+  const cloneableKeys = Object.keys(allPageConfigs || {}).filter(
+    (k) => k !== item?.key && allPageConfigs[k]
+  );
+
+  const handleCloneFromPage = (sourceKey) => {
+    const src = allPageConfigs?.[sourceKey];
+    if (!src) return;
+    setForm({
+      badge: src.badge || '',
+      title: src.title || '',
+      description: src.description || '',
+      footerNote: src.footerNote || '',
+      contactEmail: src.contactEmail || '',
+      theme: src.theme || '',
+      iconName: src.iconName || '',
+      startedAt: src.startedAt || '',
+      targetTime: src.targetTime || '',
+      messages: Array.isArray(src.messages) ? [...src.messages] : [],
+      progressSteps: Array.isArray(src.progressSteps) ? src.progressSteps.map((s) => ({ ...s })) : [],
+      ctaLinks: Array.isArray(src.ctaLinks) ? src.ctaLinks.map((c) => ({ ...c })) : [],
+    });
   };
 
   const applyTemplateToPage = (tpl) => {
@@ -199,7 +226,7 @@ export default function PageCustomizerModal({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSave(item.key, form);
+    onSave(item.key, form, extraTargets);
   };
 
   return (
@@ -226,7 +253,30 @@ export default function PageCustomizerModal({
             <span>
               Kolom yang dikosongkan otomatis memakai <strong>info bawaan halaman ini</strong> ({defaults.badge || 'khusus halaman'}).
             </span>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {cloneableKeys.length > 0 && (
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      handleCloneFromPage(e.target.value);
+                      e.target.value = '';
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-950 border border-cyan-400/30 text-cyan-200 text-xs cursor-pointer"
+                  aria-label="Salin konfigurasi dari halaman lain"
+                >
+                  <option value="">Salin dari Halaman Lain...</option>
+                  {cloneableKeys.map((k) => {
+                    const matched = allEntries.find((entry) => entry.key === k);
+                    return (
+                      <option key={k} value={k}>
+                        {matched ? `${matched.label} (${k})` : k}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
               <button
                 type="button"
                 onClick={handleLoadPageDefaults}
@@ -654,6 +704,50 @@ export default function PageCustomizerModal({
               </div>
             )}
           </div>
+
+          {allEntries.length > 1 && (
+            <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-white/10 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-gray-200">
+                  Terapkan juga kustomisasi ini ke halaman lain ({extraTargets.length} dipilih)
+                </span>
+                {extraTargets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExtraTargets([])}
+                    className="text-[11px] text-gray-400 hover:text-white cursor-pointer"
+                  >
+                    Reset Pilihan
+                  </button>
+                )}
+              </div>
+              <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1.5 pr-1">
+                {allEntries
+                  .filter((e) => e.key !== item.key)
+                  .map((e) => {
+                    const checked = extraTargets.includes(e.key);
+                    return (
+                      <button
+                        key={e.key}
+                        type="button"
+                        onClick={() =>
+                          setExtraTargets((prev) =>
+                            checked ? prev.filter((k) => k !== e.key) : [...prev, e.key]
+                          )
+                        }
+                        className={`px-2 py-1 rounded-lg text-[11px] font-mono border cursor-pointer ${
+                          checked
+                            ? 'bg-teal-500/20 border-teal-400/40 text-teal-200'
+                            : 'bg-slate-900 border-white/10 text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        {e.key}
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           <div className="pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
             <button

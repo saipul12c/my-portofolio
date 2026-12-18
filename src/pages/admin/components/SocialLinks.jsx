@@ -1,29 +1,26 @@
 import { memo } from "react";
 import { motion } from "framer-motion";
-import { Sparkles } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { SOCIAL_LINKS } from "../utils/constants";
 
 const SocialLinks = memo(({ contactAnim }) => {
   return (
-    <motion.div
+    <motion.section
       {...contactAnim}
-      className="mt-10 sm:mt-14 lg:mt-16 text-gray-300 text-center max-w-6xl relative z-10 px-3 sm:px-4 w-full"
-      style={{ contentVisibility: "auto", containIntrinsicSize: "0 280px" }}
+      aria-label="Kanal komunikasi lainnya"
+      className="w-full max-w-7xl mt-14 sm:mt-16 pt-10 sm:pt-12 border-t border-white/10"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "0 240px" }}
     >
-      <div className="mb-6 sm:mb-8">
-        <div className="inline-flex items-center gap-2 mb-3 px-4 sm:px-5 py-2 bg-white/5 backdrop-blur-md rounded-xl border border-white/10 shadow-md">
-          <Sparkles className="text-cyan-400 flex-shrink-0" size={18} />
-          <h3 className="text-lg sm:text-xl md:text-2xl font-bold bg-gradient-to-r from-cyan-400 to-blue-400 bg-clip-text text-transparent">
-            Terhubung Dengan Saya
-          </h3>
-          <Sparkles className="text-cyan-400 flex-shrink-0" size={18} />
-        </div>
-        <p className="text-xs sm:text-sm text-gray-400 max-w-xl mx-auto">
-          Temukan saya di platform lain untuk kolaborasi dan kabar terbaru
+      <div className="mb-6 sm:mb-8 max-w-xl">
+        <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+          Kanal Lainnya
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-400 mt-1">
+          Pilih platform yang paling nyaman untuk terhubung atau berdiskusi lebih lanjut.
         </p>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 max-w-4xl mx-auto">
+      <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
         {SOCIAL_LINKS.map((item) => (
           <a
             key={item.label}
@@ -31,17 +28,27 @@ const SocialLinks = memo(({ contactAnim }) => {
             target="_blank"
             rel="noopener noreferrer"
             aria-label={`Hubungi lewat ${item.label}`}
-            className="bg-slate-900/60 backdrop-blur-md rounded-xl p-3 sm:p-4 text-center group border border-white/10 hover:border-cyan-500/40 shadow-md hover:shadow-cyan-500/10 transition-transform duration-200 hover:-translate-y-1 active:scale-95 touch-manipulation"
+            className="min-h-[44px] rounded-2xl bg-[#131c31] border border-white/10 hover:border-cyan-400/50 p-4 flex items-center justify-between gap-3 group transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0f172a]"
           >
-            <div className={`w-11 h-11 sm:w-12 sm:h-12 ${item.color} rounded-xl flex items-center justify-center text-white mx-auto mb-2 shadow-md group-hover:scale-105 transition-transform duration-200`}>
-              {item.icon}
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 shrink-0 rounded-xl bg-[#0f172a] border border-white/10 flex items-center justify-center text-cyan-400 group-hover:border-cyan-400/40 transition-colors">
+                {item.icon}
+              </div>
+              <div className="min-w-0">
+                <div className="font-semibold text-white text-sm truncate group-hover:text-cyan-300 transition-colors">
+                  {item.label}
+                </div>
+                <div className="text-xs text-slate-400 truncate">{item.desc}</div>
+              </div>
             </div>
-            <div className="font-semibold text-white mb-0.5 text-xs sm:text-sm">{item.label}</div>
-            <div className="text-[10px] sm:text-xs text-gray-400">{item.desc}</div>
+            <ArrowUpRight
+              className="w-4 h-4 text-slate-500 group-hover:text-cyan-400 shrink-0 transition-colors"
+              aria-hidden="true"
+            />
           </a>
         ))}
       </div>
-    </motion.div>
+    </motion.section>
   );
 });
 

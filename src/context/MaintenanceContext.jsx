@@ -12,6 +12,7 @@ import {
   fetchMaintenanceState,
   normalizeMaintenanceConfig,
   readCachedMaintenanceState,
+  recordBypassTokenUsage,
   verifyBypassTokenAgainstConfig,
   writeCachedMaintenanceState,
 } from '../services/maintenanceService';
@@ -101,12 +102,15 @@ export function MaintenanceProvider({ children }) {
           return;
         }
 
-        const res = await verifyBypassTokenAgainstConfig(candidate, config);
+        const res = await verifyBypassTokenAgainstConfig(candidate, config, location.pathname);
         if (!active) return;
 
         if (res.valid) {
           sessionStorage.setItem(BYPASS_SESSION_KEY, candidate);
           setBypassTokenInfo(res.tokenEntry);
+          if (urlToken && res.tokenEntry?.id) {
+            recordBypassTokenUsage(res.tokenEntry.id);
+          }
           if (urlToken) {
             params.delete('bypass');
             params.delete('preview_token');
@@ -115,7 +119,9 @@ export function MaintenanceProvider({ children }) {
             window.history.replaceState({}, '', cleanUrl);
           }
         } else {
-          sessionStorage.removeItem(BYPASS_SESSION_KEY);
+          if (urlToken) {
+            sessionStorage.removeItem(BYPASS_SESSION_KEY);
+          }
           setBypassTokenInfo(null);
         }
       } catch {
@@ -127,7 +133,7 @@ export function MaintenanceProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [config]);
+  }, [config, location.pathname]);
 
   const clearBypassToken = useCallback(() => {
     try {

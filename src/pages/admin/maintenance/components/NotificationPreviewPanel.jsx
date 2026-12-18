@@ -33,6 +33,7 @@ export default function NotificationPreviewPanel({
   draftConfig,
   liveChatMaintenance = false,
   viewport = 'desktop',
+  broadcastForm = null,
 }) {
   const [simType, setSimType] = useState('all'); // 'all' | 'announcement' | 'maintenance' | 'recovery'
 
@@ -123,6 +124,8 @@ export default function NotificationPreviewPanel({
             { id: 'announcement', label: 'Banner Pengumuman' },
             { id: 'maintenance', label: 'Toast Maintenance' },
             { id: 'recovery', label: 'Toast Pemulihan' },
+            { id: 'broadcast', label: 'Siaran Darurat' },
+            { id: 'update', label: 'Update Versi' },
           ].map((opt) => (
             <button
               key={opt.id}
@@ -150,9 +153,67 @@ export default function NotificationPreviewPanel({
 
         <div
           className={`flex flex-col gap-3 ml-auto ${
-            viewport === 'mobile' ? 'max-w-[330px]' : 'max-w-sm'
+            viewport === 'mobile'
+              ? 'max-w-[330px]'
+              : viewport === 'tablet'
+                ? 'max-w-md'
+                : 'max-w-sm'
           }`}
         >
+          {(simType === 'all' || simType === 'broadcast') && (
+            <div
+              className={`relative rounded-2xl border p-3.5 shadow-xl ${
+                broadcastForm?.severity === 'danger'
+                  ? 'border-rose-500/50 bg-rose-950/95 text-rose-100'
+                  : broadcastForm?.severity === 'success'
+                    ? 'border-emerald-500/50 bg-emerald-950/95 text-emerald-100'
+                    : broadcastForm?.severity === 'info'
+                      ? 'border-cyan-500/50 bg-cyan-950/95 text-cyan-100'
+                      : 'border-amber-500/50 bg-amber-950/95 text-amber-100'
+              }`}
+            >
+              <div className="flex items-start gap-3 pr-5">
+                <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                  <Megaphone className="w-4 h-4" />
+                </div>
+                <div className="flex-1 text-xs space-y-1">
+                  <p className="font-bold leading-snug">
+                    {broadcastForm?.title || 'Contoh Siaran Darurat Real-Time'}
+                  </p>
+                  <p className="opacity-90 leading-relaxed">
+                    {broadcastForm?.message?.trim() ||
+                      'Server akan restart dalam 2 menit, harap simpan pekerjaan Anda.'}
+                  </p>
+                  {broadcastForm?.targetRoute && (
+                    <p className="text-[10px] font-mono opacity-80">
+                      Target Rute: {broadcastForm.targetRoute}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <span className="absolute top-3 right-3 opacity-60">
+                <X className="w-3.5 h-3.5" />
+              </span>
+            </div>
+          )}
+
+          {(simType === 'all' || simType === 'update') && (
+            <div className="relative rounded-2xl border border-teal-500/40 bg-slate-900/95 text-teal-100 p-3.5 shadow-xl">
+              <div className="flex items-start gap-3 pr-5">
+                <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-teal-500/20 flex items-center justify-center">
+                  <RefreshCw className="w-4 h-4 text-teal-300" />
+                </div>
+                <div className="flex-1 text-xs space-y-1">
+                  <p className="font-bold leading-snug">
+                    Pembaruan Aplikasi Tersedia ({draftConfig?.updateNotificationEnabled !== false ? 'Aktif' : 'Nonaktif'})
+                  </p>
+                  <p className="opacity-90 leading-relaxed">
+                    Versi baru situs telah dirilis. Muat ulang halaman untuk menerapkan pembaruan.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
           {(simType === 'all' || simType === 'announcement') && (
             <div
               className={`relative rounded-2xl border p-3.5 shadow-xl ${

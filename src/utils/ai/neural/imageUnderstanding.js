@@ -21,11 +21,17 @@ export async function ensureImageCaptionLoaded() {
     try {
       let pipelineFn = null;
       if (typeof window !== 'undefined') {
-        if (window.transformers?.pipeline) {
-          pipelineFn = window.transformers.pipeline;
-        } else {
-          const cdnModule = await import(/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2').catch(() => null);
-          if (cdnModule?.pipeline) pipelineFn = cdnModule.pipeline;
+        let transformersModule = window.transformers || null;
+        if (!transformersModule?.pipeline) {
+          transformersModule = await import(/* @vite-ignore */ 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/+esm').catch(() => null);
+        }
+        if (transformersModule?.pipeline) {
+          if (transformersModule.env) {
+            transformersModule.env.remoteHost = 'https://huggingface.co';
+          transformersModule.env.allowLocalModels = false;
+            transformersModule.env.remotePathTemplate = '{model}/resolve/main/{file}';
+          }
+          pipelineFn = transformersModule.pipeline;
         }
       } else {
         const nodePkg = '@xenova/transformers';

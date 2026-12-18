@@ -3,12 +3,16 @@ import { motion } from 'framer-motion';
 import { Header } from './components/Header';
 import {
   ProfessionalSummary,
+  Specializations,
   WorkExperience,
   FeaturedProjects,
+  ClientCollaborations,
   TechnicalSkills,
   Education,
   Languages,
   Certifications,
+  VisualPortfolio,
+  HobbiesInterests,
   AdditionalInfo
 } from './components/Sections';
 import { useCopyToClipboard } from './hooks/useCopyToClipboard';
@@ -29,13 +33,7 @@ const CVsaya = () => {
   const testimonials = testimonialsData;
   const { certificates } = certificatesData;
 
-  // Filter dan sort projects untuk featured projects
-  const featuredProjects = projects
-    .filter(project => project.rating >= 4.7)
-    .sort((a, b) => b.rating - a.rating)
-    .slice(0, 3);
-
-  // Professional skills dari softskills.json (seluruh daftar untuk rotasi dinamis)
+  // Professional & Soft skills dari softskills.json
   const professionalSkills = (skills || [])
     .filter(skill => skill.category === "Professional Skill")
     .map(skill => ({
@@ -43,6 +41,15 @@ const CVsaya = () => {
       name: skill.name,
       level: skill.experience,
       icon: '⚡'
+    }));
+
+  const softSkills = (skills || [])
+    .filter(skill => skill.category === "Soft Skill")
+    .map(skill => ({
+      id: skill.id,
+      name: skill.name,
+      level: skill.experience,
+      icon: '✨'
     }));
 
   const metrics = [
@@ -66,7 +73,7 @@ const CVsaya = () => {
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-blue-900/20 to-slate-900 py-8 px-4 sm:px-6 lg:px-8">
       <SEO
         title="CV Digital Interaktif"
-        description="Curriculum Vitae interaktif Muhammad Syaiful Mukmin: ringkasan profesional, pengalaman, proyek unggulan, dan sertifikasi."
+        description="Curriculum Vitae interaktif Muhammad Syaiful Mukmin: ringkasan profesional, spesialisasi, pengalaman, proyek, kolaborasi, pendidikan, dan sertifikasi."
         keywords="CV, Curriculum Vitae, Resume, Syaiful Mukmin"
         canonicalPath="/cv-saya"
       />
@@ -83,16 +90,20 @@ const CVsaya = () => {
           {/* Left Column - Main Content */}
           <div className="lg:col-span-2 space-y-8">
             <ProfessionalSummary />
+            <Specializations />
             <WorkExperience />
-            <FeaturedProjects projects={featuredProjects} />
+            <FeaturedProjects projects={projects} />
+            <ClientCollaborations />
           </div>
 
           {/* Right Column - Sidebar */}
           <div className="space-y-8">
-            <TechnicalSkills skills={professionalSkills} />
+            <TechnicalSkills skills={professionalSkills} softSkills={softSkills} />
             <Education data={educationData} />
             <Languages data={dataBahasa} />
             <Certifications certificates={certificates} />
+            <VisualPortfolio />
+            <HobbiesInterests />
             <AdditionalInfo />
           </div>
         </motion.div>

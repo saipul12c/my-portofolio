@@ -121,6 +121,35 @@ export default function WebhookSettingsCard({
         />
       </div>
 
+      {form.provider === 'custom' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">
+              Secret Token (<code className="text-teal-300">X-Webhook-Secret</code>)
+            </label>
+            <input
+              type="password"
+              value={form.secretToken || ''}
+              onChange={(e) => setForm((p) => ({ ...p, secretToken: e.target.value }))}
+              placeholder="Opsional: token otorisasi endpoint custom..."
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">
+              Custom Headers JSON (Opsional)
+            </label>
+            <input
+              type="text"
+              value={form.customHeaders || ''}
+              onChange={(e) => setForm((p) => ({ ...p, customHeaders: e.target.value }))}
+              placeholder='{"Authorization": "Bearer ..."}'
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+            />
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {[
           { key: 'notifyOnGlobal', label: 'Toggle Maintenance Global' },
@@ -169,6 +198,52 @@ export default function WebhookSettingsCard({
           </button>
         </div>
       </div>
+
+      {Array.isArray(form.deliveryHistory) && form.deliveryHistory.length > 0 && (
+        <div className="pt-3 border-t border-white/10 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold text-gray-400">
+              Riwayat Pengiriman Webhook ({form.deliveryHistory.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                const cleared = { ...form, deliveryHistory: [] };
+                setForm(cleared);
+                onSaveWebhook?.(cleared);
+              }}
+              className="text-[11px] text-rose-300 hover:underline cursor-pointer"
+            >
+              Bersihkan Riwayat
+            </button>
+          </div>
+          <div className="max-h-32 overflow-y-auto space-y-1.5 pr-1">
+            {form.deliveryHistory.map((item) => (
+              <div
+                key={item.id}
+                className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/5 text-[11px]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold ${
+                      item.ok
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-rose-500/20 text-rose-300'
+                    }`}
+                  >
+                    {item.ok ? 'OK' : 'FAIL'}
+                  </span>
+                  <span className="font-mono text-gray-200 truncate">{item.action}</span>
+                  <span className="text-gray-400 truncate">{item.status}</span>
+                </div>
+                <span className="text-[10px] font-mono text-gray-500 shrink-0">
+                  {new Date(item.sentAt).toLocaleString('id-ID')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </form>
   );
 }

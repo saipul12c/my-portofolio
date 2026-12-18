@@ -203,11 +203,11 @@ export function smartKBQuery(userQuery, knowledgeBase, options = {}) {
   const isGateWeakSource = (r) => /^(synonym_|fuzzy_|related_|tfidf_)/.test(r.source || '');
   const gatedResults = qContentWords.length >= 3
     ? results.filter(r => {
-        if (!isGateWeakSource(r)) return true;
-        // Pencocokan kata utuh (token), bukan substring: "kedua" ⊂ "keduanya" dan
-        // "tang" ⊂ "tentang" tidak boleh dihitung sebagai cakupan.
-        return coverageOf(r) >= 0.34;
-      })
+      if (!isGateWeakSource(r)) return true;
+      // Pencocokan kata utuh (token), bukan substring: "kedua" ⊂ "keduanya" dan
+      // "tang" ⊂ "tentang" tidak boleh dihitung sebagai cakupan.
+      return coverageOf(r) >= 0.34;
+    })
     : results;
   // Kalibrasi: confidence strategi lemah diturunkan sebanding coverage kata
   // kontennya. Skor ranking TIDAK diubah (urutan seleksi hasil tetap dari skor
@@ -1232,7 +1232,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'complex_contract_channel',
       question: 'Pengiriman Berkas Kolaborasi & Magang',
-      answer: 'Proposal kerja sama, kontrak kerja, atau tawaran magang dapat dialamatkan langsung ke surel resmi syaifulmukmin.dev@gmail.com, melalui tautan LinkedIn, atau menggunakan formulir di halaman `/contact`.',
+      answer: 'Proposal kerja sama, kontrak kerja, atau tawaran magang dapat dialamatkan langsung ke surel resmi uju355@gmail.com, melalui tautan LinkedIn, atau menggunakan formulir di halaman `/contact`.',
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact'
@@ -1596,13 +1596,13 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
     results.push({
       source: 'en_contact',
       question: 'English Contact Channel',
-      answer: 'You can easily contact the developer via LinkedIn, Instagram (@saipul16_), or through the official email channel at syaifulmukmin.dev@gmail.com.',
+      answer: 'You can easily contact the developer via LinkedIn, Instagram (@saipul16_), or through the official email channel at uju355@gmail.com.',
       relevanceScore: 0.99,
       matchedWords: queryWords.length,
       matchType: 'exact',
       language: 'en',
       alternatives: {
-        indonesian: 'Anda dapat dengan mudah menghubungi pengembang melalui LinkedIn, Instagram (@saipul16_), atau lewat email resmi di syaifulmukmin.dev@gmail.com.'
+        indonesian: 'Anda dapat dengan mudah menghubungi pengembang melalui LinkedIn, Instagram (@saipul16_), atau lewat email resmi di uju355@gmail.com.'
       }
     });
   } else if (lowerQuery.includes('spill tech stack')) {
@@ -2519,7 +2519,7 @@ export function getUniversalKnowledgeEntries(kb) {
   // 11. Profil & Tentang Saya (src/data/about/profile.json, cards, interests, collaborations)
   if (kb.profile) {
     const pr = kb.profile;
-    addEntry('profile', 'Profil & Biodata Syaiful', `${pr.name} ${pr.role} ${pr.bio} ${pr.location} ${pr.email}`, `👤 **Muhammad Syaiful Mukmin**\n\n• **Peran**: ${pr.role || 'Software Engineer & Full-Stack Web Developer'}\n• **Lokasi**: ${pr.location || 'Banjarmasin, Kalimantan Selatan'}\n• **Email**: ${pr.email || 'syaifulmukmin.dev@gmail.com'}\n• **Biografi**: ${pr.bio || 'Pengembang web yang berdedikasi menciptakan arsitektur bersih, interaktif, dan berdampak.'}`, '/about');
+    addEntry('profile', 'Profil & Biodata Syaiful', `${pr.name} ${pr.role} ${pr.bio} ${pr.location} ${pr.email}`, `👤 **Muhammad Syaiful Mukmin**\n\n• **Peran**: ${pr.role || 'Software Engineer & Full-Stack Web Developer'}\n• **Lokasi**: ${pr.location || 'Banjarmasin, Kalimantan Selatan'}\n• **Email**: ${pr.email || 'uju355@gmail.com'}\n• **Biografi**: ${pr.bio || 'Pengembang web yang berdedikasi menciptakan arsitektur bersih, interaktif, dan berdampak.'}`, '/about');
   }
   if (Array.isArray(kb.cards)) {
     for (const c of kb.cards) {

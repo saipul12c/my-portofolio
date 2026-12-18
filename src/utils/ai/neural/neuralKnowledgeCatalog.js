@@ -886,7 +886,7 @@ export const LINGUISTICS_KNOWLEDGE = [
     id: "ling_english_contact",
     title: "English Contact Information",
     keywords: ["linkedin", "instagram", "email", "contact"],
-    text: "You can contact Syaiful for freelance projects or professional inquiries via LinkedIn (Muhammad Syaiful Mukmin), Instagram (@saipul16_), or email at syaifulmukmin.dev@gmail.com.",
+    text: "You can contact Syaiful for freelance projects or professional inquiries via LinkedIn (Muhammad Syaiful Mukmin), Instagram (@saipul16_), or email at uju355@gmail.com.",
     category: "Linguistics & Typos"
   },
   {

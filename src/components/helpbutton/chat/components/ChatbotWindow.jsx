@@ -36,6 +36,20 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
     handleFileUpload: handleChatFileUpload,
     isUploading: isChatUploading
   } = useFileUpload(settings, null, setMessages);
+  // Didefinisikan sebelum handleQuickAction yang memakainya agar tidak
+  // terjadi TDZ "Cannot access 'handleSendWithSentiment' before initialization".
+  const handleSendWithSentiment = (overrideText = null) => {
+    const rawText = typeof overrideText === 'string' ? overrideText : input;
+    let sentiment = "neutral";
+    try {
+      const result = analyzeSentiment(rawText);
+      sentiment = result.sentiment;
+    } catch (e) {
+      console.debug('Sentiment analysis in ChatbotWindow:', e);
+    }
+    handleSend({ text: rawText, sentiment });
+  };
+
   // Handler untuk quick actions (like, dislike, regenerate, report)
   const handleQuickAction = (action, messageId, extra) => {
     
@@ -223,18 +237,6 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
       setSessions(next);
       try { window.dispatchEvent(new CustomEvent('saipul_sessions_updated', { detail: { count: next.length } })); } catch (_e) { void _e; }
     } catch (e) { console.error('deleteSession', e); }
-  };
-
-  const handleSendWithSentiment = (overrideText = null) => {
-    const rawText = typeof overrideText === 'string' ? overrideText : input;
-    let sentiment = "neutral";
-    try {
-      const result = analyzeSentiment(rawText);
-      sentiment = result.sentiment;
-    } catch (e) {
-      console.debug('Sentiment analysis in ChatbotWindow:', e);
-    }
-    handleSend({ text: rawText, sentiment });
   };
 
   return (

@@ -31,6 +31,9 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
   bypassPaths: [],
   customPlaybooks: [],
   showCustomPathsOnStatus: true,
+  autoLockMinutes: 15,
+  broadcastHistory: [],
+  cannedReplies: [],
   currentIncidentReason: '',
   incidentHistory: [],
   helpButtonMaintenance: false,
@@ -140,6 +143,11 @@ function normalizeBypassTokens(rawTokens) {
       createdAt: typeof t.createdAt === 'string' ? t.createdAt : '',
       createdBy: typeof t.createdBy === 'string' ? t.createdBy : '',
       enabled: t.enabled !== false,
+      allowedRoutes: Array.isArray(t.allowedRoutes)
+        ? Array.from(new Set(t.allowedRoutes.map((r) => String(r || '').trim()).filter(Boolean)))
+        : [],
+      usageCount: Math.max(0, Number(t.usageCount) || 0),
+      lastUsedAt: typeof t.lastUsedAt === 'string' ? t.lastUsedAt : '',
     }));
 }
 
@@ -326,6 +334,16 @@ export function normalizeMaintenanceConfig(raw) {
       : [],
     customPlaybooks: normalizeCustomPlaybooks(source.customPlaybooks),
     showCustomPathsOnStatus: source.showCustomPathsOnStatus !== false,
+    autoLockMinutes:
+      typeof source.autoLockMinutes === 'number' && source.autoLockMinutes >= 0
+        ? source.autoLockMinutes
+        : 15,
+    broadcastHistory: Array.isArray(source.broadcastHistory)
+      ? source.broadcastHistory.filter((b) => b && typeof b === 'object' && b.message).slice(0, 20)
+      : [],
+    cannedReplies: Array.isArray(source.cannedReplies)
+      ? source.cannedReplies.filter((c) => c && typeof c === 'object' && c.title && c.body).slice(0, 20)
+      : [],
     currentIncidentReason:
       typeof source.currentIncidentReason === 'string' ? source.currentIncidentReason : '',
     incidentHistory: normalizeIncidentHistory(source.incidentHistory),
@@ -389,7 +407,12 @@ export async function hashBypassToken(rawToken) {
   return `fb-${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
 }
 
-export async function generateBypassTokenEntry({ label, expiresInHours = 24, createdBy = 'Admin' }) {
+export async function generateBypassTokenEntry({
+  label,
+  expiresInHours = 24,
+  createdBy = 'Admin',
+  allowedRoutes = [],
+}) {
   const randomPart =
     typeof window !== 'undefined' && window.crypto?.randomUUID
       ? window.crypto.randomUUID().replace(/-/g, '').slice(0, 16)
@@ -413,11 +436,16 @@ export async function generateBypassTokenEntry({ label, expiresInHours = 24, cre
       createdAt: now.toISOString(),
       createdBy,
       enabled: true,
+      allowedRoutes: Array.isArray(allowedRoutes)
+        ? Array.from(new Set(allowedRoutes.map((r) => String(r || '').trim()).filter(Boolean)))
+        : [],
+      usageCount: 0,
+      lastUsedAt: '',
     },
   };
 }
 
-export async function verifyBypassTokenAgainstConfig(rawToken, config) {
+export async function verifyBypassTokenAgainstConfig(rawToken, config, currentPath = '') {
   const clean = String(rawToken || '').trim();
   if (!clean) return { valid: false, tokenEntry: null };
   const tokens = Array.isArray(config?.bypassTokens) ? config.bypassTokens : [];
@@ -430,6 +458,12 @@ export async function verifyBypassTokenAgainstConfig(rawToken, config) {
     if (t.expiresAt) {
       const expMs = new Date(t.expiresAt).getTime();
       if (!Number.isNaN(expMs) && nowMs > expMs) return false;
+    }
+    if (currentPath && Array.isArray(t.allowedRoutes) && t.allowedRoutes.length > 0) {
+      const allowed = t.allowedRoutes.some((r) =>
+        r === '/' ? currentPath === '/' : currentPath === r || currentPath.startsWith(`${r}/`)
+      );
+      if (!allowed) return false;
     }
     return true;
   });
@@ -788,18 +822,38 @@ export async function rollbackMaintenanceFromSnapshot(snapshot, currentConfig, s
   });
 }
 
-export async function fetchMaintenanceLogs(limit = 50, offset = 0) {
+export async function fetchMaintenanceLogs(limit = 50, offset = 0, filters = {}) {
   if (!isSupabaseConfigured || !supabase) {
     return { logs: [], tableMissing: false, hasMore: false, error: 'Supabase belum aktif.' };
   }
 
   try {
     const safeLimit = Math.min(200, Math.max(1, limit));
-    const { data, error } = await supabase
+    let query = supabase
       .from('maintenance_logs')
       .select('id, admin_id, admin_name, action, scope, details, created_at')
-      .order('created_at', { ascending: false })
-      .range(offset, offset + safeLimit);
+      .order('created_at', { ascending: false });
+
+    if (filters?.action && filters.action !== 'ALL') {
+      query = query.eq('action', filters.action);
+    }
+    if (filters?.adminName && filters.adminName !== 'ALL') {
+      query = query.eq('admin_name', filters.adminName);
+    }
+    if (filters?.dateFrom) {
+      query = query.gte('created_at', new Date(`${filters.dateFrom}T00:00:00`).toISOString());
+    }
+    if (filters?.dateTo) {
+      query = query.lte('created_at', new Date(`${filters.dateTo}T23:59:59.999`).toISOString());
+    }
+    if (filters?.search && String(filters.search).trim()) {
+      const q = String(filters.search).trim().replace(/[%_]/g, '');
+      if (q) {
+        query = query.or(`action.ilike.%${q}%,scope.ilike.%${q}%,admin_name.ilike.%${q}%`);
+      }
+    }
+
+    const { data, error } = await query.range(offset, offset + safeLimit);
 
     if (error) {
       const code = String(error.code || '');
@@ -920,6 +974,9 @@ export const DEFAULT_WEBHOOK_CONFIG = {
   notifyOnRecovery: true,
   lastSentAt: '',
   lastStatus: '',
+  customHeaders: '',
+  secretToken: '',
+  deliveryHistory: [],
 };
 
 export function normalizeWebhookConfig(raw) {
@@ -936,6 +993,11 @@ export function normalizeWebhookConfig(raw) {
     notifyOnRecovery: src.notifyOnRecovery !== false,
     lastSentAt: typeof src.lastSentAt === 'string' ? src.lastSentAt : '',
     lastStatus: typeof src.lastStatus === 'string' ? src.lastStatus : '',
+    customHeaders: typeof src.customHeaders === 'string' ? src.customHeaders : '',
+    secretToken: typeof src.secretToken === 'string' ? src.secretToken : '',
+    deliveryHistory: Array.isArray(src.deliveryHistory)
+      ? src.deliveryHistory.filter((d) => d && typeof d === 'object').slice(0, 15)
+      : [],
   };
 }
 
@@ -1103,11 +1165,27 @@ export async function sendMaintenanceWebhookNotification(rawWebhookCfg, eventPay
       };
 
   try {
+    const headers = { 'Content-Type': 'application/json' };
+    if (!isDiscord && cfg.secretToken) {
+      headers['X-Webhook-Secret'] = cfg.secretToken;
+    }
+    if (!isDiscord && cfg.customHeaders) {
+      try {
+        const parsedHeaders = JSON.parse(cfg.customHeaders);
+        if (parsedHeaders && typeof parsedHeaders === 'object' && !Array.isArray(parsedHeaders)) {
+          for (const [k, v] of Object.entries(parsedHeaders)) {
+            if (k && v !== undefined && v !== null) headers[String(k)] = String(v);
+          }
+        }
+      } catch {
+        // Abaikan JSON header tidak valid
+      }
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     const resp = await fetch(cfg.url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal,
     });
@@ -1515,16 +1593,56 @@ export function resetMaintenanceMetrics() {
   }
 }
 
+const BYPASS_TOKEN_USAGE_KEY = 'saipul_bypass_token_usage_v1';
+
+export function readBypassTokenUsageMap() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(BYPASS_TOKEN_USAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function recordBypassTokenUsage(tokenId) {
+  if (typeof window === 'undefined' || !tokenId) return;
+  const nowIso = new Date().toISOString();
+  try {
+    const current = readBypassTokenUsageMap();
+    const prev = current[tokenId] || { usageCount: 0, lastUsedAt: '' };
+    current[tokenId] = {
+      usageCount: (Number(prev.usageCount) || 0) + 1,
+      lastUsedAt: nowIso,
+    };
+    localStorage.setItem(BYPASS_TOKEN_USAGE_KEY, JSON.stringify(current));
+  } catch {
+    // Abaikan error storage
+  }
+  if (isSupabaseConfigured && supabase) {
+    supabase.rpc('increment_bypass_token_usage', { token_id: tokenId }).catch(() => {});
+  }
+}
+
 /**
  * Mengirim siaran toast darurat real-time ke seluruh pengunjung aktif via Supabase Realtime Broadcast.
  */
-export async function broadcastEmergencyToast({ title, message, severity = 'warning', durationSec = 12, sender = 'Admin' } = {}) {
+export async function broadcastEmergencyToast({
+  title,
+  message,
+  severity = 'warning',
+  durationSec = 12,
+  targetRoute = '',
+  sender = 'Admin',
+} = {}) {
   const payload = {
     id: `bc-${Date.now()}`,
     title: String(title || 'Pemberitahuan Sistem').trim(),
     message: String(message || '').trim(),
     severity: ['info', 'warning', 'danger', 'success'].includes(severity) ? severity : 'warning',
     durationSec: Math.max(5, Math.min(60, Number(durationSec) || 12)),
+    targetRoute: String(targetRoute || '').trim(),
     sender,
     sentAt: new Date().toISOString(),
   };

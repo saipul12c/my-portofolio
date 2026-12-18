@@ -208,7 +208,7 @@ export const multiTurnComplexSituations = [
     title: "Pertanyaan Bersyarat: 'Kalau Mau Kerja Sama'",
     query: "Kalau saya ingin menawarkan proyek magang atau kontrak full-time, ke mana dokumen harus dikirim?",
     expectedDomain: "contact_flow",
-    expectedKeywords: ["email", "LinkedIn", "/contact", "syaifulmukmin.dev@gmail.com"],
+    expectedKeywords: ["email", "LinkedIn", "/contact", "uju355@gmail.com"],
     difficulty: "basic"
   },
   {

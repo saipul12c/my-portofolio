@@ -7,9 +7,7 @@ import {
   User,
   MessageSquare,
   Send,
-  Zap,
   Shield,
-  MapPin,
   CheckCircle2,
   AlertCircle,
   Clock,
@@ -259,49 +257,61 @@ const ContactForm = memo(({ formAnim }) => {
     <motion.form
       {...formAnim}
       onSubmit={handleSubmit}
-      className="relative bg-slate-900/80 backdrop-blur-md border border-white/10 shadow-2xl rounded-2xl sm:rounded-3xl p-4 sm:p-6 md:p-7 w-full max-w-full mx-auto space-y-4 sm:space-y-6 hover:border-cyan-500/40 transition-colors duration-300"
-      style={{
-        isolation: 'isolate',
-        transform: 'translateZ(0)',
-      }}
+      className="bg-[#131c31] border border-white/10 rounded-2xl p-5 sm:p-7 w-full space-y-5"
     >
+      <div className="pb-4 border-b border-white/10">
+        <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+          Kirim Pesan Langsung
+        </h2>
+        <p className="text-xs sm:text-sm text-slate-400 mt-1">
+          Isi formulir di bawah ini. Pesan Anda akan diteruskan ke kotak masuk dan email saya.
+        </p>
+      </div>
+
       {isFormReadOnly && (
         <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs flex items-start gap-2.5">
-          <Clock size={16} className="shrink-0 mt-0.5 text-amber-300" />
+          <Clock size={16} className="shrink-0 mt-0.5 text-amber-300" aria-hidden="true" />
           <div>
             <p className="font-bold text-amber-100">Formulir Kontak Sementara Dinonaktifkan</p>
             <p className="text-amber-200/80 mt-0.5">
-              Pengiriman pesan baru sedang dalam pemeliharaan (Mode Read-Only). Anda masih dapat menghubungi melalui daftar kontak atau media sosial yang tersedia.
+              Pengiriman pesan baru sedang dalam pemeliharaan (Mode Read-Only). Anda masih dapat menghubungi melalui kanal komunikasi di bawah.
             </p>
           </div>
         </div>
       )}
+
       {[
-        { 
-          label: "Nama Lengkap", 
-          name: "name", 
-          type: "text", 
-          icon: <User size={18} />, 
-          placeholder: "Masukkan nama Anda", 
-          autoComplete: "name" 
+        {
+          id: "contact-name",
+          label: "Nama Lengkap",
+          name: "name",
+          type: "text",
+          icon: <User size={17} aria-hidden="true" />,
+          placeholder: "Nama lengkap Anda",
+          autoComplete: "name",
         },
-        { 
-          label: "Alamat Email", 
-          name: "email", 
-          type: "email", 
-          icon: <Mail size={18} />, 
-          placeholder: "contoh@domain.com", 
-          autoComplete: "email", 
-          inputMode: "email" 
-        }
+        {
+          id: "contact-email",
+          label: "Alamat Email",
+          name: "email",
+          type: "email",
+          icon: <Mail size={17} aria-hidden="true" />,
+          placeholder: "email@domain.com",
+          autoComplete: "email",
+          inputMode: "email",
+        },
       ].map((field) => (
-        <div key={field.name} className="relative group">
-          <label className="absolute -top-2.5 left-3 sm:left-4 bg-slate-800 px-2 sm:px-2.5 py-0.5 text-[11px] sm:text-xs font-semibold text-cyan-300 rounded-full border border-cyan-500/30 shadow-sm z-10">
+        <div key={field.name} className="space-y-1.5">
+          <label
+            htmlFor={field.id}
+            className="block text-xs sm:text-sm font-semibold text-slate-200"
+          >
             {field.label}
           </label>
-          <div className="flex items-center border border-white/10 rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/20 transition-all duration-200 group-hover:border-cyan-500/30 bg-white/5">
-            <span className="text-cyan-400 mr-2.5 flex-shrink-0">{field.icon}</span>
+          <div className="flex items-center min-h-[44px] border border-white/10 rounded-xl px-3.5 py-2.5 bg-[#0f172a] focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/25 transition-colors">
+            <span className="text-slate-400 mr-2.5 flex-shrink-0">{field.icon}</span>
             <input
+              id={field.id}
               type={field.type}
               name={field.name}
               placeholder={field.placeholder}
@@ -310,37 +320,41 @@ const ContactForm = memo(({ formAnim }) => {
               autoComplete={field.autoComplete}
               inputMode={field.inputMode}
               required
-              className="w-full bg-transparent outline-none text-sm sm:text-base text-white placeholder-gray-500 font-medium"
+              className="w-full bg-transparent outline-none text-sm text-white placeholder-slate-500"
             />
           </div>
-          
-          {/* Email validation indicator */}
-          {field.name === 'email' && emailValidation && formData.email && (
-            <div className={`mt-1.5 text-xs flex items-center gap-1.5 ${
-              emailValidation.isSpam ? 'text-red-400' :
-              emailValidation.isTrusted ? 'text-green-400' :
-              emailValidation.isCorporate ? 'text-blue-400' :
-              'text-orange-400'
-            }`}>
+
+          {field.name === "email" && emailValidation && formData.email && (
+            <div
+              className={`mt-1 text-xs flex items-center gap-1.5 ${
+                emailValidation.isSpam
+                  ? "text-red-400"
+                  : emailValidation.isTrusted
+                  ? "text-emerald-400"
+                  : emailValidation.isCorporate
+                  ? "text-cyan-300"
+                  : "text-amber-400"
+              }`}
+            >
               {emailValidation.isSpam ? (
                 <>
-                  <ShieldAlert size={13} className="shrink-0" />
+                  <ShieldAlert size={13} className="shrink-0" aria-hidden="true" />
                   <span>Email disposable/spam tidak diperbolehkan</span>
                 </>
               ) : emailValidation.isTrusted ? (
                 <>
-                  <CheckCircle2 size={13} className="shrink-0" />
-                  <span>Email terverifikasi & aman</span>
+                  <CheckCircle2 size={13} className="shrink-0" aria-hidden="true" />
+                  <span>Email terverifikasi dan aman</span>
                 </>
               ) : emailValidation.isCorporate ? (
                 <>
-                  <CheckCircle2 size={13} className="shrink-0" />
+                  <CheckCircle2 size={13} className="shrink-0" aria-hidden="true" />
                   <span>Email korporat valid</span>
                 </>
               ) : (
                 <>
-                  <AlertCircle size={13} className="shrink-0" />
-                  <span>Email valid tapi belum terverifikasi</span>
+                  <AlertCircle size={13} className="shrink-0" aria-hidden="true" />
+                  <span>Format email valid, belum terverifikasi</span>
                 </>
               )}
             </div>
@@ -349,121 +363,130 @@ const ContactForm = memo(({ formAnim }) => {
       ))}
 
       {/* Message Field */}
-      <div className="relative group">
-        <label className="absolute -top-2.5 left-3 sm:left-4 bg-slate-800 px-2 sm:px-2.5 py-0.5 text-[11px] sm:text-xs font-semibold text-cyan-300 rounded-full border border-cyan-500/30 shadow-sm z-10">
-          Pesan Anda
-        </label>
-        <div className="flex items-start border border-white/10 rounded-xl px-3 sm:px-4 py-2.5 sm:py-3 focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-500/20 transition-all duration-200 group-hover:border-cyan-500/30 bg-white/5">
-          <MessageSquare className="text-cyan-400 mt-1 mr-2.5 flex-shrink-0" size={18} />
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="contact-message"
+            className="block text-xs sm:text-sm font-semibold text-slate-200"
+          >
+            Pesan Anda
+          </label>
+          <span
+            className={`text-xs font-medium ${
+              charCount >= 480 ? "text-amber-400" : "text-slate-400"
+            }`}
+          >
+            {charCount}/500
+          </span>
+        </div>
+        <div className="flex items-start border border-white/10 rounded-xl px-3.5 py-3 bg-[#0f172a] focus-within:border-cyan-400 focus-within:ring-2 focus-within:ring-cyan-400/25 transition-colors">
+          <MessageSquare
+            className="text-slate-400 mt-0.5 mr-2.5 flex-shrink-0"
+            size={17}
+            aria-hidden="true"
+          />
           <div className="flex-1">
             <textarea
+              id="contact-message"
               name="message"
-              placeholder="Ceritakan tentang proyek, ide, atau pertanyaan Anda..."
+              placeholder="Tuliskan detail proyek, kebutuhan, atau pertanyaan Anda..."
               value={formData.message}
               onChange={handleChange}
               required
-              rows={4}
+              rows={5}
               maxLength={500}
-              className="w-full bg-transparent outline-none resize-none text-sm sm:text-base text-white placeholder-gray-500 font-medium"
+              className="w-full bg-transparent outline-none resize-y min-h-[112px] text-sm text-white placeholder-slate-500 leading-relaxed"
             />
-            <div className="flex items-center justify-between mt-2 pt-2 border-t border-white/10 text-xs">
-              <div className="text-cyan-400 text-[11px]">
-                {isTyping && <span>Sedang mengetik...</span>}
-              </div>
-              <div className={`text-[11px] font-medium ${charCount >= 480 ? 'text-orange-400' : 'text-gray-400'}`}>
-                {charCount}/500 karakter
-              </div>
-            </div>
+            {isTyping && (
+              <div className="mt-1 text-xs text-cyan-400">Sedang mengetik...</div>
+            )}
           </div>
         </div>
       </div>
 
       {/* Security & Rate Limit Status */}
       {(rateLimitStatus || RECAPTCHA_SITE_KEY) && (
-        <div 
-          className={`p-2.5 sm:p-3 rounded-xl border transition-colors ${
-            rateLimitStatus?.blocked 
-              ? 'bg-red-950/30 border-red-800/50' 
-              : 'bg-slate-800/40 border-white/5'
+        <div
+          className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+            rateLimitStatus?.blocked
+              ? "bg-red-950/30 border-red-800/50"
+              : "bg-[#0f172a] border-white/10"
           }`}
         >
-          <div className="space-y-1.5">
-            {rateLimitStatus && (
-              <div className={`flex items-center gap-1.5 text-[11px] sm:text-xs font-medium ${rateLimitStatus.blocked ? 'text-red-400' : 'text-gray-300'}`}>
-                {rateLimitStatus.blocked ? <ShieldAlert size={13} /> : <Clock size={13} className="text-cyan-400" />}
-                <span>{rateLimitStatus.message || `Sisa kirim: ${rateLimitStatus.remaining.minute}/mnt, ${rateLimitStatus.remaining.hour}/jam`}</span>
-              </div>
-            )}
+          {rateLimitStatus && (
+            <div
+              className={`flex items-center gap-2 font-medium ${
+                rateLimitStatus.blocked ? "text-red-400" : "text-slate-300"
+              }`}
+            >
+              {rateLimitStatus.blocked ? (
+                <ShieldAlert size={14} aria-hidden="true" />
+              ) : (
+                <Clock size={14} className="text-cyan-400 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {rateLimitStatus.message ||
+                  `Batas kirim: ${rateLimitStatus.remaining.minute}/menit, ${rateLimitStatus.remaining.hour}/jam`}
+              </span>
+            </div>
+          )}
 
-            {RECAPTCHA_SITE_KEY && (
-              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-medium border-t border-white/5 pt-1.5">
-                {recaptchaVerifying ? (
-                  <>
-                    <Loader2 size={13} className="animate-spin text-cyan-400" />
-                    <span className="text-cyan-300">Verifikasi keamanan...</span>
-                  </>
-                ) : recaptchaToken ? (
-                  <>
-                    <CheckCircle2 size={13} className="text-emerald-400" />
-                    <span className="text-emerald-400">✓ Keamanan terverifikasi</span>
-                  </>
-                ) : (
-                  <>
-                    <Shield size={13} className="text-cyan-400" />
-                    <span className="text-gray-300">{recaptchaLoaded ? '✓ Dilindungi anti-spam reCAPTCHA' : 'Memuat proteksi...'}</span>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+          {RECAPTCHA_SITE_KEY && (
+            <div className="flex items-center gap-2 font-medium border-t border-white/10 pt-1.5">
+              {recaptchaVerifying ? (
+                <>
+                  <Loader2 size={14} className="animate-spin text-cyan-400" aria-hidden="true" />
+                  <span className="text-cyan-300">Memverifikasi keamanan...</span>
+                </>
+              ) : recaptchaToken ? (
+                <>
+                  <CheckCircle2 size={14} className="text-emerald-400" aria-hidden="true" />
+                  <span className="text-emerald-400">Keamanan terverifikasi</span>
+                </>
+              ) : (
+                <>
+                  <Shield size={14} className="text-cyan-400 shrink-0" aria-hidden="true" />
+                  <span className="text-slate-300">
+                    {recaptchaLoaded
+                      ? "Dilindungi anti-spam reCAPTCHA"
+                      : "Memuat proteksi keamanan..."}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Submit Button - Fast CSS hover animation, zero JS animation loop overhead */}
+      {/* Submit Button */}
       <button
         type="submit"
-        disabled={isFormReadOnly || loading || (rateLimitStatus && rateLimitStatus.blocked) || (RECAPTCHA_SITE_KEY && !recaptchaLoaded)}
-        className={`w-full py-3.5 sm:py-4 rounded-xl font-bold text-white shadow-lg transition-all duration-200 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 hover:shadow-cyan-500/25 flex justify-center items-center gap-2 relative overflow-hidden group text-sm sm:text-base active:scale-[0.99] touch-manipulation ${
-          isFormReadOnly || loading || (rateLimitStatus && rateLimitStatus.blocked) || (RECAPTCHA_SITE_KEY && !recaptchaLoaded) ? 'opacity-50 cursor-not-allowed' : ''
-        }`}
+        disabled={
+          isFormReadOnly ||
+          loading ||
+          (rateLimitStatus && rateLimitStatus.blocked) ||
+          (RECAPTCHA_SITE_KEY && !recaptchaLoaded)
+        }
+        className="w-full min-h-[44px] py-3 px-5 rounded-xl font-semibold text-sm sm:text-base text-slate-950 bg-cyan-500 hover:bg-cyan-400 active:bg-cyan-600 transition-colors flex justify-center items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#131c31]"
       >
-        {/* Hardware-accelerated CSS shimmer on hover */}
-        <div className="absolute inset-0 -translate-x-full group-hover:translate-x-full bg-gradient-to-r from-transparent via-white/15 to-transparent transition-transform duration-700 ease-in-out pointer-events-none" />
-        
         {loading ? (
           <>
-            <Loader2 className="animate-spin relative z-10" size={18} /> 
-            <span className="relative z-10">Mengirim...</span>
+            <Loader2 className="animate-spin" size={18} aria-hidden="true" />
+            <span>Mengirim Pesan...</span>
           </>
         ) : (
           <>
-            <Send size={18} className="relative z-10 group-hover:translate-x-0.5 transition-transform" /> 
-            <span className="relative z-10">Kirim Pesan</span>
+            <Send size={17} aria-hidden="true" />
+            <span>Kirim Pesan</span>
           </>
         )}
       </button>
 
-      {/* Badges / Guarantees */}
-      <div className="pt-3 sm:pt-4 border-t border-white/10">
-        <div className="grid grid-cols-2 gap-2 text-[11px] sm:text-xs text-gray-400">
-          <div className="flex items-center gap-1.5">
-            <Zap size={13} className="text-amber-400 shrink-0" />
-            <span>Respon &lt; 24 jam</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Shield size={13} className="text-emerald-400 shrink-0" />
-            <span>Privasi terjaga</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <CheckCircle2 size={13} className="text-blue-400 shrink-0" />
-            <span>Konsultasi gratis</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <MapPin size={13} className="text-rose-400 shrink-0" />
-            <span>Tersedia remote</span>
-          </div>
-        </div>
-      </div>
+      {/* Privacy Note */}
+      <p className="text-xs text-slate-400 flex items-center gap-2 pt-1">
+        <Shield size={14} className="text-cyan-400 shrink-0" aria-hidden="true" />
+        <span>Data email Anda hanya digunakan untuk membalas pesan yang dikirim.</span>
+      </p>
     </motion.form>
   );
 });

@@ -38,6 +38,8 @@ export default function PagesControlTab({
   const [selectedCategory, setSelectedCategory] = useState('Semua');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'maintenance' | 'online'
   const [customInput, setCustomInput] = useState('');
+  const [customPathError, setCustomPathError] = useState('');
+  const [selectedKeys, setSelectedKeys] = useState([]);
   const [customizingItem, setCustomizingItem] = useState(null);
 
   const manualOverrides = useMemo(
@@ -103,10 +105,27 @@ export default function PagesControlTab({
 
   const handleAddCustom = (e) => {
     e.preventDefault();
+    setCustomPathError('');
     const cleaned = normalizeRoutePath(customInput);
-    if (!cleaned || cleaned === '/') return;
+    if (!cleaned || cleaned === '/') {
+      setCustomPathError('Masukkan path valid selain "/".');
+      return;
+    }
+    const existsInCatalog = allEntries.some(
+      (item) => item.key === cleaned || (item.matchPaths || []).includes(cleaned)
+    );
+    if (existsInCatalog) {
+      setCustomPathError(`Rute ${cleaned} sudah terdaftar di katalog atau daftar rute kustom.`);
+      return;
+    }
     onAddCustomPath(cleaned);
     setCustomInput('');
+  };
+
+  const toggleSelectKey = (key) => {
+    setSelectedKeys((prev) =>
+      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+    );
   };
 
   const hasCustomOverride = (key) => {
@@ -216,6 +235,16 @@ export default function PagesControlTab({
 
             <button
               type="button"
+              disabled={saving || filteredEntries.length === 0}
+              onClick={() => onBulkTogglePages(filteredEntries.map((i) => i.key), false)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
+            >
+              <PowerOff className="w-3.5 h-3.5" />
+              <span>Online-kan Hasil Filter</span>
+            </button>
+
+            <button
+              type="button"
               disabled={saving || activeCount === 0}
               onClick={() => onBulkTogglePages(allEntries.map((i) => i.key), false)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-xs font-semibold transition-colors disabled:opacity-40 cursor-pointer"
@@ -245,23 +274,80 @@ export default function PagesControlTab({
         </div>
 
         {/* Tambah Rute Kustom */}
-        <form onSubmit={handleAddCustom} className="pt-2 border-t border-white/10 flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={customInput}
-            onChange={(e) => setCustomInput(e.target.value)}
-            placeholder="Tambah rute kustom (contoh: /promo-khusus)"
-            className="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white font-mono placeholder-gray-500 focus:outline-none focus:border-teal-400"
-          />
-          <button
-            type="submit"
-            disabled={saving || !customInput.trim()}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 text-xs font-semibold disabled:opacity-40 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Tambah Rute</span>
-          </button>
+        <form onSubmit={handleAddCustom} className="pt-2 border-t border-white/10 space-y-2">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={customInput}
+              onChange={(e) => {
+                setCustomInput(e.target.value);
+                if (customPathError) setCustomPathError('');
+              }}
+              placeholder="Tambah rute kustom (contoh: /promo-khusus)"
+              className="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white font-mono placeholder-gray-500 focus:outline-none focus:border-teal-400"
+            />
+            <button
+              type="submit"
+              disabled={saving || !customInput.trim()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Tambah Rute</span>
+            </button>
+          </div>
+          {customPathError && (
+            <p className="text-[11px] text-rose-300">{customPathError}</p>
+          )}
         </form>
+
+        {/* Multi-Select Action Bar */}
+        <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedKeys(filteredEntries.map((i) => i.key))}
+              disabled={filteredEntries.length === 0}
+              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 cursor-pointer disabled:opacity-40"
+            >
+              Pilih Terfilter ({filteredEntries.length})
+            </button>
+            {selectedKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedKeys([])}
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 cursor-pointer"
+              >
+                Batal Pilih ({selectedKeys.length})
+              </button>
+            )}
+          </div>
+          {selectedKeys.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  onBulkTogglePages(selectedKeys, true);
+                  setSelectedKeys([]);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 font-semibold cursor-pointer"
+              >
+                Maintenance Terpilih ({selectedKeys.length})
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  onBulkTogglePages(selectedKeys, false);
+                  setSelectedKeys([]);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/30 text-emerald-200 font-semibold cursor-pointer"
+              >
+                Online-kan Terpilih ({selectedKeys.length})
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Daftar Halaman */}
@@ -287,6 +373,13 @@ export default function PagesControlTab({
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selectedKeys.includes(item.key)}
+                      onChange={() => toggleSelectKey(item.key)}
+                      className="w-4 h-4 accent-teal-400 cursor-pointer"
+                      aria-label={`Pilih ${item.label}`}
+                    />
                     <h4 className="text-sm font-bold text-white">{item.label}</h4>
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/5 text-gray-300 border border-white/10">
                       {item.category}
@@ -304,6 +397,14 @@ export default function PagesControlTab({
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-500/20 text-indigo-200 border border-indigo-400/30">
                         <CalendarClock className="w-3 h-3" />
                         Terjadwal Aktif
+                      </span>
+                    )}
+                    {Array.isArray(item.matchPaths) && item.matchPaths.length > 1 && (
+                      <span
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-500/15 text-purple-200 border border-purple-400/30"
+                        title={`Mencakup alias: ${item.matchPaths.join(', ')}`}
+                      >
+                        {item.matchPaths.length} Route / Alias
                       </span>
                     )}
                     {isDynamicBypassPath(item.key, draftConfig) && (
@@ -405,11 +506,13 @@ export default function PagesControlTab({
       <PageCustomizerModal
         item={customizingItem}
         existingPageConfig={customizingItem ? pageConfigs[customizingItem.key] : null}
+        allEntries={allEntries}
+        allPageConfigs={pageConfigs}
         legacyNote={customizingItem ? pageNotes[customizingItem.key] : ''}
         saving={saving}
         onClose={() => setCustomizingItem(null)}
-        onSave={async (key, form) => {
-          const ok = await onSavePageConfig(key, form);
+        onSave={async (key, form, extraTargets) => {
+          const ok = await onSavePageConfig(key, form, extraTargets);
           if (ok) setCustomizingItem(null);
         }}
         onPreviewPage={(key, form) => {

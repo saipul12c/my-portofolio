@@ -7,33 +7,44 @@ import SectionWrapper from '../UI/SectionWrapper';
 const VISIBLE_COUNT = 5;
 const ROTATE_INTERVAL = 2000; // 2 detik sekali
 
-const TechnicalSkills = ({ skills = [] }) => {
+const TechnicalSkills = ({ skills = [], softSkills = [] }) => {
+  const [activeTab, setActiveTab] = useState('professional'); // 'professional' | 'soft'
   const [startIndex, setStartIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
+  const currentList = useMemo(() => {
+    if (activeTab === 'soft' && softSkills.length > 0) return softSkills;
+    return skills;
+  }, [activeTab, skills, softSkills]);
+
+  const handleTabChange = (tab) => {
+    setActiveTab(tab);
+    setStartIndex(0);
+  };
+
   // Interval rotasi dinamis setiap 2 detik
   useEffect(() => {
-    if (!skills || skills.length <= VISIBLE_COUNT || isPaused) return;
+    if (!currentList || currentList.length <= VISIBLE_COUNT || isPaused) return;
 
     const timer = setInterval(() => {
-      setStartIndex((prev) => (prev + 1) % skills.length);
+      setStartIndex((prev) => (prev + 1) % currentList.length);
     }, ROTATE_INTERVAL);
 
     return () => clearInterval(timer);
-  }, [skills, isPaused]);
+  }, [currentList, isPaused]);
 
   // Ambil window 5 skill yang sedang aktif
   const visibleSkills = useMemo(() => {
-    if (!skills || skills.length === 0) return [];
-    if (skills.length <= VISIBLE_COUNT) return skills;
+    if (!currentList || currentList.length === 0) return [];
+    if (currentList.length <= VISIBLE_COUNT) return currentList;
 
     const items = [];
     for (let i = 0; i < VISIBLE_COUNT; i++) {
-      const idx = (startIndex + i) % skills.length;
-      items.push(skills[idx]);
+      const idx = (startIndex + i) % currentList.length;
+      items.push(currentList[idx]);
     }
     return items;
-  }, [skills, startIndex]);
+  }, [currentList, startIndex]);
 
   return (
     <SectionWrapper>
@@ -48,13 +59,13 @@ const TechnicalSkills = ({ skills = [] }) => {
             <div className="w-2 h-8 bg-gradient-to-b from-cyan-400 to-blue-500 rounded-full"></div>
             <div>
               <h2 className="text-xl sm:text-2xl font-bold text-white flex items-center gap-2">
-                Technical Skills
+                Skills &amp; Competencies
               </h2>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {skills.length > VISIBLE_COUNT && (
+            {currentList.length > VISIBLE_COUNT && (
               <button
                 type="button"
                 onClick={() => setIsPaused((prev) => !prev)}
@@ -84,6 +95,34 @@ const TechnicalSkills = ({ skills = [] }) => {
             </Link>
           </div>
         </div>
+
+        {/* Tab Switcher: Professional vs Soft Skills */}
+        {softSkills.length > 0 && (
+          <div className="flex items-center gap-1.5 mb-4 bg-slate-900/60 p-1 rounded-xl border border-slate-800">
+            <button
+              type="button"
+              onClick={() => handleTabChange('professional')}
+              className={`flex-1 text-xs py-1.5 px-2 rounded-lg font-medium transition-colors cursor-pointer ${
+                activeTab === 'professional'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                  : 'text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              Professional ({skills.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('soft')}
+              className={`flex-1 text-xs py-1.5 px-2 rounded-lg font-medium transition-colors cursor-pointer ${
+                activeTab === 'soft'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30'
+                  : 'text-gray-400 hover:text-gray-200'
+              }`}
+            >
+              Soft Skills ({softSkills.length})
+            </button>
+          </div>
+        )}
 
         {/* Dynamic Skills List */}
         <div className="space-y-3 relative overflow-hidden min-h-[300px]">
@@ -123,11 +162,11 @@ const TechnicalSkills = ({ skills = [] }) => {
         </div>
 
         {/* Footer info rotasi */}
-        {skills.length > VISIBLE_COUNT && (
+        {currentList.length > VISIBLE_COUNT && (
           <div className="mt-4 pt-3 border-t border-slate-800/80 flex justify-between items-center text-[11px] text-gray-400">
             <span className="flex items-center gap-1.5">
               <Sparkles className="w-3 h-3 text-cyan-400" />
-              Berganti tiap 2 detik ({((startIndex) % skills.length) + 1}/{skills.length})
+              Berganti tiap 2 detik ({((startIndex) % currentList.length) + 1}/{currentList.length})
             </span>
             <span className="text-gray-500 text-[10px]">
               {isPaused ? "Klik untuk lanjut" : "Hover untuk jeda"}

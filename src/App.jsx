@@ -43,6 +43,7 @@ const Qodam = lazy(() => import("./pages/website/qodam/Qodam.jsx"));
 const Zodiak = lazy(() => import("./pages/website/zodiak/Zodiak.jsx"));
 const BuatKamu = lazy(() => import("./pages/website/seru/BuatKamu.jsx"));
 const DaftarListApp = lazy(() => import("./pages/daftarlistApp/DaftarListApp.jsx"));
+const AppDetailPage = lazy(() => import("./pages/daftarlistApp/AppDetailPage.jsx"));
 
 // 📄 Semua halaman utama
 const Home = lazy(() => import("./pages/Home"));
@@ -209,7 +210,7 @@ const DefaultLayout = ({ children }) => {
   return (
     <div className={`flex flex-col ${isLiveChatRoom ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : 'min-h-screen'}`}>
       {!shouldHide && <Navbar />}
-      <main className={`flex-grow overflow-x-hidden ${isLiveChatRoom ? 'h-full overflow-hidden' : ''}`}>{children}</main>
+      <main className={`flex-grow overflow-x-clip ${isLiveChatRoom ? 'h-full overflow-hidden' : ''}`}>{children}</main>
       {!shouldHide && <Footer />}
       {!shouldHide && <HelpButton />}
     </div>
@@ -480,7 +481,9 @@ export default function App() {
                                     <Route path="/zodiak" element={<Zodiak />} />
                                     <Route path="/buat-kamu" element={<BuatKamu />} />
                                     <Route path="/apps" element={<DaftarListApp />} />
+                                    <Route path="/apps/detail/:id" element={<AppDetailPage />} />
                                     <Route path="/daftar-aplikasi" element={<DaftarListApp />} />
+                                    <Route path="/daftar-aplikasi/detail/:id" element={<AppDetailPage />} />
                                     <Route path="/daftar-app" element={<DaftarListApp />} />
                                     <Route path="/daftarlistApp" element={<DaftarListApp />} />
                                     <Route path="/coming-soon" element={<Comingsoon />} />

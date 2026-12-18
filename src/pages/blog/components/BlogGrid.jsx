@@ -8,7 +8,8 @@ import {
   FiStar,
   FiClock,
   FiCheckCircle,
-  FiImage
+  FiImage,
+  FiArrowRight
 } from "react-icons/fi";
 import { getLabelColor, formatDate, formatNumber } from "../utils/blogUtils";
 
@@ -18,143 +19,331 @@ export default function BlogGrid({
   handleAuthorClick,
   handleShowTooltip,
   handleHideTooltip,
-  showTooltip
+  showTooltip,
+  showSpotlight = false
 }) {
+  const spotlightPost = showSpotlight && currentBlogs.length > 0 ? currentBlogs[0] : null;
+  const gridPosts = spotlightPost ? currentBlogs.slice(1) : currentBlogs;
+
   return (
-    <div className="grid gap-4 sm:gap-6 lg:gap-8 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-      {currentBlogs.map((post, index) => (
-        <ArticleCard
-          key={post.slug}
-          post={post}
-          priority={index < 3}
+    <div className="space-y-8 sm:space-y-10">
+      {spotlightPost && (
+        <SpotlightCard
+          post={spotlightPost}
           onOpenPopup={handleOpenPopup}
           onAuthorClick={handleAuthorClick}
           onShowTooltip={handleShowTooltip}
           onHideTooltip={handleHideTooltip}
           showTooltip={showTooltip}
         />
-      ))}
+      )}
+
+      {gridPosts.length > 0 && (
+        <div className="grid gap-5 sm:gap-6 lg:gap-7 grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+          {gridPosts.map((post, index) => (
+            <ArticleCard
+              key={post.slug}
+              post={post}
+              priority={!spotlightPost && index < 3}
+              onOpenPopup={handleOpenPopup}
+              onAuthorClick={handleAuthorClick}
+              onShowTooltip={handleShowTooltip}
+              onHideTooltip={handleHideTooltip}
+              showTooltip={showTooltip}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function ArticleCard({ post, priority = false, onOpenPopup, onAuthorClick, onShowTooltip, onHideTooltip, showTooltip }) {
+function useOptimizedThumbnail(thumbnail, width = 600) {
+  return useMemo(() => {
+    if (!thumbnail) return "";
+    if (thumbnail.includes("images.unsplash.com")) {
+      return thumbnail.replace(/w=\d+/, `w=${width}`).replace(/q=\d+/, "q=75") + "&auto=format";
+    }
+    return thumbnail;
+  }, [thumbnail, width]);
+}
+
+function SpotlightCard({
+  post,
+  onOpenPopup,
+  onAuthorClick,
+  onShowTooltip,
+  onHideTooltip,
+  showTooltip
+}) {
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
-
-  // Optimasi URL gambar (misal dari Unsplash dengan format WebP dan ukuran thumbnail pas)
-  const optimizedThumbnail = useMemo(() => {
-    if (!post.thumbnail) return "";
-    if (post.thumbnail.includes("images.unsplash.com")) {
-      return post.thumbnail.replace(/w=\d+/, "w=600").replace(/q=\d+/, "q=75") + "&auto=format";
-    }
-    return post.thumbnail;
-  }, [post.thumbnail]);
+  const optimizedThumbnail = useOptimizedThumbnail(post.imageFull || post.thumbnail, 1000);
 
   return (
     <article
-      className="group cursor-pointer rounded-xl sm:rounded-2xl bg-slate-900/90 border border-white/10 hover:border-cyan-400/40 hover:shadow-[0_0_30px_-8px_rgba(6,182,212,0.3)] transition-all duration-300 overflow-hidden transform hover:-translate-y-1"
-      style={{ contentVisibility: "auto", containIntrinsicSize: "350px 380px" }}
       onClick={() => onOpenPopup(post)}
+      className="group cursor-pointer rounded-2xl sm:rounded-3xl bg-slate-900/90 border border-white/10 hover:border-cyan-400/40 transition-all duration-300 overflow-hidden shadow-2xl grid grid-cols-1 lg:grid-cols-12"
     >
-      {/* Gambar dengan Progressive Shimmer & Priority Loading */}
-      <div className="relative overflow-hidden h-40 sm:h-48 lg:h-52 bg-slate-800">
-        {/* Shimmer Wave Loader */}
+      {/* Left: Cover Media */}
+      <div className="lg:col-span-7 relative aspect-[16/10] lg:aspect-auto lg:min-h-[360px] bg-slate-800 overflow-hidden">
         {!isLoaded && !hasError && (
-          <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-gradient-to-br from-slate-800 to-slate-900">
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-800">
             <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer pointer-events-none" />
-            <FiImage className="w-8 h-8 text-cyan-400/30 animate-pulse relative z-10" />
+            <FiImage className="w-10 h-10 text-cyan-400/30 relative z-10" />
           </div>
         )}
 
-        {/* Error Fallback */}
-        {hasError && (
-          <div className="absolute inset-0 bg-slate-800 flex items-center justify-center">
-            <div className="text-center text-gray-500">
-              <FiImage className="w-8 h-8 mx-auto mb-1 opacity-40" />
-              <span className="text-[10px]">Gambar tidak tersedia</span>
-            </div>
+        {hasError ? (
+          <div className="absolute inset-0 bg-slate-800 flex items-center justify-center text-slate-500">
+            <FiImage className="w-10 h-10 opacity-40" />
           </div>
+        ) : (
+          <img
+            src={optimizedThumbnail}
+            alt={post.title}
+            decoding="async"
+            loading="eager"
+            fetchpriority="high"
+            onLoad={() => setIsLoaded(true)}
+            onError={() => {
+              setHasError(true);
+              setIsLoaded(true);
+            }}
+            className={`w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.03] ${
+              isLoaded ? "opacity-100" : "opacity-0"
+            }`}
+          />
         )}
 
-        <img
-          src={optimizedThumbnail}
-          alt={post.title}
-          decoding="async"
-          loading={priority ? "eager" : "lazy"}
-          fetchpriority={priority ? "high" : "low"}
-          className={`w-full h-full object-cover transform group-hover:scale-105 transition-all duration-500 rounded-t-xl sm:rounded-t-2xl ${
-            isLoaded ? "opacity-100" : "opacity-0"
-          }`}
-          onLoad={() => setIsLoaded(true)}
-          onError={() => {
-            setHasError(true);
-            setIsLoaded(true);
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-80 pointer-events-none"></div>
+        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/70 via-transparent to-transparent lg:bg-gradient-to-r lg:from-transparent lg:to-slate-900/40 pointer-events-none" />
 
-        {/* Label */}
-        {post.labels?.length > 0 && (
-          <div className="absolute top-2 sm:top-3 left-2 sm:left-3 flex flex-wrap gap-1 pointer-events-none z-10">
-            {post.labels.map((label, idx) => (
-              <span
-                key={idx}
-                className={`text-[9px] sm:text-[10px] px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full border ${getLabelColor(label)}`}
-              >
-                {label}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Overlay Info Dinamis */}
-        <div className="absolute bottom-2 sm:bottom-3 left-2 sm:left-3 right-2 sm:right-3 pointer-events-none z-10">
-          <div className="flex items-center justify-between text-[10px] sm:text-xs text-white/90">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="flex items-center gap-1 bg-black/60 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full border border-white/10">
-                <FiEye size={10} className="sm:w-3 sm:h-3 text-cyan-400" /> {formatNumber(post.views || 0)}
-              </span>
-              <span className="flex items-center gap-1 bg-black/60 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full border border-white/10">
-                <FiHeart size={10} className="sm:w-3 sm:h-3 text-red-400" /> {formatNumber(post.likes || 0)}
-              </span>
-              <span className="flex items-center gap-1 bg-black/60 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full border border-white/10">
-                <FiShare2 size={10} className="sm:w-3 sm:h-3 text-purple-400" /> {formatNumber(post.shares || 0)}
-              </span>
-            </div>
-            <span className="flex items-center gap-1 bg-black/60 px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-full text-yellow-300 font-semibold border border-white/10">
-              <FiStar size={10} className="sm:w-3 sm:h-3 text-yellow-400 fill-current" /> {Number(post.rating || 5.0).toFixed(1)}
+        {/* Top Badges */}
+        <div className="absolute top-4 left-4 flex flex-wrap items-center gap-2 z-10 pointer-events-none">
+          <span className="px-3 py-1 rounded-lg bg-cyan-500 text-slate-950 text-xs font-bold tracking-wide">
+            Pilihan Utama
+          </span>
+          {post.labels?.slice(0, 2).map((label, idx) => (
+            <span
+              key={idx}
+              className={`text-xs px-2.5 py-1 rounded-lg border backdrop-blur-md font-medium ${getLabelColor(label)}`}
+            >
+              {label}
             </span>
-          </div>
+          ))}
         </div>
       </div>
 
-      {/* Info Artikel */}
-      <div className="p-4 sm:p-5">
-        <div className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs text-gray-400 mb-2 sm:mb-3">
-          <span className="flex items-center gap-1">
-            <FiCalendar size={10} className="sm:w-3 sm:h-3" />
-            {formatDate(post.date)}
-          </span>
-          <span>•</span>
-          <span className="flex items-center gap-1">
-            <FiClock size={10} className="sm:w-3 sm:h-3" />
-            {post.readTime}
-          </span>
-          <span>•</span>
-          <span className="text-cyan-400 truncate">{post.category}</span>
+      {/* Right: Editorial Content */}
+      <div className="lg:col-span-5 p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-6">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-400">
+            {post.category && (
+              <span className="text-cyan-400 font-semibold uppercase tracking-wider">
+                {post.category}
+              </span>
+            )}
+            <span>•</span>
+            <span className="flex items-center gap-1.5">
+              <FiCalendar className="w-3.5 h-3.5 text-slate-500" />
+              {formatDate(post.date)}
+            </span>
+            {post.readTime && (
+              <>
+                <span>•</span>
+                <span className="flex items-center gap-1.5">
+                  <FiClock className="w-3.5 h-3.5 text-slate-500" />
+                  {post.readTime}
+                </span>
+              </>
+            )}
+          </div>
+
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-white group-hover:text-cyan-300 transition-colors leading-tight line-clamp-3">
+            {post.title}
+          </h2>
+
+          <p className="text-slate-300 text-sm sm:text-base leading-relaxed line-clamp-3">
+            {post.excerpt}
+          </p>
         </div>
 
-        <h2 className="text-lg sm:text-xl font-bold text-white mb-2 sm:mb-3 group-hover:text-cyan-400 transition-colors line-clamp-2">
-          {post.title}
-        </h2>
+        <div className="space-y-5 pt-4 border-t border-white/10">
+          {/* Metrics Row */}
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-400">
+            <span className="flex items-center gap-1.5">
+              <FiEye className="w-3.5 h-3.5 text-cyan-400" />
+              {formatNumber(post.views || 0)}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <FiHeart className="w-3.5 h-3.5 text-rose-400" />
+              {formatNumber(post.likes || 0)}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <FiShare2 className="w-3.5 h-3.5 text-purple-400" />
+              {formatNumber(post.shares || 0)}
+            </span>
+            <span className="flex items-center gap-1.5 text-amber-300 font-semibold ml-auto">
+              <FiStar className="w-3.5 h-3.5 text-amber-400 fill-current" />
+              {Number(post.rating || 5.0).toFixed(1)}
+            </span>
+          </div>
 
-        <p className="text-gray-300 text-xs sm:text-sm line-clamp-2 sm:line-clamp-3 mb-3 sm:mb-4 leading-relaxed">
-          {post.excerpt}
-        </p>
+          {/* Author & Primary CTA */}
+          <div className="flex items-center justify-between gap-4">
+            <AuthorButton
+              author={post.author}
+              slug={`spotlight-${post.slug}`}
+              onAuthorClick={onAuthorClick}
+              onShowTooltip={onShowTooltip}
+              onHideTooltip={onHideTooltip}
+              showTooltip={showTooltip}
+            />
 
-        <div className="flex items-center justify-between">
-          {/* Author dengan Tooltip dan Redirect */}
+            <Link
+              to={`/blog/${post.slug}`}
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white text-xs sm:text-sm font-semibold transition-all shadow-lg shadow-cyan-500/20"
+            >
+              <span>Baca Artikel</span>
+              <FiArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function ArticleCard({
+  post,
+  priority = false,
+  onOpenPopup,
+  onAuthorClick,
+  onShowTooltip,
+  onHideTooltip,
+  showTooltip
+}) {
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [hasError, setHasError] = useState(false);
+  const optimizedThumbnail = useOptimizedThumbnail(post.thumbnail, 600);
+
+  return (
+    <article
+      className="group cursor-pointer rounded-2xl bg-slate-900/85 border border-white/10 hover:border-cyan-400/40 transition-all duration-300 overflow-hidden flex flex-col justify-between hover:-translate-y-1 shadow-lg"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "350px 410px" }}
+      onClick={() => onOpenPopup(post)}
+    >
+      <div>
+        {/* Cover Thumbnail */}
+        <div className="relative overflow-hidden aspect-[16/10] bg-slate-800">
+          {!isLoaded && !hasError && (
+            <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-slate-800">
+              <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-transparent via-white/10 to-transparent animate-shimmer pointer-events-none" />
+              <FiImage className="w-8 h-8 text-cyan-400/30 relative z-10" />
+            </div>
+          )}
+
+          {hasError ? (
+            <div className="absolute inset-0 bg-slate-800 flex items-center justify-center text-slate-500">
+              <div className="text-center">
+                <FiImage className="w-8 h-8 mx-auto mb-1 opacity-40" />
+                <span className="text-[11px]">Gambar tidak tersedia</span>
+              </div>
+            </div>
+          ) : (
+            <img
+              src={optimizedThumbnail}
+              alt={post.title}
+              decoding="async"
+              loading={priority ? "eager" : "lazy"}
+              fetchpriority={priority ? "high" : "low"}
+              className={`w-full h-full object-cover transition-transform duration-500 group-hover:scale-105 ${
+                isLoaded ? "opacity-100" : "opacity-0"
+              }`}
+              onLoad={() => setIsLoaded(true)}
+              onError={() => {
+                setHasError(true);
+                setIsLoaded(true);
+              }}
+            />
+          )}
+
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent pointer-events-none" />
+
+          {/* Top-left Labels */}
+          {post.labels?.length > 0 && (
+            <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 pointer-events-none z-10">
+              {post.labels.slice(0, 2).map((label, idx) => (
+                <span
+                  key={idx}
+                  className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-lg border backdrop-blur-md ${getLabelColor(label)}`}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Top-right Rating */}
+          <div className="absolute top-3 right-3 pointer-events-none z-10">
+            <span className="inline-flex items-center gap-1 bg-slate-950/80 backdrop-blur-md px-2.5 py-1 rounded-lg text-[11px] text-amber-300 font-semibold border border-white/10">
+              <FiStar className="w-3 h-3 text-amber-400 fill-current" />
+              {Number(post.rating || 5.0).toFixed(1)}
+            </span>
+          </div>
+        </div>
+
+        {/* Card Body */}
+        <div className="p-5 pb-4 space-y-3">
+          <div className="flex items-center flex-wrap gap-2 text-[11px] sm:text-xs text-slate-400">
+            {post.category && (
+              <span className="text-cyan-400 font-semibold">{post.category}</span>
+            )}
+            <span>•</span>
+            <span className="flex items-center gap-1">
+              <FiCalendar className="w-3 h-3 text-slate-500" />
+              {formatDate(post.date)}
+            </span>
+            {post.readTime && (
+              <>
+                <span>•</span>
+                <span className="flex items-center gap-1">
+                  <FiClock className="w-3 h-3 text-slate-500" />
+                  {post.readTime}
+                </span>
+              </>
+            )}
+          </div>
+
+          <h2 className="text-lg sm:text-xl font-bold text-white group-hover:text-cyan-300 transition-colors line-clamp-2 leading-snug">
+            {post.title}
+          </h2>
+
+          <p className="text-slate-400 text-xs sm:text-sm line-clamp-2 leading-relaxed">
+            {post.excerpt}
+          </p>
+        </div>
+      </div>
+
+      {/* Card Footer */}
+      <div className="px-5 pb-5 pt-3 border-t border-white/5 space-y-3">
+        <div className="flex items-center gap-3 text-[11px] text-slate-400">
+          <span className="flex items-center gap-1">
+            <FiEye className="w-3.5 h-3.5 text-cyan-400" />
+            {formatNumber(post.views || 0)}
+          </span>
+          <span className="flex items-center gap-1">
+            <FiHeart className="w-3.5 h-3.5 text-rose-400" />
+            {formatNumber(post.likes || 0)}
+          </span>
+          <span className="flex items-center gap-1">
+            <FiShare2 className="w-3.5 h-3.5 text-purple-400" />
+            {formatNumber(post.shares || 0)}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
           <AuthorButton
             author={post.author}
             slug={post.slug}
@@ -167,10 +356,9 @@ function ArticleCard({ post, priority = false, onOpenPopup, onAuthorClick, onSho
           <Link
             to={`/blog/${post.slug}`}
             onClick={(e) => e.stopPropagation()}
-            className="text-cyan-400 hover:text-cyan-300 text-xs sm:text-sm font-semibold flex items-center gap-1 group/link"
+            className="text-cyan-400 hover:text-cyan-300 text-xs sm:text-sm font-semibold transition-colors py-1 px-2 -mr-2 rounded-lg hover:bg-cyan-500/10"
           >
-            Baca
-            <span className="group-hover/link:translate-x-0.5 sm:group-hover/link:translate-x-1 transition-transform">→</span>
+            Baca Selengkapnya
           </Link>
         </div>
       </div>
@@ -182,31 +370,30 @@ function AuthorButton({ author, slug, onAuthorClick, onShowTooltip, onHideToolti
   return (
     <div className="relative">
       <button
+        type="button"
         onClick={(e) => onAuthorClick(e, author)}
         onMouseEnter={() => onShowTooltip(slug)}
         onMouseLeave={onHideTooltip}
-        className="flex items-center gap-2 group/author"
+        className="flex items-center gap-2 group/author cursor-pointer py-1"
       >
-        <div className="w-5 h-5 sm:w-6 sm:h-6 bg-cyan-600 rounded-full flex items-center justify-center text-white text-[10px] sm:text-xs font-bold">
-          {author.charAt(0)}
+        <div className="w-6 h-6 bg-gradient-to-br from-cyan-600 to-purple-600 rounded-full flex items-center justify-center text-white text-[11px] font-bold">
+          {author?.charAt(0) || "A"}
         </div>
-        <span className="text-[10px] sm:text-xs text-gray-400 group-hover/author:text-cyan-400 transition-colors truncate max-w-[80px] sm:max-w-none">
+        <span className="text-xs text-slate-300 group-hover/author:text-cyan-400 transition-colors truncate max-w-[110px] sm:max-w-[150px]">
           {author}
         </span>
-        <FiCheckCircle className="w-3 h-3 text-green-400" />
+        <FiCheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
       </button>
 
-      {/* Tooltip Validasi */}
       {showTooltip === slug && (
-        <div className="absolute bottom-full left-0 mb-2 px-3 py-2 bg-gray-800 border border-green-500/30 rounded-lg shadow-lg z-50 min-w-[200px]">
-          <div className="flex items-center gap-2 text-green-400 text-xs font-medium mb-1">
-            <FiCheckCircle className="w-3 h-3" />
+        <div className="absolute bottom-full left-0 mb-2 px-3 py-2.5 bg-slate-900 border border-emerald-500/30 rounded-xl shadow-xl z-50 min-w-[210px] text-left">
+          <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold mb-1">
+            <FiCheckCircle className="w-3.5 h-3.5" />
             <span>Author Terverifikasi</span>
           </div>
-          <p className="text-gray-300 text-[10px] leading-tight">
-            Informasi dari {author} telah divalidasi dan terpercaya. Klik untuk melihat profil lengkap.
+          <p className="text-slate-300 text-[11px] leading-snug">
+            Klik untuk melihat profil lengkap &amp; karya dari {author}.
           </p>
-          <div className="absolute top-full left-4 w-0 h-0 border-l-4 border-r-4 border-t-4 border-l-transparent border-r-transparent border-t-gray-800"></div>
         </div>
       )}
     </div>

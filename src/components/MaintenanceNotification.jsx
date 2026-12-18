@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Wrench,
@@ -21,7 +21,16 @@ import { useMaintenance } from '../context/useMaintenance';
 import { SYSTEM_STATUS_PATH } from '../config/maintenanceRoutes';
 
 export default function MaintenanceNotification() {
+  const location = useLocation();
   const { emergencyBroadcast, dismissEmergencyBroadcast } = useMaintenance();
+  const showEmergencyBroadcast = Boolean(
+    emergencyBroadcast &&
+      (!emergencyBroadcast.targetRoute ||
+        (emergencyBroadcast.targetRoute === '/'
+          ? location.pathname === '/'
+          : location.pathname === emergencyBroadcast.targetRoute ||
+            location.pathname.startsWith(`${emergencyBroadcast.targetRoute}/`)))
+  );
   const {
     config,
     isChecking,
@@ -81,7 +90,7 @@ export default function MaintenanceNotification() {
     <div className="fixed top-20 right-4 sm:right-6 z-[9997] flex flex-col gap-3 max-w-sm w-[calc(100%-2rem)] sm:w-[375px] pointer-events-none">
       {/* Siaran Toast Darurat Real-Time */}
       <AnimatePresence>
-        {emergencyBroadcast && (
+        {showEmergencyBroadcast && (
           <motion.aside
             role="alert"
             aria-live="assertive"

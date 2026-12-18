@@ -91,7 +91,7 @@ function loadKnowledgeBase() {
         expertise: "Web Development & Sistem Arsitektur",
         location: "Banjarmasin, Kalimantan Selatan",
         company: "Freelance Software Engineer",
-        email: "syaifulmukmin.dev@gmail.com"
+        email: "uju355@gmail.com"
       }
     ],
     projects: projectsData.projects || projectsData || [],

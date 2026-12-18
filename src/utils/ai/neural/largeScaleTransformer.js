@@ -30,15 +30,21 @@ export async function initLargeScaleTransformer(onProgress = null) {
     if (typeof window !== 'undefined') {
       try {
         // 1. Cek jika global transformers sudah ada di browser window
-        if (window.transformers && window.transformers.pipeline) {
-          pipelineFn = window.transformers.pipeline;
-        } else {
+        let transformersModule = (window.transformers && window.transformers.pipeline) ? window.transformers : null;
+        if (!transformersModule) {
           // 2. Dynamic CDN import untuk browser tanpa npm bundle overhead
-          const cdnUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
-          const cdnModule = await import(/* @vite-ignore */ cdnUrl).catch(() => null);
-          if (cdnModule && cdnModule.pipeline) {
-            pipelineFn = cdnModule.pipeline;
+          const cdnUrl = 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/+esm';
+          transformersModule = await import(/* @vite-ignore */ cdnUrl).catch(() => null);
+        }
+        if (transformersModule && transformersModule.pipeline) {
+          // Wajib: tanpa remoteHost eksplisit, model di-fetch relatif ke origin
+          // halaman (/models/…) dan menerima index.html (terbukti di smoke test).
+          if (transformersModule.env) {
+            transformersModule.env.remoteHost = 'https://huggingface.co';
+          transformersModule.env.allowLocalModels = false;
+            transformersModule.env.remotePathTemplate = '{model}/resolve/main/{file}';
           }
+          pipelineFn = transformersModule.pipeline;
         }
       } catch (err) {
         console.warn('Transformers dynamic import failed:', err.message);

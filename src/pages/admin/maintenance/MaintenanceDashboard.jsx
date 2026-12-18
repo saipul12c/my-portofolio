@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
 import {
   Wrench,
@@ -40,6 +40,8 @@ import {
   ChevronDown,
   X,
   Mail,
+  Pencil,
+  Tablet,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { useMaintenance } from '../../../context/useMaintenance';
@@ -61,6 +63,7 @@ import {
   saveMaintenanceConfig,
   saveMaintenanceWebhookConfig,
   sendMaintenanceWebhookNotification,
+  verifyMaintenanceAdminAccess,
 } from '../../../services/maintenanceService';
 import PagesControlTab from './components/PagesControlTab';
 import AppearanceTab from './components/AppearanceTab';
@@ -93,6 +96,7 @@ const TABS = [
 
 export default function MaintenanceDashboard({ adminUser }) {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const {
     config,
     scheduleState,
@@ -105,7 +109,27 @@ export default function MaintenanceDashboard({ adminUser }) {
     setPreviewMode,
   } = useMaintenance();
 
-  const [activeTab, setActiveTab] = useState('overview');
+  const validTabIds = useMemo(() => new Set(TABS.map((t) => t.id)), []);
+  const initialTab = searchParams.get('tab');
+  const [activeTab, setActiveTabState] = useState(() =>
+    initialTab && validTabIds.has(initialTab) ? initialTab : 'overview'
+  );
+  const setActiveTab = useCallback(
+    (nextTab) => {
+      setActiveTabState(nextTab);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (nextTab === 'overview') next.delete('tab');
+          else next.set('tab', nextTab);
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+  const [unrepliedContactsCount, setUnrepliedContactsCount] = useState(0);
   const [draftConfig, setDraftConfig] = useState(() => normalizeMaintenanceConfig(config));
   const [remoteUpdatePending, setRemoteUpdatePending] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -118,6 +142,7 @@ export default function MaintenanceDashboard({ adminUser }) {
 
   // Custom Playbook Builder
   const [showPlaybookForm, setShowPlaybookForm] = useState(false);
+  const [editingPlaybookId, setEditingPlaybookId] = useState(null);
   const [newPlaybook, setNewPlaybook] = useState({
     label: '',
     badge: 'Kustom',
@@ -138,12 +163,28 @@ export default function MaintenanceDashboard({ adminUser }) {
   const [previewPageOverride, setPreviewPageOverride] = useState(null);
   const [previewViewport, setPreviewViewport] = useState('desktop');
   const [previewSimulateExpired, setPreviewSimulateExpired] = useState(false);
+  const [previewLang, setPreviewLang] = useState('id');
 
   // Command Palette, Quick Switcher, Auto-Lock & Emergency Broadcast
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
-  const [isScreenLocked, setIsScreenLocked] = useState(false);
+  const [isScreenLocked, setIsScreenLockedState] = useState(() => {
+    try {
+      return sessionStorage.getItem('saipul_console_locked_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const setIsScreenLocked = useCallback((val) => {
+    setIsScreenLockedState(Boolean(val));
+    try {
+      if (val) sessionStorage.setItem('saipul_console_locked_v1', '1');
+      else sessionStorage.removeItem('saipul_console_locked_v1');
+    } catch {
+      // Abaikan error storage
+    }
+  }, []);
   const [unlockPassword, setUnlockPassword] = useState('');
   const [unlockError, setUnlockError] = useState('');
   const [unlocking, setUnlocking] = useState(false);
@@ -152,6 +193,8 @@ export default function MaintenanceDashboard({ adminUser }) {
     message: '',
     severity: 'warning',
     durationSec: 12,
+    targetRoute: '',
+    showPreview: false,
     sending: false,
   });
 
@@ -209,6 +252,28 @@ export default function MaintenanceDashboard({ adminUser }) {
     loadLogs();
   }, [loadLogs]);
 
+  // Pre-fetch jumlah pesan kontak belum dibalas agar badge tab tampil sejak awal
+  useEffect(() => {
+    let active = true;
+    fetch('/api/contact')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const arr = Array.isArray(data) ? data : Array.isArray(data?.value) ? data.value : [];
+        const unreplied = arr.filter((c) => {
+          const reply = String(
+            c?.admin_reply ?? c?.reply ?? c?.balasan ?? c?.balasan_admin ?? c?.adminReply ?? c?.response ?? ''
+          ).trim();
+          return !reply;
+        }).length;
+        setUnrepliedContactsCount(unreplied);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
     fetchMaintenanceWebhookConfig().then((res) => {
@@ -247,10 +312,19 @@ export default function MaintenanceDashboard({ adminUser }) {
         admin: adminUser?.nama || adminUser?.email || 'Admin',
       });
       if (!res.skipped) {
+        const entry = {
+          id: `wh-${Date.now()}`,
+          action: payload?.action || eventCategory || 'EVENT',
+          status: res.sent ? `OK (${res.status})` : `Gagal: ${res.error}`,
+          ok: Boolean(res.sent),
+          error: res.error || '',
+          sentAt: new Date().toISOString(),
+        };
         const nextWh = {
           ...webhookConfig,
-          lastSentAt: new Date().toISOString(),
-          lastStatus: res.sent ? `OK (${res.status})` : `Gagal: ${res.error}`,
+          lastSentAt: entry.sentAt,
+          lastStatus: entry.status,
+          deliveryHistory: [entry, ...(webhookConfig.deliveryHistory || [])].slice(0, 15),
         };
         setWebhookConfig(nextWh);
         saveMaintenanceWebhookConfig(nextWh).catch(() => {});
@@ -318,10 +392,11 @@ export default function MaintenanceDashboard({ adminUser }) {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [isDirty]);
 
-  // Auto-Lock setelah 15 menit tidak ada aktivitas
+  // Auto-Lock sesuai konfigurasi (default 15 menit, 0 = nonaktif)
   useEffect(() => {
-    if (isScreenLocked) return undefined;
-    const IDLE_MS = 15 * 60 * 1000;
+    const lockMins = Number(draftConfig.autoLockMinutes ?? 15);
+    if (isScreenLocked || !lockMins || lockMins <= 0) return undefined;
+    const IDLE_MS = lockMins * 60 * 1000;
     let timer = setTimeout(() => setIsScreenLocked(true), IDLE_MS);
     const resetTimer = () => {
       clearTimeout(timer);
@@ -333,7 +408,7 @@ export default function MaintenanceDashboard({ adminUser }) {
       clearTimeout(timer);
       events.forEach((ev) => window.removeEventListener(ev, resetTimer));
     };
-  }, [isScreenLocked]);
+  }, [isScreenLocked, draftConfig.autoLockMinutes]);
 
   const handleUnlockScreen = async (e) => {
     e.preventDefault();
@@ -366,6 +441,24 @@ export default function MaintenanceDashboard({ adminUser }) {
     }
   };
 
+  const handleUnlockViaSession = async () => {
+    setUnlockError('');
+    setUnlocking(true);
+    try {
+      const res = await verifyMaintenanceAdminAccess();
+      if (res.authorized) {
+        setIsScreenLocked(false);
+        setUnlockPassword('');
+      } else {
+        setUnlockError(res.reason || 'Sesi server tidak valid atau bukan ADMIN.');
+      }
+    } catch {
+      setUnlockError('Gagal memverifikasi sesi server.');
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
   const handleSendEmergencyBroadcast = async (e) => {
     e.preventDefault();
     if (!broadcastForm.message.trim()) return;
@@ -376,13 +469,26 @@ export default function MaintenanceDashboard({ adminUser }) {
         message: broadcastForm.message,
         severity: broadcastForm.severity,
         durationSec: broadcastForm.durationSec,
+        targetRoute: broadcastForm.targetRoute,
         sender: adminUser?.nama || adminUser?.email || 'Admin',
       });
-      setBroadcastForm((prev) => ({ ...prev, message: '', sending: false }));
-      showToast(
-        'success',
+      const historyItem = {
+        id: res.payload.id,
+        title: res.payload.title,
+        message: res.payload.message,
+        severity: res.payload.severity,
+        durationSec: res.payload.durationSec,
+        targetRoute: res.payload.targetRoute || '',
+        sender: res.payload.sender,
+        sentAt: res.payload.sentAt,
+      };
+      const nextHistory = [historyItem, ...(draftConfig.broadcastHistory || [])].slice(0, 15);
+      await commitConfig(
+        { ...draftConfig, broadcastHistory: nextHistory },
+        { action: 'EMERGENCY_BROADCAST', scope: res.payload.targetRoute || 'all', skipSnapshot: true },
         `Siaran darurat terkirim (${res.mode === 'supabase' ? 'Realtime ke semua pengunjung' : 'Lokal'}).`
       );
+      setBroadcastForm((prev) => ({ ...prev, message: '', showPreview: false, sending: false }));
     } catch (err) {
       setBroadcastForm((prev) => ({ ...prev, sending: false }));
       showToast('error', err?.message || 'Gagal mengirim siaran darurat.');
@@ -643,38 +749,66 @@ export default function MaintenanceDashboard({ adminUser }) {
   const handleSaveCustomPlaybook = (e) => {
     e.preventDefault();
     if (!newPlaybook.label.trim()) return;
-    const customEntry = {
-      id: `custom-pb-${Date.now()}`,
-      label: newPlaybook.label.trim(),
-      badge: newPlaybook.badge.trim() || 'Kustom',
-      description:
-        newPlaybook.description.trim() ||
-        `Snapshot kondisi: ${activePageKeys.length} halaman, Global=${draftConfig.globalEnabled ? 'ON' : 'OFF'}.`,
-      severity: newPlaybook.severity || 'info',
-      requiresConfirm: true,
-      liveChatMaintenance: Boolean(liveChatMaintenance),
-      patch: {
-        globalEnabled: Boolean(draftConfig.globalEnabled),
-        pageOverrides: { ...(draftConfig.pageOverrides || {}) },
-        helpButtonMaintenance: Boolean(draftConfig.helpButtonMaintenance),
-        chatbotEnabled: draftConfig.chatbotEnabled !== false,
-        roomDiscussionEnabled: draftConfig.roomDiscussionEnabled !== false,
-        readOnlyControls: { ...(draftConfig.readOnlyControls || {}) },
-        theme: draftConfig.theme || 'teal',
-        iconName: draftConfig.iconName || 'Wrench',
-      },
-      createdAt: new Date().toISOString(),
-      createdBy: adminUser?.nama || adminUser?.email || 'Admin',
+    const patchSnapshot = {
+      globalEnabled: Boolean(draftConfig.globalEnabled),
+      pageOverrides: { ...(draftConfig.pageOverrides || {}) },
+      pageConfigs: { ...(draftConfig.pageConfigs || {}) },
+      helpButtonMaintenance: Boolean(draftConfig.helpButtonMaintenance),
+      chatbotEnabled: draftConfig.chatbotEnabled !== false,
+      roomDiscussionEnabled: draftConfig.roomDiscussionEnabled !== false,
+      readOnlyControls: { ...(draftConfig.readOnlyControls || {}) },
+      announcement: { ...(draftConfig.announcement || {}) },
+      theme: draftConfig.theme || 'teal',
+      iconName: draftConfig.iconName || 'Wrench',
     };
 
-    commitConfig(
-      {
-        ...draftConfig,
-        customPlaybooks: [customEntry, ...(draftConfig.customPlaybooks || [])],
-      },
-      { action: 'CREATE_CUSTOM_PLAYBOOK', scope: customEntry.label },
-      `Playbook kustom "${customEntry.label}" disimpan.`
-    );
+    if (editingPlaybookId) {
+      const nextList = (draftConfig.customPlaybooks || []).map((pb) =>
+        pb.id === editingPlaybookId
+          ? {
+              ...pb,
+              label: newPlaybook.label.trim(),
+              badge: newPlaybook.badge.trim() || 'Kustom',
+              description:
+                newPlaybook.description.trim() ||
+                `Snapshot kondisi: ${activePageKeys.length} halaman, Global=${draftConfig.globalEnabled ? 'ON' : 'OFF'}.`,
+              severity: newPlaybook.severity || 'info',
+              liveChatMaintenance: Boolean(liveChatMaintenance),
+              patch: patchSnapshot,
+            }
+          : pb
+      );
+      commitConfig(
+        { ...draftConfig, customPlaybooks: nextList },
+        { action: 'UPDATE_CUSTOM_PLAYBOOK', scope: newPlaybook.label.trim() },
+        `Playbook kustom "${newPlaybook.label.trim()}" diperbarui.`
+      );
+    } else {
+      const customEntry = {
+        id: `custom-pb-${Date.now()}`,
+        label: newPlaybook.label.trim(),
+        badge: newPlaybook.badge.trim() || 'Kustom',
+        description:
+          newPlaybook.description.trim() ||
+          `Snapshot kondisi: ${activePageKeys.length} halaman, Global=${draftConfig.globalEnabled ? 'ON' : 'OFF'}.`,
+        severity: newPlaybook.severity || 'info',
+        requiresConfirm: true,
+        liveChatMaintenance: Boolean(liveChatMaintenance),
+        patch: patchSnapshot,
+        createdAt: new Date().toISOString(),
+        createdBy: adminUser?.nama || adminUser?.email || 'Admin',
+      };
+
+      commitConfig(
+        {
+          ...draftConfig,
+          customPlaybooks: [customEntry, ...(draftConfig.customPlaybooks || [])],
+        },
+        { action: 'CREATE_CUSTOM_PLAYBOOK', scope: customEntry.label },
+        `Playbook kustom "${customEntry.label}" disimpan.`
+      );
+    }
+    setEditingPlaybookId(null);
     setNewPlaybook({ label: '', badge: 'Kustom', description: '', severity: 'info' });
     setShowPlaybookForm(false);
   };
@@ -735,7 +869,7 @@ export default function MaintenanceDashboard({ adminUser }) {
     }
   };
 
-  const handleSavePageConfig = async (key, form) => {
+  const handleSavePageConfig = async (key, form, extraTargetKeys = []) => {
     const nextPageConfigs = { ...(draftConfig.pageConfigs || {}) };
     const nextPageNotes = { ...(draftConfig.pageNotes || {}) };
     const cleanedMessages = Array.isArray(form.messages)
@@ -763,31 +897,35 @@ export default function MaintenanceDashboard({ adminUser }) {
         cleanedCtas.length > 0
     );
 
-    if (hasAnyValue) {
-      nextPageConfigs[key] = {
-        badge: form.badge?.trim() || '',
-        title: form.title?.trim() || '',
-        description: form.description?.trim() || '',
-        footerNote: form.footerNote?.trim() || '',
-        contactEmail: form.contactEmail?.trim() || '',
-        theme: form.theme || '',
-        iconName: form.iconName || '',
-        startedAt: form.startedAt || '',
-        targetTime: form.targetTime || '',
-        messages: cleanedMessages,
-        progressSteps: cleanedSteps,
-        ctaLinks: cleanedCtas,
-      };
-    } else {
-      delete nextPageConfigs[key];
-    }
-
-    delete nextPageNotes[key];
+    const targetKeys = Array.from(new Set([key, ...(Array.isArray(extraTargetKeys) ? extraTargetKeys : [])]));
+    targetKeys.forEach((targetKey) => {
+      if (hasAnyValue) {
+        nextPageConfigs[targetKey] = {
+          badge: form.badge?.trim() || '',
+          title: form.title?.trim() || '',
+          description: form.description?.trim() || '',
+          footerNote: form.footerNote?.trim() || '',
+          contactEmail: form.contactEmail?.trim() || '',
+          theme: form.theme || '',
+          iconName: form.iconName || '',
+          startedAt: form.startedAt || '',
+          targetTime: form.targetTime || '',
+          messages: cleanedMessages,
+          progressSteps: cleanedSteps,
+          ctaLinks: cleanedCtas,
+        };
+      } else {
+        delete nextPageConfigs[targetKey];
+      }
+      delete nextPageNotes[targetKey];
+    });
 
     return commitConfig(
       { ...draftConfig, pageConfigs: nextPageConfigs, pageNotes: nextPageNotes },
-      { action: 'CUSTOMIZE_PAGE', scope: key },
-      `Kustomisasi info halaman ${key} disimpan ke database.`
+      { action: 'CUSTOMIZE_PAGE', scope: targetKeys.join(', ') },
+      targetKeys.length > 1
+        ? `Kustomisasi disimpan ke ${targetKeys.length} halaman sekaligus.`
+        : `Kustomisasi info halaman ${key} disimpan ke database.`
     );
   };
 
@@ -954,14 +1092,39 @@ export default function MaintenanceDashboard({ adminUser }) {
       admin: adminUser?.nama || adminUser?.email || 'Admin',
     });
     if (res.sent) {
+      const entry = {
+        id: `wh-test-${Date.now()}`,
+        action: 'TEST_WEBHOOK',
+        status: `Tes OK (${res.status})`,
+        ok: true,
+        error: '',
+        sentAt: new Date().toISOString(),
+      };
       const updated = {
         ...testWh,
-        lastSentAt: new Date().toISOString(),
-        lastStatus: `Tes OK (${res.status})`,
+        lastSentAt: entry.sentAt,
+        lastStatus: entry.status,
+        deliveryHistory: [entry, ...(testWh.deliveryHistory || [])].slice(0, 15),
       };
       setWebhookConfig(updated);
+      saveMaintenanceWebhookConfig(updated).catch(() => {});
       showToast('success', 'Tes webhook berhasil dikirim!');
     } else {
+      const entry = {
+        id: `wh-test-${Date.now()}`,
+        action: 'TEST_WEBHOOK',
+        status: `Gagal: ${res.error || 'Error'}`,
+        ok: false,
+        error: res.error || '',
+        sentAt: new Date().toISOString(),
+      };
+      const updated = {
+        ...testWh,
+        lastSentAt: entry.sentAt,
+        lastStatus: entry.status,
+        deliveryHistory: [entry, ...(testWh.deliveryHistory || [])].slice(0, 15),
+      };
+      setWebhookConfig(updated);
       showToast('error', res.error || 'Gagal mengirim tes webhook.');
     }
   };
@@ -1049,9 +1212,21 @@ export default function MaintenanceDashboard({ adminUser }) {
                       : 'Semua Online'}
                 </span>
                 {isDirty && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/40">
-                    Draft Belum Disimpan
-                  </span>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      commitConfig(
+                        draftConfig,
+                        { action: `QUICK_SAVE_${activeTab.toUpperCase()}`, scope: activeTab },
+                        'Perubahan draft berhasil disimpan ke database.'
+                      )
+                    }
+                    className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer disabled:opacity-50"
+                    title="Klik untuk menyimpan draft yang belum disimpan (Ctrl+S)"
+                  >
+                    Simpan Draft
+                  </button>
                 )}
               </div>
               <p className="text-xs text-gray-400">
@@ -1059,6 +1234,11 @@ export default function MaintenanceDashboard({ adminUser }) {
                 <span className="text-teal-300 font-medium">
                   {adminUser?.nama || adminUser?.email || 'Admin'} ({adminUser?.role || 'ADMIN'})
                 </span>
+                {(liveVisitors?.adminCount ?? 0) > 1 && (
+                  <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-[10px] font-semibold text-amber-200">
+                    {liveVisitors.adminCount} Admin Aktif Bersamaan
+                  </span>
+                )}
               </p>
             </div>
           </div>
@@ -1173,6 +1353,14 @@ export default function MaintenanceDashboard({ adminUser }) {
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
+            const badgeCount =
+              tab.id === 'pages'
+                ? activePageKeys.length
+                : tab.id === 'contacts'
+                  ? unrepliedContactsCount
+                  : 0;
+            const hasDirtyDot =
+              isDirty && (tab.id === 'appearance' || tab.id === 'schedule' || tab.id === 'access');
             return (
               <button
                 key={tab.id}
@@ -1186,6 +1374,25 @@ export default function MaintenanceDashboard({ adminUser }) {
               >
                 <Icon className="w-4 h-4" />
                 <span>{tab.label}</span>
+                {badgeCount > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
+                      active
+                        ? 'bg-slate-950/20 text-slate-950'
+                        : tab.id === 'contacts'
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                          : 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
+                    }`}
+                  >
+                    {badgeCount}
+                  </span>
+                )}
+                {hasDirtyDot && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-amber-400"
+                    title="Ada perubahan draft belum disimpan"
+                  />
+                )}
               </button>
             );
           })}
@@ -1421,7 +1628,13 @@ export default function MaintenanceDashboard({ adminUser }) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowPlaybookForm((prev) => !prev)}
+                  onClick={() => {
+                    if (showPlaybookForm) {
+                      setEditingPlaybookId(null);
+                      setNewPlaybook({ label: '', badge: 'Kustom', description: '', severity: 'info' });
+                    }
+                    setShowPlaybookForm((prev) => !prev);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-xs font-semibold text-teal-200 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -1464,7 +1677,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                     disabled={saving || !newPlaybook.label.trim()}
                     className="px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
-                    Simpan Playbook Kustom
+                    {editingPlaybookId ? 'Perbarui Playbook' : 'Simpan Playbook Kustom'}
                   </button>
                   <input
                     type="text"
@@ -1497,15 +1710,61 @@ export default function MaintenanceDashboard({ adminUser }) {
                             {pb.badge}
                           </span>
                           {pb.isCustom && (
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => handleDeleteCustomPlaybook(pb.id)}
-                              className="p-1 rounded text-rose-300 hover:bg-rose-500/20 cursor-pointer"
-                              aria-label="Hapus playbook kustom"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => {
+                                  setEditingPlaybookId(pb.id);
+                                  setNewPlaybook({
+                                    label: pb.label || '',
+                                    badge: pb.badge || 'Kustom',
+                                    description: pb.description || '',
+                                    severity: pb.severity || 'info',
+                                  });
+                                  setShowPlaybookForm(true);
+                                }}
+                                className="p-1 rounded text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                                aria-label="Edit playbook kustom"
+                                title="Edit playbook"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => {
+                                  const copyEntry = {
+                                    ...pb,
+                                    id: `custom-pb-${Date.now()}`,
+                                    label: `${pb.label} (Salinan)`,
+                                    createdAt: new Date().toISOString(),
+                                  };
+                                  commitConfig(
+                                    {
+                                      ...draftConfig,
+                                      customPlaybooks: [copyEntry, ...(draftConfig.customPlaybooks || [])],
+                                    },
+                                    { action: 'DUPLICATE_CUSTOM_PLAYBOOK', scope: copyEntry.label },
+                                    `Playbook "${copyEntry.label}" diduplikasi.`
+                                  );
+                                }}
+                                className="px-1.5 py-0.5 rounded text-[10px] text-teal-300 hover:bg-teal-500/20 cursor-pointer"
+                                title="Duplikat playbook"
+                              >
+                                Duplikat
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleDeleteCustomPlaybook(pb.id)}
+                                className="p-1 rounded text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                aria-label="Hapus playbook kustom"
+                                title="Hapus playbook"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
                           )}
                         </div>
                         <p className="text-xs font-bold text-white">{pb.label}</p>
@@ -1745,7 +2004,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                   <input
                     type="text"
                     value={broadcastForm.title}
@@ -1762,6 +2021,19 @@ export default function MaintenanceDashboard({ adminUser }) {
                     <option value="danger">Darurat (Rose)</option>
                     <option value="info">Informasi (Cyan)</option>
                     <option value="success">Pemulihan (Emerald)</option>
+                  </select>
+                  <select
+                    value={broadcastForm.targetRoute}
+                    onChange={(e) => setBroadcastForm((p) => ({ ...p, targetRoute: e.target.value }))}
+                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                    title="Target rute penerima siaran"
+                  >
+                    <option value="">Semua Rute Publik</option>
+                    {allPreviewEntries.map((p) => (
+                      <option key={p.key} value={p.key}>
+                        Hanya {p.key}
+                      </option>
+                    ))}
                   </select>
                   <input
                     type="number"
@@ -1784,6 +2056,14 @@ export default function MaintenanceDashboard({ adminUser }) {
                     className="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
                   />
                   <button
+                    type="button"
+                    onClick={() => setBroadcastForm((p) => ({ ...p, showPreview: !p.showPreview }))}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{broadcastForm.showPreview ? 'Tutup Pratinjau' : 'Pratinjau'}</span>
+                  </button>
+                  <button
                     type="submit"
                     disabled={broadcastForm.sending || !broadcastForm.message.trim()}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
@@ -1792,6 +2072,110 @@ export default function MaintenanceDashboard({ adminUser }) {
                     <span>{broadcastForm.sending ? 'Mengirim...' : 'Kirim Siaran'}</span>
                   </button>
                 </div>
+
+                {broadcastForm.showPreview && (
+                  <div
+                    className={`rounded-2xl border p-3.5 text-xs ${
+                      broadcastForm.severity === 'danger'
+                        ? 'bg-rose-950/90 border-rose-500/50 text-rose-100'
+                        : broadcastForm.severity === 'success'
+                          ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-100'
+                          : broadcastForm.severity === 'info'
+                            ? 'bg-cyan-950/90 border-cyan-500/50 text-cyan-100'
+                            : 'bg-amber-950/90 border-amber-500/50 text-amber-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <strong className="text-xs">{broadcastForm.title || 'Pemberitahuan Sistem'}</strong>
+                      <span className="text-[10px] font-mono opacity-80">
+                        {broadcastForm.targetRoute || 'Semua Rute'} • {broadcastForm.durationSec}d
+                      </span>
+                    </div>
+                    <p className="opacity-90">
+                      {broadcastForm.message || 'Ketik pesan siaran untuk melihat pratinjau...'}
+                    </p>
+                  </div>
+                )}
+
+                {Array.isArray(draftConfig.broadcastHistory) && draftConfig.broadcastHistory.length > 0 && (
+                  <div className="pt-2 border-t border-white/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-gray-400">
+                        Riwayat Siaran Terakhir ({draftConfig.broadcastHistory.length})
+                      </p>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() =>
+                          commitConfig(
+                            { ...draftConfig, broadcastHistory: [] },
+                            { action: 'CLEAR_BROADCAST_HISTORY', scope: 'broadcast', skipSnapshot: true },
+                            'Riwayat siaran darurat dibersihkan.'
+                          )
+                        }
+                        className="text-[11px] text-rose-300 hover:underline cursor-pointer disabled:opacity-40"
+                      >
+                        Hapus Riwayat
+                      </button>
+                    </div>
+                    <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                      {draftConfig.broadcastHistory.slice(0, 5).map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/5 text-[11px]"
+                        >
+                          <div className="min-w-0 truncate text-gray-300">
+                            <span className="font-semibold text-white">{item.title}:</span>{' '}
+                            <span>{item.message}</span>
+                            {item.targetRoute && (
+                              <span className="ml-1.5 font-mono text-cyan-300">({item.targetRoute})</span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBroadcastForm((p) => ({
+                                  ...p,
+                                  title: item.title,
+                                  message: item.message,
+                                  severity: item.severity || 'warning',
+                                  durationSec: item.durationSec || 12,
+                                  targetRoute: item.targetRoute || '',
+                                }))
+                              }
+                              className="text-teal-300 hover:underline cursor-pointer"
+                            >
+                              Muat
+                            </button>
+                            <button
+                              type="button"
+                              disabled={broadcastForm.sending}
+                              onClick={async () => {
+                                try {
+                                  await broadcastEmergencyToast({
+                                    title: item.title,
+                                    message: item.message,
+                                    severity: item.severity || 'warning',
+                                    durationSec: item.durationSec || 12,
+                                    targetRoute: item.targetRoute || '',
+                                    sender: adminUser?.nama || adminUser?.email || 'Admin',
+                                  });
+                                  showToast('success', `Siaran "${item.title}" dikirim ulang.`);
+                                } catch (err) {
+                                  showToast('error', err?.message || 'Gagal mengirim ulang siaran.');
+                                }
+                              }}
+                              className="text-rose-300 hover:underline cursor-pointer disabled:opacity-40"
+                            >
+                              Kirim Ulang
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </form>
 
               <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 flex flex-col justify-between gap-4">
@@ -1983,11 +2367,14 @@ export default function MaintenanceDashboard({ adminUser }) {
                       className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                     >
                       <option value="__global__">Mode Global (Seluruh Website)</option>
-                      {allPreviewEntries.map((p) => (
-                        <option key={p.key} value={p.key}>
-                          {p.label} ({p.key})
-                        </option>
-                      ))}
+                      {allPreviewEntries.map((p) => {
+                        const aliasCount = Array.isArray(p.matchPaths) && p.matchPaths.length > 1 ? p.matchPaths.length - 1 : 0;
+                        return (
+                          <option key={p.key} value={p.key}>
+                            {p.label} ({p.key}{aliasCount > 0 ? ` • +${aliasCount} alias` : ''})
+                          </option>
+                        );
+                      })}
                     </select>
 
                     <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-gray-300 cursor-pointer">
@@ -2028,6 +2415,22 @@ export default function MaintenanceDashboard({ adminUser }) {
               </div>
 
               <div className="flex items-center gap-2">
+                {previewModeType === 'screen' && (
+                  <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-1 mr-1">
+                    {['id', 'en'].map((lang) => (
+                      <button
+                        key={lang}
+                        type="button"
+                        onClick={() => setPreviewLang(lang)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase cursor-pointer ${
+                          previewLang === lang ? 'bg-cyan-500 text-slate-950' : 'text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        {lang}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => setPreviewViewport('desktop')}
@@ -2039,6 +2442,18 @@ export default function MaintenanceDashboard({ adminUser }) {
                 >
                   <Monitor className="w-3.5 h-3.5" />
                   Desktop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('tablet')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs cursor-pointer ${
+                    previewViewport === 'tablet'
+                      ? 'bg-teal-500 text-slate-950 font-bold'
+                      : 'bg-white/5 text-gray-300 border border-white/10'
+                  }`}
+                >
+                  <Tablet className="w-3.5 h-3.5" />
+                  Tablet
                 </button>
                 <button
                   type="button"
@@ -2060,9 +2475,18 @@ export default function MaintenanceDashboard({ adminUser }) {
                 draftConfig={draftConfig}
                 liveChatMaintenance={liveChatMaintenance}
                 viewport={previewViewport}
+                broadcastForm={broadcastForm}
               />
             ) : (
-              <div className={previewViewport === 'mobile' ? 'max-w-sm mx-auto' : 'w-full'}>
+              <div
+                className={
+                  previewViewport === 'mobile'
+                    ? 'max-w-sm mx-auto'
+                    : previewViewport === 'tablet'
+                      ? 'max-w-2xl mx-auto'
+                      : 'w-full'
+                }
+              >
                 <Suspense
                   fallback={
                     <div className="min-h-[420px] flex items-center justify-center rounded-2xl bg-slate-900/70 border border-white/10">
@@ -2075,6 +2499,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                     simulateExpired={previewSimulateExpired}
                     previewConfig={{
                       ...draftConfig,
+                      languageMode: previewLang,
                       globalEnabled: previewRouteKey === '__global__',
                     }}
                     scope={previewRouteKey === '__global__' ? 'global' : 'page'}
@@ -2126,7 +2551,19 @@ export default function MaintenanceDashboard({ adminUser }) {
         )}
 
         {activeTab === 'contacts' && (
-          <ContactMessagesTab adminUser={adminUser} onNotify={showToast} />
+          <ContactMessagesTab
+            adminUser={adminUser}
+            onNotify={showToast}
+            onStatsChange={(stats) => setUnrepliedContactsCount(stats?.unreplied || 0)}
+            cannedReplies={draftConfig.cannedReplies || []}
+            onSaveCannedReplies={(nextReplies) =>
+              commitConfig(
+                { ...draftConfig, cannedReplies: nextReplies },
+                { action: 'UPDATE_CANNED_REPLIES', scope: 'contacts', skipSnapshot: true },
+                'Template balasan cepat disimpan ke database.'
+              )
+            }
+          />
         )}
       </main>
 
@@ -2174,6 +2611,69 @@ export default function MaintenanceDashboard({ adminUser }) {
               </button>
             </div>
             <div className="max-h-80 overflow-y-auto p-2 space-y-1 text-xs">
+              {[
+                {
+                  id: 'act-global',
+                  label: draftConfig.globalEnabled ? 'Matikan Maintenance Global' : 'Aktifkan Maintenance Global',
+                  tag: 'Aksi Cepat',
+                  onRun: () => handleToggleGlobal(),
+                },
+                {
+                  id: 'act-sync',
+                  label: 'Sinkronkan Ulang Database & Log',
+                  tag: 'Aksi Cepat',
+                  onRun: () => {
+                    refreshMaintenance();
+                    loadLogs();
+                  },
+                },
+                {
+                  id: 'act-lock',
+                  label: 'Kunci Layar Konsol Sekarang',
+                  tag: 'Keamanan',
+                  onRun: () => setIsScreenLocked(true),
+                },
+              ]
+                .filter((a) => a.label.toLowerCase().includes(cmdQuery.toLowerCase()))
+                .map((act) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => {
+                      setCmdOpen(false);
+                      setCmdQuery('');
+                      act.onRun();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 text-left text-gray-200 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Power className="w-4 h-4 text-amber-300" />
+                      <span>{act.label}</span>
+                    </span>
+                    <span className="text-[10px] text-amber-300">{act.tag}</span>
+                  </button>
+                ))}
+              {[...MAINTENANCE_PLAYBOOKS, ...(draftConfig.customPlaybooks || [])]
+                .filter((pb) => pb.label.toLowerCase().includes(cmdQuery.toLowerCase()))
+                .slice(0, 4)
+                .map((pb) => (
+                  <button
+                    key={pb.id}
+                    type="button"
+                    onClick={() => {
+                      setCmdOpen(false);
+                      setCmdQuery('');
+                      handleApplyPlaybook(pb);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-white/10 text-left text-gray-200 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Play className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Playbook: {pb.label}</span>
+                    </span>
+                    <span className="text-[10px] text-cyan-300">{pb.badge}</span>
+                  </button>
+                ))}
               {TABS.filter((t) =>
                 t.label.toLowerCase().includes(cmdQuery.toLowerCase())
               ).map((tab) => {
@@ -2197,14 +2697,19 @@ export default function MaintenanceDashboard({ adminUser }) {
                   </button>
                 );
               })}
-              {MAINTENANCE_PAGE_CATALOG.filter(
+              {allPreviewEntries.filter(
                 (p) =>
                   p.label.toLowerCase().includes(cmdQuery.toLowerCase()) ||
-                  p.key.toLowerCase().includes(cmdQuery.toLowerCase())
+                  p.key.toLowerCase().includes(cmdQuery.toLowerCase()) ||
+                  (Array.isArray(p.matchPaths) &&
+                    p.matchPaths.some((mp) => mp.toLowerCase().includes(cmdQuery.toLowerCase())))
               )
                 .slice(0, 8)
                 .map((p) => {
                   const isMaint = Boolean(effectiveOverrides[p.key]);
+                  const aliases = Array.isArray(p.matchPaths)
+                    ? p.matchPaths.filter((mp) => mp.toLowerCase() !== p.key.toLowerCase())
+                    : [];
                   return (
                     <button
                       key={p.key}
@@ -2216,9 +2721,14 @@ export default function MaintenanceDashboard({ adminUser }) {
                       }}
                       className="w-full flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-left text-gray-200 cursor-pointer"
                     >
-                      <span>
+                      <span className="min-w-0 truncate pr-2">
                         Preview: <strong>{p.label}</strong>{' '}
                         <span className="font-mono text-gray-400">({p.key})</span>
+                        {aliases.length > 0 && (
+                          <span className="ml-1.5 text-[10px] font-mono text-purple-300">
+                            [{aliases.join(', ')}]
+                          </span>
+                        )}
                       </span>
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -2280,6 +2790,14 @@ export default function MaintenanceDashboard({ adminUser }) {
                 {unlocking ? 'Memverifikasi...' : 'Buka Kunci'}
               </button>
             </div>
+            <button
+              type="button"
+              disabled={unlocking}
+              onClick={handleUnlockViaSession}
+              className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-cyan-200 cursor-pointer disabled:opacity-50"
+            >
+              Verifikasi Sesi Server (OAuth / Tanpa Password)
+            </button>
           </form>
         </div>
       )}

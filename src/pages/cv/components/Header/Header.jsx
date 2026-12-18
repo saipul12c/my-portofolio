@@ -108,8 +108,7 @@ const Header = ({ isCopied, copyEmail, metrics }) => {
               </AnimatePresence>
             </p>
             <p className="text-gray-400 max-w-2xl mb-6">
-              Specialized in building scalable web applications and educational technology solutions.
-              Passionate about creating impactful digital learning experiences with modern technologies.
+              Mahasiswa S1 PGMI &amp; pengembang aplikasi web yang berfokus pada media pembelajaran interaktif, teknologi pendidikan (EduTech), dan dokumentasi visual.
             </p>
 
             <ContactInfo isCopied={isCopied} copyEmail={copyEmail} />

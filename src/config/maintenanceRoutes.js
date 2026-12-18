@@ -558,8 +558,14 @@ export const MAINTENANCE_PAGE_CATALOG = [
     key: '/live-cs',
     label: 'Panduan Keamanan & Privasi',
     category: 'Bantuan & AI',
-    description: 'Halaman keamanan dan privasi (/live-cs/*, /privacy, /security).',
-    matchPaths: ['/live-cs', '/privacy', '/security'],
+    description: 'Halaman keamanan dan privasi (/live-cs/*, /privacy, /security, /help/panduan/keamanan, /help/panduan/privasi).',
+    matchPaths: [
+      '/live-cs',
+      '/privacy',
+      '/security',
+      '/help/panduan/keamanan',
+      '/help/panduan/privasi',
+    ],
     defaultMaintenance: {
       badge: 'Audit Kebijakan & Keamanan',
       title: 'Halaman Keamanan & Privasi Sedang Diperbarui',
@@ -949,6 +955,26 @@ export function computeEffectiveScheduleState(config, nowMs = Date.now()) {
   };
 }
 
+function getBestCatalogMatch(normalizedPath) {
+  let bestEntry = null;
+  let bestLen = -1;
+  for (const entry of MAINTENANCE_PAGE_CATALOG) {
+    const targets = entry.matchPaths || [entry.key];
+    for (const rawTarget of targets) {
+      const target = normalizeRoutePath(rawTarget);
+      const isHit =
+        entry.exactOnly || target === '/'
+          ? normalizedPath === target
+          : normalizedPath === target || normalizedPath.startsWith(`${target}/`);
+      if (isHit && target.length > bestLen) {
+        bestLen = target.length;
+        bestEntry = entry;
+      }
+    }
+  }
+  return bestEntry;
+}
+
 /**
  * Mencocokkan pathname saat ini dengan konfigurasi Maintenance.
  */
@@ -970,9 +996,7 @@ export function resolveRouteMaintenance(pathname, config, nowMs = Date.now()) {
     };
   }
 
-  const matchedCatalog = MAINTENANCE_PAGE_CATALOG.find((entry) =>
-    matchesEntry(normalizedPath, entry)
-  );
+  const matchedCatalog = getBestCatalogMatch(normalizedPath);
   const scheduleState = computeEffectiveScheduleState(config, nowMs);
   const pageOverrides = scheduleState.effectivePageOverrides;
   const pageNotes = config?.pageNotes || {};
@@ -1086,6 +1110,7 @@ export const KNOWN_APP_ROUTES = [
   '/project-detail/sample',
   '/certificates',
   '/softskills',
+  '/SoftSkills',
   '/education',
   '/bahasa',
   '/hobbies',
@@ -1095,6 +1120,7 @@ export const KNOWN_APP_ROUTES = [
   '/testimoni',
   '/S1-PGMI',
   '/kkn',
+  '/kkn-desa-kundan-haruyan-dayak',
   '/sempro-skripsi',
   '/sidang-skripsi',
   '/wisuda',
@@ -1106,9 +1132,16 @@ export const KNOWN_APP_ROUTES = [
   '/help/docs',
   '/help/faq',
   '/help/commitment',
+  '/help/panduan/keamanan',
+  '/help/panduan/privasi',
   '/live-cs/security',
   '/live-cs/privacy',
+  '/privacy',
+  '/security',
   '/apps',
+  '/daftar-aplikasi',
+  '/daftar-app',
+  '/daftarlistApp',
   '/qodam',
   '/zodiak',
   '/buat-kamu',
@@ -1134,7 +1167,7 @@ export function auditMaintenanceRouteCatalog(customPaths = []) {
       covered.push({ path: route, matchedBy: 'bypass/status' });
       continue;
     }
-    const catalogMatch = MAINTENANCE_PAGE_CATALOG.find((entry) => matchesEntry(norm, entry));
+    const catalogMatch = getBestCatalogMatch(norm);
     if (catalogMatch) {
       covered.push({ path: route, matchedBy: catalogMatch.key });
       continue;

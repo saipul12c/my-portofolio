@@ -28,6 +28,7 @@ import {
 import {
   fetchBypassPrivilegeUsers,
   generateBypassTokenEntry,
+  readBypassTokenUsageMap,
 } from '../../../../services/maintenanceService';
 
 function toLocalDateTimeInput(isoValue) {
@@ -56,6 +57,7 @@ export default function AccessBypassTab({
   const [tokenLabel, setTokenLabel] = useState('');
   const [expiresHours, setExpiresHours] = useState(24);
   const [targetRoute, setTargetRoute] = useState('/');
+  const [scopeOnlyTargetRoute, setScopeOnlyTargetRoute] = useState(false);
   const [createdRawToken, setCreatedRawToken] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [copied, setCopied] = useState(false);
@@ -89,10 +91,13 @@ export default function AccessBypassTab({
     allowBypassForAdmin: true,
   };
 
+  const tokenUsageMap = useMemo(() => readBypassTokenUsageMap(), [bypassTokens]);
+
   const routeOptions = useMemo(() => {
     const custom = (draftConfig.customPaths || []).map((p) => ({
       key: p,
       label: `Rute Kustom (${p})`,
+      matchPaths: [p],
     }));
     return [...MAINTENANCE_PAGE_CATALOG, ...custom];
   }, [draftConfig.customPaths]);
@@ -160,6 +165,7 @@ export default function AccessBypassTab({
       label: tokenLabel || 'Link Preview QA',
       expiresInHours: Number(expiresHours),
       createdBy: adminUser?.nama || adminUser?.email || 'Admin',
+      allowedRoutes: scopeOnlyTargetRoute && targetRoute ? [targetRoute] : [],
     });
 
     const nextConfig = {
@@ -362,11 +368,14 @@ export default function AccessBypassTab({
             onChange={(e) => setTargetRoute(e.target.value)}
             className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
           >
-            {routeOptions.map((r) => (
-              <option key={r.key} value={r.key}>
-                Target: {r.key} ({r.label})
-              </option>
-            ))}
+            {routeOptions.map((r) => {
+              const aliasCount = Array.isArray(r.matchPaths) && r.matchPaths.length > 1 ? r.matchPaths.length - 1 : 0;
+              return (
+                <option key={r.key} value={r.key}>
+                  Target: {r.key} ({r.label}{aliasCount > 0 ? ` • +${aliasCount} alias` : ''})
+                </option>
+              );
+            })}
           </select>
           <select
             value={expiresHours}
@@ -387,6 +396,17 @@ export default function AccessBypassTab({
             <Plus className="w-4 h-4" />
             <span>Buat Link & QR Bypass</span>
           </button>
+          <label className="md:col-span-4 flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={scopeOnlyTargetRoute}
+              onChange={(e) => setScopeOnlyTargetRoute(e.target.checked)}
+              className="w-4 h-4 accent-teal-400"
+            />
+            <span>
+              Batasi token hanya untuk rute target (<code className="text-teal-300">{targetRoute}</code>)
+            </span>
+          </label>
         </form>
 
         {createdLink && (
@@ -471,12 +491,25 @@ export default function AccessBypassTab({
                       >
                         {isExpired ? 'Kedaluwarsa' : tok.enabled ? 'Aktif' : 'Nonaktif'}
                       </span>
+                      {Array.isArray(tok.allowedRoutes) && tok.allowedRoutes.length > 0 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-200 border border-cyan-400/30 text-[10px] font-mono">
+                          Scope: {tok.allowedRoutes.join(', ')}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-white/5 text-gray-400 text-[10px]">
+                          Semua Rute
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-gray-400">
                       Dibuat oleh {tok.createdBy || 'Admin'}
                       {tok.expiresAt
                         ? ` • Exp: ${new Date(tok.expiresAt).toLocaleString('id-ID')}`
                         : ' • Tanpa batas waktu'}
+                      {` • Dipakai: ${Math.max(Number(tok.usageCount) || 0, Number(tokenUsageMap[tok.id]?.usageCount) || 0)}x`}
+                      {(tokenUsageMap[tok.id]?.lastUsedAt || tok.lastUsedAt)
+                        ? ` (terakhir ${new Date(tokenUsageMap[tok.id]?.lastUsedAt || tok.lastUsedAt).toLocaleString('id-ID')})`
+                        : ''}
                     </p>
                   </div>
 
@@ -505,6 +538,37 @@ export default function AccessBypassTab({
             })}
           </div>
         )}
+      </div>
+
+      {/* Auto-Lock Idle Console */}
+      <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-300">
+            <Lock className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-white">Auto-Lock Layar Konsol</h3>
+            <p className="text-xs text-gray-400">
+              Kunci layar dashboard otomatis saat admin tidak aktif untuk menjaga keamanan sesi.
+            </p>
+          </div>
+        </div>
+        <select
+          value={Number(draftConfig.autoLockMinutes ?? 15)}
+          onChange={(e) =>
+            setDraftConfig((prev) => ({
+              ...prev,
+              autoLockMinutes: Number(e.target.value),
+            }))
+          }
+          className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+        >
+          <option value={0}>Nonaktif</option>
+          <option value={5}>5 Menit Idle</option>
+          <option value={15}>15 Menit Idle (Default)</option>
+          <option value={30}>30 Menit Idle</option>
+          <option value={60}>60 Menit Idle</option>
+        </select>
       </div>
 
       {/* Kontrol LaunchGuard */}

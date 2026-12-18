@@ -6,7 +6,6 @@ import {
   Inbox,
   RefreshCw,
   Calendar,
-  Bot,
   MessageSquare,
   AlertCircle,
   ShieldAlert,
@@ -245,48 +244,42 @@ const ContactList = () => {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between mb-1 gap-3">
         <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
           <div className="relative flex-shrink-0">
-            <div className="p-2 sm:p-2.5 bg-gradient-to-r from-cyan-500 to-blue-500 rounded-xl shadow-md">
-              <Inbox className="text-white" size={22} />
+            <div className="p-2.5 bg-[#131c31] border border-white/10 rounded-xl">
+              <Inbox className="text-cyan-400" size={20} aria-hidden="true" />
             </div>
-            {totalContacts > 0 && (
-              <div className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-400 rounded-full border-2 border-slate-900" />
-            )}
           </div>
           <div className="min-w-0">
-            <h2 className="text-lg sm:text-xl md:text-2xl font-bold bg-gradient-to-r from-white to-gray-300 bg-clip-text text-transparent">
+            <h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
               Pesan Terbaru
             </h2>
-            <p className="text-xs text-gray-400 flex items-center gap-1.5 mt-0.5">
-              <Bot size={12} className="flex-shrink-0 text-cyan-400" />
-              <span className="truncate">5 pesan masuk terakhir • Real-time</span>
+            <p className="text-xs text-slate-400 mt-0.5 truncate">
+              5 pesan masuk terakhir
             </p>
           </div>
         </div>
         
         <button
+          type="button"
           onClick={handleRefreshContacts}
           disabled={refreshLoading}
-          className="p-2 bg-slate-800/80 border border-white/10 rounded-lg hover:bg-slate-700/80 hover:border-cyan-500/30 transition-colors disabled:opacity-50 shadow-md flex-shrink-0 active:scale-95"
+          className="min-h-[44px] min-w-[44px] p-2.5 bg-[#131c31] border border-white/10 rounded-xl hover:border-cyan-400/40 transition-colors disabled:opacity-50 flex-shrink-0 inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
           title="Refresh pesan"
           aria-label="Refresh pesan masuk"
         >
           <RefreshCw 
             size={16} 
             className={`text-cyan-400 ${refreshLoading ? 'animate-spin' : ''}`} 
+            aria-hidden="true"
           />
         </button>
       </div>
 
       <div 
-        className="bg-slate-900/80 backdrop-blur-md border border-white/10 rounded-2xl p-4 sm:p-5 max-h-[650px] overflow-hidden flex flex-col shadow-xl hover:border-cyan-500/30 transition-colors duration-300"
-        style={{ isolation: 'isolate', transform: 'translateZ(0)' }}
+        className="bg-[#131c31] border border-white/10 rounded-2xl p-4 sm:p-5 max-h-[640px] overflow-hidden flex flex-col"
       >
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 mb-4">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              <span className="text-xs font-medium text-gray-400 mr-1">
-                Filter:
-              </span>
               {[
                 { id: "all", label: "Semua" },
                 { id: "recent", label: "Terbaru" },
@@ -294,33 +287,35 @@ const ContactList = () => {
               ].map((tab) => (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
                     activeTab === tab.id
-                      ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-md shadow-cyan-500/20"
-                      : "bg-white/5 text-gray-400 hover:text-white hover:bg-white/10 border border-white/5"
+                      ? "bg-cyan-500 text-slate-950 font-semibold"
+                      : "bg-[#0f172a] text-slate-300 hover:text-white border border-white/10"
                   }`}
                 >
                   {tab.label}
                 </button>
               ))}
               
-              <div className="relative ml-auto sm:ml-2">
+              <div className="relative ml-auto sm:ml-1">
                 <button
+                  type="button"
                   onClick={() => navigate("/Live-Discussion")}
-                  className="px-3 py-1.5 rounded-lg text-xs font-medium bg-gradient-to-r from-blue-500 to-cyan-500 text-white hover:from-blue-600 hover:to-cyan-600 shadow-md transition-all flex items-center gap-1.5 active:scale-95"
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/5 hover:bg-cyan-500/15 text-cyan-300 border border-white/10 hover:border-cyan-400/40 transition-colors flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
                 >
-                  <MessageSquare size={13} />
+                  <MessageSquare size={13} aria-hidden="true" />
                   <span>Room Chat</span>
                 </button>
               </div>
             </div>
           </div>
           <div className="text-right flex-shrink-0 self-end sm:self-center">
-            <div className="text-base sm:text-xl font-bold text-cyan-400 leading-tight">
+            <div className="text-base sm:text-lg font-bold text-cyan-400 leading-tight">
               {displayContacts.length}
             </div>
-            <div className="text-[10px] text-gray-400">
+            <div className="text-[11px] text-slate-400">
               dari {totalCount} Pesan
             </div>
           </div>
@@ -369,14 +364,14 @@ const ContactList = () => {
 
         {/* Footer info */}
         <div className="pt-3 sm:pt-4 mt-3 sm:mt-4 border-t border-white/10">
-          <div className="flex items-center justify-between text-[11px] text-gray-400 flex-wrap gap-2">
+          <div className="flex items-center justify-between text-[11px] text-slate-400 flex-wrap gap-2">
             <p>
               Menampilkan <span className="font-semibold text-cyan-400">{displayContacts.length}</span> dari{' '}
-              <span className="font-semibold text-blue-400">{displayedCount}</span> pesan valid
+              <span className="font-semibold text-slate-200">{displayedCount}</span> pesan valid
             </p>
             <div className="flex items-center gap-1.5 text-emerald-400">
-              <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
-              <span>Live Updates</span>
+              <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />
+              <span>Sinkronisasi aktif</span>
             </div>
           </div>
         </div>

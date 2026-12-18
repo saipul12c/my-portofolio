@@ -30,6 +30,7 @@ const Education = ({ data }) => {
       status: item.status,
       logo: item.logo || '🎓',
       description: item.description,
+      thesis: item.thesis,
       highlight: item.achievements?.[0] || item.skills?.[0]
     }));
 
@@ -233,7 +234,13 @@ const Education = ({ data }) => {
                       </div>
                     </div>
 
-                    {item.highlight && (
+                    {item.thesis && (
+                      <p className="text-cyan-200/90 text-[11px] mt-2 pt-2 border-t border-slate-700/40 line-clamp-2">
+                        📘 Skripsi: {item.thesis}
+                      </p>
+                    )}
+
+                    {item.highlight && !item.thesis && (
                       <p className="text-gray-400/80 text-[11px] mt-2 pt-2 border-t border-slate-700/40 line-clamp-1 italic">
                         ⭐ {item.highlight}
                       </p>
@@ -257,6 +264,31 @@ const Education = ({ data }) => {
             </span>
           </div>
         )}
+
+        {/* Jejak Akademik S1 PGMI */}
+        <div className="mt-4 pt-3 border-t border-slate-800/80">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium text-gray-400 mb-2">
+            <GraduationCap className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Milestone Akademik S1 PGMI:</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { to: '/S1-PGMI', label: 'S1 PGMI' },
+              { to: '/kkn', label: 'KKN' },
+              { to: '/sempro-skripsi', label: 'Sempro' },
+              { to: '/sidang-skripsi', label: 'Sidang' },
+              { to: '/wisuda', label: 'Wisuda' }
+            ].map((m) => (
+              <Link
+                key={m.to}
+                to={m.to}
+                className="text-[11px] px-2.5 py-1 rounded-md bg-slate-800/70 hover:bg-cyan-500/20 text-gray-300 hover:text-cyan-300 border border-slate-700/60 hover:border-cyan-500/40 transition-colors"
+              >
+                {m.label}
+              </Link>
+            ))}
+          </div>
+        </div>
       </div>
     </SectionWrapper>
   );

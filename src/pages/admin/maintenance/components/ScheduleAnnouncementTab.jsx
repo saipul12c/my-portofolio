@@ -70,6 +70,7 @@ export default function ScheduleAnnouncementTab({
     const custom = (draftConfig.customPaths || []).map((p) => ({
       key: p,
       label: `Rute Kustom (${p})`,
+      matchPaths: [p],
     }));
     return [...MAINTENANCE_PAGE_CATALOG, ...custom];
   }, [draftConfig.customPaths]);
@@ -292,6 +293,23 @@ export default function ScheduleAnnouncementTab({
           </div>
         </div>
       )}
+
+      {/* Indikator Zona Waktu Aktif */}
+      <div className="p-3.5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span className="text-gray-300 flex items-center gap-2">
+          <Clock className="w-4 h-4 text-teal-300" />
+          <span>
+            Zona Waktu Input Lokal:{' '}
+            <strong className="text-white font-mono">
+              {Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local'}
+            </strong>{' '}
+            (disimpan ke database dalam format UTC ISO-8601)
+          </span>
+        </span>
+        <span className="text-[11px] font-mono text-teal-300">
+          Sekarang: {new Date().toLocaleString('id-ID')}
+        </span>
+      </div>
 
       {/* Penjadwalan Otomatis Global */}
       <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-5">
@@ -785,6 +803,39 @@ export default function ScheduleAnnouncementTab({
             placeholder="Semua halaman dan layanan telah selesai perawatan dan kembali normal."
             className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
           />
+        </div>
+
+        {/* Inline Live Preview Banner Pengumuman */}
+        <div className="pt-3 border-t border-white/10 space-y-2">
+          <p className="text-[11px] font-semibold text-gray-400">
+            Pratinjau Langsung Banner Pengumuman ({announcement.enabled ? 'Aktif' : 'Nonaktif'})
+          </p>
+          <div
+            className={`rounded-2xl border p-3.5 text-xs ${
+              announcement.type === 'warning'
+                ? 'bg-amber-950/90 border-amber-500/40 text-amber-100'
+                : announcement.type === 'success'
+                  ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-100'
+                  : 'bg-cyan-950/90 border-cyan-500/40 text-cyan-100'
+            } ${!announcement.enabled ? 'opacity-60' : ''}`}
+          >
+            <div className="flex items-start gap-2.5">
+              <Megaphone className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {announcement.title || 'Judul Pengumuman Global'}
+                </p>
+                <p className="opacity-90">
+                  {announcement.message || 'Isi pesan pengumuman akan tampil di sini secara real-time...'}
+                </p>
+                {announcement.targetTime && (
+                  <p className="text-[11px] font-mono opacity-80 pt-0.5">
+                    Target: {new Date(announcement.targetTime).toLocaleString('id-ID')}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 

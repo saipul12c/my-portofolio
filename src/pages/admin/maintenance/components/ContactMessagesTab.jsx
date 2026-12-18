@@ -17,12 +17,35 @@ import {
   Reply,
   X,
   Inbox,
+  Download,
+  Archive,
 } from 'lucide-react';
 import { formatDateForSheetDB, formatSheetDBDateToHuman } from '../../utils/formatDate';
 import { analyzePriority } from '../../utils/analyzePriority';
 import { getEmailSecurityBadge } from '../../utils/emailValidator';
 
 const CACHE_KEY = 'cached_sheetdb_contacts_v1';
+const CONTACT_TAGS_KEY = 'saipul_contact_local_tags_v1';
+const CANNED_REPLIES = [
+  {
+    id: 'thanks',
+    label: 'Terima Kasih',
+    subject: 'Terima kasih telah menghubungi kami',
+    body: 'Halo,\n\nTerima kasih sudah menghubungi melalui halaman kontak. Pesan Anda telah kami terima dan akan segera kami tindak lanjuti.\n\nSalam hangat,',
+  },
+  {
+    id: 'review',
+    label: 'Sedang Ditinjau',
+    subject: 'Pembaruan terkait pesan Anda',
+    body: 'Halo,\n\nSaat ini pesan/permintaan Anda sedang dalam proses peninjauan oleh tim kami. Kami akan mengabari kembali secepatnya.\n\nTerima kasih,',
+  },
+  {
+    id: 'more_info',
+    label: 'Butuh Detail',
+    subject: 'Informasi tambahan diperlukan',
+    body: 'Halo,\n\nTerima kasih atas pesannya. Bisakah Anda memberikan detail tambahan agar kami dapat membantu lebih tepat?\n\nTerima kasih,',
+  },
+];
 
 function getRowMatcher(contact) {
   if (contact?.id) return { matchColumn: 'id', matchValue: String(contact.id) };
@@ -66,14 +89,33 @@ function parseContactTime(contact) {
   return Number.isNaN(d.getTime()) ? 0 : d.getTime();
 }
 
-export default function ContactMessagesTab({ adminUser, onNotify }) {
+export default function ContactMessagesTab({
+  adminUser,
+  onNotify,
+  onStatsChange,
+  cannedReplies = [],
+  onSaveCannedReplies,
+}) {
   const [contacts, setContacts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterMode, setFilterMode] = useState('all'); // all | unreplied | replied | priority
+  const [filterMode, setFilterMode] = useState('all'); // all | unreplied | replied | priority | archived | spam
+  const [currentPage, setCurrentPage] = useState(1);
+  const [selectedKeys, setSelectedKeys] = useState([]);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [newTplTitle, setNewTplTitle] = useState('');
+  const [contactTags, setContactTags] = useState(() => {
+    try {
+      const raw = localStorage.getItem(CONTACT_TAGS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
 
   // State untuk form balasan
   const [replyingKey, setReplyingKey] = useState(null);
@@ -154,15 +196,68 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
     const replied = enrichedContacts.filter((c) => c._hasReply).length;
     const unreplied = total - replied;
     const highPriority = enrichedContacts.filter((c) => c._analysis.level === 'high').length;
-    return { total, replied, unreplied, highPriority };
-  }, [enrichedContacts]);
+    const archived = enrichedContacts.filter((c) => contactTags[c._rowKey] === 'archived').length;
+    const spam = enrichedContacts.filter((c) => contactTags[c._rowKey] === 'spam').length;
+    return { total, replied, unreplied, highPriority, archived, spam };
+  }, [enrichedContacts, contactTags]);
+
+  useEffect(() => {
+    onStatsChange?.(stats);
+  }, [stats, onStatsChange]);
+
+  const allCannedReplies = useMemo(
+    () => [
+      ...CANNED_REPLIES,
+      ...(Array.isArray(cannedReplies) ? cannedReplies : []).map((c) => ({ ...c, isCustom: true })),
+    ],
+    [cannedReplies]
+  );
+
+  const setContactTag = async (contact, tag) => {
+    const rowKey = contact._rowKey;
+    const isSame = contactTags[rowKey] === tag;
+    const nextTag = isSame ? '' : tag;
+
+    setContactTags((prev) => {
+      const next = { ...prev };
+      if (!nextTag) delete next[rowKey];
+      else next[rowKey] = nextTag;
+      try {
+        localStorage.setItem(CONTACT_TAGS_KEY, JSON.stringify(next));
+      } catch {
+        // Abaikan error storage
+      }
+      return next;
+    });
+
+    const matcher = getRowMatcher(contact);
+    if (matcher) {
+      fetch('/api/contact', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          matchColumn: matcher.matchColumn,
+          matchValue: matcher.matchValue,
+          status: nextTag || 'active',
+        }),
+      }).catch(() => {});
+    }
+  };
 
   const filteredContacts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return enrichedContacts.filter((c) => {
-      if (filterMode === 'replied' && !c._hasReply) return false;
-      if (filterMode === 'unreplied' && c._hasReply) return false;
-      if (filterMode === 'priority' && c._analysis.level !== 'high') return false;
+      const tag = contactTags[c._rowKey] || '';
+      if (filterMode === 'archived') {
+        if (tag !== 'archived') return false;
+      } else if (filterMode === 'spam') {
+        if (tag !== 'spam') return false;
+      } else {
+        if (tag === 'archived' || tag === 'spam') return false;
+        if (filterMode === 'replied' && !c._hasReply) return false;
+        if (filterMode === 'unreplied' && c._hasReply) return false;
+        if (filterMode === 'priority' && c._analysis.level !== 'high') return false;
+      }
 
       if (!q) return true;
       return (
@@ -172,7 +267,70 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
         String(c._reply || '').toLowerCase().includes(q)
       );
     });
-  }, [enrichedContacts, filterMode, searchQuery]);
+  }, [enrichedContacts, filterMode, searchQuery, contactTags]);
+
+  const PAGE_SIZE = 10;
+  const totalPages = Math.max(1, Math.ceil(filteredContacts.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedContacts = useMemo(
+    () => filteredContacts.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredContacts, safePage]
+  );
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filterMode, searchQuery]);
+
+  const handleExportContacts = (format) => {
+    if (filteredContacts.length === 0) return;
+    let content = '';
+    let mime = 'application/json';
+    let ext = 'json';
+    if (format === 'csv') {
+      const headers = ['name', 'email', 'date', 'message', 'admin_reply', 'reply_date', 'admin_name'];
+      const rows = filteredContacts.map((c) =>
+        headers.map((h) => `"${String(c[h] ?? '').replace(/"/g, '""')}"`).join(',')
+      );
+      content = [headers.join(','), ...rows].join('\n');
+      mime = 'text/csv;charset=utf-8;';
+      ext = 'csv';
+    } else {
+      content = JSON.stringify(filteredContacts, null, 2);
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `contact-messages-${new Date().toISOString().slice(0, 10)}.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBulkDelete = async () => {
+    const targets = enrichedContacts.filter((c) => selectedKeys.includes(c._rowKey));
+    if (targets.length === 0) return;
+    setBulkDeleting(true);
+    let deleted = 0;
+    for (const c of targets) {
+      const matcher = getRowMatcher(c);
+      if (!matcher) continue;
+      try {
+        const res = await fetch('/api/contact', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(matcher),
+        });
+        if (res.ok) deleted += 1;
+      } catch {
+        // Lanjut ke item berikutnya
+      }
+    }
+    setBulkDeleting(false);
+    setConfirmBulkDelete(false);
+    setSelectedKeys([]);
+    await fetchContacts(true);
+    onNotify?.('success', `${deleted} pesan kontak berhasil dihapus.`);
+  };
 
   const openReplyBox = (contact) => {
     setReplyingKey(contact._rowKey);
@@ -372,7 +530,25 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleExportContacts('csv')}
+              disabled={filteredContacts.length === 0}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer disabled:opacity-40"
+            >
+              <Download size={13} />
+              <span>CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleExportContacts('json')}
+              disabled={filteredContacts.length === 0}
+              className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer disabled:opacity-40"
+            >
+              <Download size={13} />
+              <span>JSON</span>
+            </button>
             <Link
               to="/contact"
               target="_blank"
@@ -432,10 +608,12 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
 
         <div className="flex items-center gap-1.5 flex-wrap">
           {[
-            { id: 'all', label: `Semua (${stats.total})` },
+            { id: 'all', label: `Semua (${stats.total - stats.archived - stats.spam})` },
             { id: 'unreplied', label: `Belum Dibalas (${stats.unreplied})` },
             { id: 'replied', label: `Sudah Dibalas (${stats.replied})` },
             { id: 'priority', label: `Prioritas (${stats.highPriority})` },
+            { id: 'archived', label: `Arsip (${stats.archived})` },
+            { id: 'spam', label: `Spam (${stats.spam})` },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -452,6 +630,64 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
           ))}
         </div>
       </div>
+
+      {/* Bulk Bar */}
+      {paginatedContacts.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-slate-900/70 border border-white/10 text-xs">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedKeys(paginatedContacts.map((c) => c._rowKey))}
+              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 cursor-pointer"
+            >
+              Pilih Halaman Ini ({paginatedContacts.length})
+            </button>
+            {selectedKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedKeys([])}
+                className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 cursor-pointer"
+              >
+                Batal ({selectedKeys.length})
+              </button>
+            )}
+          </div>
+          {selectedKeys.length > 0 && (
+            confirmBulkDelete ? (
+              <div className="flex items-center gap-2">
+                <span className="text-rose-300 font-semibold">
+                  Hapus permanen {selectedKeys.length} pesan?
+                </span>
+                <button
+                  type="button"
+                  disabled={bulkDeleting}
+                  onClick={handleBulkDelete}
+                  className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {bulkDeleting ? 'Menghapus...' : 'Ya, Hapus'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={bulkDeleting}
+                onClick={() => setConfirmBulkDelete(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-rose-200 font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 size={13} />
+                <span>Hapus Terpilih ({selectedKeys.length})</span>
+              </button>
+            )
+          )}
+        </div>
+      )}
 
       {/* Daftar Pesan */}
       <div className="space-y-3">
@@ -479,7 +715,7 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
             <p className="text-xs text-gray-500">Coba ubah kata kunci pencarian atau filter status.</p>
           </div>
         ) : (
-          filteredContacts.map((contact) => {
+          paginatedContacts.map((contact) => {
             const isReplying = replyingKey === contact._rowKey;
             const isConfirmingDelete = confirmDeleteKey === contact._rowKey;
             const verification = contact._emailBadge?.verification;
@@ -492,6 +728,19 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
                 {/* Top row */}
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                   <div className="flex items-start gap-3 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={selectedKeys.includes(contact._rowKey)}
+                      onChange={() =>
+                        setSelectedKeys((prev) =>
+                          prev.includes(contact._rowKey)
+                            ? prev.filter((k) => k !== contact._rowKey)
+                            : [...prev, contact._rowKey]
+                        )
+                      }
+                      className="mt-2.5 w-4 h-4 accent-teal-400 cursor-pointer shrink-0"
+                      aria-label={`Pilih pesan ${contact.name || 'Anonymous'}`}
+                    />
                     <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-bold text-sm shrink-0">
                       {contact.name ? contact.name.charAt(0).toUpperCase() : '?'}
                     </div>
@@ -576,14 +825,40 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
                 {/* Action buttons */}
                 {!isReplying && (
                   <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => openReplyBox(contact)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-medium text-cyan-300 transition-colors cursor-pointer"
-                    >
-                      <Reply size={13} />
-                      <span>{contact._hasReply ? 'Edit Balasan' : 'Balas Pesan'}</span>
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => openReplyBox(contact)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-xs font-medium text-cyan-300 transition-colors cursor-pointer"
+                      >
+                        <Reply size={13} />
+                        <span>{contact._hasReply ? 'Edit Balasan' : 'Balas Pesan'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setContactTag(contact, 'archived')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                          contactTags[contact._rowKey] === 'archived'
+                            ? 'bg-indigo-500/25 border-indigo-400/40 text-indigo-200'
+                            : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300'
+                        }`}
+                      >
+                        <Archive size={12} />
+                        <span>{contactTags[contact._rowKey] === 'archived' ? 'Batal Arsip' : 'Arsip'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setContactTag(contact, 'spam')}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer ${
+                          contactTags[contact._rowKey] === 'spam'
+                            ? 'bg-amber-500/25 border-amber-400/40 text-amber-200'
+                            : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300'
+                        }`}
+                      >
+                        <ShieldAlert size={12} />
+                        <span>{contactTags[contact._rowKey] === 'spam' ? 'Bukan Spam' : 'Spam'}</span>
+                      </button>
+                    </div>
 
                     {isConfirmingDelete ? (
                       <div className="flex items-center gap-2">
@@ -662,9 +937,76 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] text-gray-400 mb-1">
-                        Isi Balasan (<code className="text-cyan-300">admin_reply</code>)
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label className="block text-[11px] text-gray-400">
+                          Isi Balasan (<code className="text-cyan-300">admin_reply</code>)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {allCannedReplies.map((tpl) => (
+                            <span
+                              key={tpl.id}
+                              className="inline-flex items-center gap-1 rounded-md bg-white/5 border border-white/10 text-[10px] text-teal-200 overflow-hidden"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReplySubject(tpl.subject || replySubject);
+                                  setReplyText(tpl.body);
+                                }}
+                                className="px-2 py-0.5 hover:bg-white/10 cursor-pointer"
+                              >
+                                + {tpl.label || tpl.title}
+                              </button>
+                              {tpl.isCustom && onSaveCannedReplies && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onSaveCannedReplies(
+                                      (cannedReplies || []).filter((c) => c.id !== tpl.id)
+                                    )
+                                  }
+                                  className="px-1 py-0.5 text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                  title="Hapus template kustom"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      {onSaveCannedReplies && replyText.trim() && (
+                        <div className="flex items-center gap-1.5 mb-1.5">
+                          <input
+                            type="text"
+                            value={newTplTitle}
+                            onChange={(e) => setNewTplTitle(e.target.value)}
+                            placeholder="Nama template baru (opsional)..."
+                            className="flex-1 px-2.5 py-1 rounded-lg bg-slate-900 border border-white/10 text-[11px] text-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const title = newTplTitle.trim() || `Template ${(cannedReplies?.length || 0) + 1}`;
+                              const next = [
+                                {
+                                  id: `tpl-${Date.now()}`,
+                                  title,
+                                  label: title,
+                                  subject: replySubject.trim(),
+                                  body: replyText.trim(),
+                                },
+                                ...(cannedReplies || []),
+                              ].slice(0, 20);
+                              onSaveCannedReplies(next);
+                              setNewTplTitle('');
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 border border-teal-400/30 text-[11px] text-teal-200 font-semibold cursor-pointer"
+                          >
+                            Simpan Jadi Template
+                          </button>
+                        </div>
+                      )}
                       <textarea
                         rows={3}
                         value={replyText}
@@ -718,6 +1060,33 @@ export default function ContactMessagesTab({ adminUser, onNotify }) {
               </div>
             );
           })
+        )}
+
+        {/* Pagination */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between gap-3 pt-2 text-xs text-gray-300">
+            <span>
+              Halaman {safePage} dari {totalPages} ({filteredContacts.length} pesan)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-40 cursor-pointer"
+              >
+                Sebelumnya
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 disabled:opacity-40 cursor-pointer"
+              >
+                Berikutnya
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>

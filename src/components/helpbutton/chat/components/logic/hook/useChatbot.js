@@ -87,6 +87,21 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
   }, [knowledgeBase]);
   const [isAgentOnline, setIsAgentOnline] = useState(false);
 
+  // Dideklarasikan di sini (sebelum efek/evaluasi yang memakainya, mis. efek
+  // enableLocalLLM di bawah) agar tidak terjadi TDZ "Cannot access 'settings'
+  // before initialization" saat dependency array dievaluasi saat render.
+  const [settings, setSettings] = useState(() => {
+    try {
+      const savedSettings = storageService.get("saipul_settings");
+      if (savedSettings && typeof savedSettings === 'object') {
+        return { ...DEFAULT_SETTINGS, ...savedSettings };
+      }
+    } catch (e) {
+      console.error("Error loading settings:", e);
+    }
+    return { ...DEFAULT_SETTINGS };
+  });
+
   // Evaluasi mandiri & pembelajaran otomatis berkala di latar belakang (1 bulan sekali secara senyap)
   useEffect(() => {
     try {
@@ -168,17 +183,6 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
   const [suggestionsVisible, setSuggestionsVisible] = useState(true);
   const [conversationContext, setConversationContext] = useState([]);
   const [activeQuickActions, setActiveQuickActions] = useState([]);
-  const [settings, setSettings] = useState(() => {
-    try {
-      const savedSettings = storageService.get("saipul_settings");
-      if (savedSettings && typeof savedSettings === 'object') {
-        return { ...DEFAULT_SETTINGS, ...savedSettings };
-      }
-    } catch (e) {
-      console.error("Error loading settings:", e);
-    }
-    return { ...DEFAULT_SETTINGS };
-  });
   const trackChatActivity = useCallback((type, meta = {}) => {
     if (settings?.enableAnalytics && !settings?.privacyMode) {
       try { saipulAnalytics.trackEvent(`chat_${type}`, meta); } catch (_e) { void _e; }

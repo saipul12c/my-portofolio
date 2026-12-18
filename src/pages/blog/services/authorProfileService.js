@@ -118,13 +118,13 @@ export const DEFAULT_PROFILES = {
     location: "Banjarmasin, Kalimantan Selatan",
     company: "Freelance Software Engineer",
     verified: true,
-    email: "syaifulmukmin.dev@gmail.com",
+    email: "uju355@gmail.com",
     socialLinks: {
       linkedin: "https://linkedin.com/in/syaifulmukmin",
       github: "https://github.com/syaifulmukmin",
       instagram: "https://instagram.com/syaifulmukmin",
       twitter: "https://twitter.com/syaifulmukmin",
-      website: "https://syaifulmukmin.my.id"
+      website: "https://syaiful-mukmin.netlify.app/"
     }
   }
 };

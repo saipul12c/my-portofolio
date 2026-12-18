@@ -1,24 +1,12 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { Link } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  Sparkles,
-  Rocket,
-  Compass,
-  ArrowRight,
-  RotateCcw,
-  Layers,
-  Send,
-  ChevronUp,
-  Cpu,
-  Laptop
-} from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { ArrowRight, RotateCcw, Send, ChevronUp, Search } from "lucide-react";
 
 import { APPS_DATA } from "./data/appsData";
 import AppStats from "./components/AppStats";
 import AppFilters from "./components/AppFilters";
 import AppCard from "./components/AppCard";
-import AppModal from "./components/AppModal";
 import SEO from "../../components/SEO";
 
 export default function DaftarListApp() {
@@ -27,14 +15,12 @@ export default function DaftarListApp() {
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [sortBy, setSortBy] = useState("popular");
   const [viewMode, setViewMode] = useState("grid");
-  const [selectedApp, setSelectedApp] = useState(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const shouldReduceMotion = useReducedMotion();
 
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: "auto" });
 
-    // rAF-throttled + hanya setState saat ambang berubah, agar tidak
-    // memicu render pada setiap event scroll.
     let ticking = false;
     let currentShow = false;
     const handleScroll = () => {
@@ -54,21 +40,17 @@ export default function DaftarListApp() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Filter & Sort Logic
   const filteredApps = useMemo(() => {
     let result = [...APPS_DATA];
 
-    // Filter by Category
     if (selectedCategory !== "all") {
       result = result.filter((app) => app.category === selectedCategory);
     }
 
-    // Filter by Status
     if (selectedStatus !== "all") {
       result = result.filter((app) => app.status === selectedStatus);
     }
 
-    // Filter by Search Query
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       result = result.filter((app) => {
@@ -82,7 +64,6 @@ export default function DaftarListApp() {
       });
     }
 
-    // Sort Logic
     if (sortBy === "popular") {
       result.sort((a, b) => (b.rating || 0) - (a.rating || 0));
     } else if (sortBy === "newest") {
@@ -95,61 +76,52 @@ export default function DaftarListApp() {
   }, [searchQuery, selectedCategory, selectedStatus, sortBy]);
 
   const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: shouldReduceMotion ? "auto" : "smooth" });
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0f1d] text-white pt-24 pb-20 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+    <div className="min-h-screen bg-[#0f172a] text-white pt-24 pb-20 px-4 sm:px-6 lg:px-8 relative overflow-x-clip">
       <SEO
         title="Daftar Aplikasi & Web Tools"
         description="Direktori aplikasi web interaktif, tools produktivitas, dan mini-apps karya Muhammad Syaiful Mukmin."
         keywords="Apps Hub, Daftar Aplikasi, Web Tools, Syaiful Mukmin"
-        canonicalPath="/apps"
+        canonicalPath="/daftar-aplikasi"
       />
-      {/* Background ambient decorative glowing orbs */}
-      <div className="absolute top-20 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none -z-10 animate-pulse" />
-      <div className="absolute top-80 right-1/4 w-96 h-96 bg-purple-500/10 rounded-full blur-3xl pointer-events-none -z-10" />
-      <div className="absolute bottom-40 left-1/3 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none -z-10" />
 
-      <div className="max-w-7xl mx-auto">
-        {/* ━━━ HERO HEADER ━━━ */}
-        <div className="text-center space-y-4 max-w-3xl mx-auto">
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4 }}
-            className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-400/30 text-cyan-300 text-xs sm:text-sm font-semibold shadow-lg shadow-cyan-500/10"
-          >
-            <Sparkles className="w-4 h-4 text-cyan-400 animate-spin-slow" />
-            <span>App Hub & Web Tools Directory</span>
-          </motion.div>
+      {/* Subtle Ambient Top Wash */}
+      <div
+        className="absolute top-0 left-1/2 -translate-x-1/2 w-[640px] h-[320px] pointer-events-none opacity-20"
+        style={{
+          background:
+            "radial-gradient(ellipse at top, rgba(6, 182, 212, 0.35) 0%, rgba(59, 130, 246, 0.12) 50%, transparent 75%)",
+        }}
+        aria-hidden="true"
+      />
 
-          <motion.h1
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.1 }}
-            className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight"
-          >
-            Daftar Aplikasi{" "}
-            <span className="bg-gradient-to-r from-cyan-400 via-teal-300 to-blue-500 bg-clip-text text-transparent">
-              Karya Saya
-            </span>
-          </motion.h1>
+      <div className="max-w-6xl mx-auto relative z-10 space-y-10">
+        {/* Asymmetric Hero Header + Compact 2x2 Stats */}
+        <header className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-7 space-y-4">
+            <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight">
+              Daftar Aplikasi{" "}
+              <span className="bg-gradient-to-r from-cyan-400 via-teal-300 to-blue-500 bg-clip-text text-transparent">
+                Karya Saya
+              </span>
+            </h1>
+            <p className="text-gray-300 text-sm sm:text-base md:text-lg leading-relaxed max-w-2xl">
+              Jelajahi koleksi aplikasi web interaktif, mini tools, platform komunitas, dan
+              proyek teknologi. Pilih{" "}
+              <strong className="text-cyan-300 font-semibold">Lihat Detail</strong> untuk
+              membuka halaman detail lengkap setiap aplikasi.
+            </p>
+          </div>
 
-          <motion.p
-            initial={{ opacity: 0, y: 15 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: 0.2 }}
-            className="text-gray-300 text-sm sm:text-base md:text-lg leading-relaxed"
-          >
-            Jelajahi seluruh aplikasi web interaktif, mini tools, platform komunitas, sistem portofolio, dan proyek teknologi yang telah saya kembangkan. Klik pada aplikasi untuk meluncurkan atau melihat detail fiturnya.
-          </motion.p>
-        </div>
+          <div className="lg:col-span-5">
+            <AppStats apps={APPS_DATA} />
+          </div>
+        </header>
 
-        {/* ━━━ QUICK METRICS STATS ━━━ */}
-        <AppStats apps={APPS_DATA} />
-
-        {/* ━━━ FILTER & SEARCH BAR ━━━ */}
+        {/* Search & Filter Bar */}
         <AppFilters
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
@@ -164,111 +136,95 @@ export default function DaftarListApp() {
           totalResults={filteredApps.length}
         />
 
-        {/* ━━━ APPS GRID / LIST ━━━ */}
+        {/* Spacious 2-Column Grid / List */}
         {filteredApps.length > 0 ? (
           <div
             className={
               viewMode === "grid"
-                ? "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6"
-                : "space-y-3 sm:space-y-4"
+                ? "grid grid-cols-1 md:grid-cols-2 gap-6"
+                : "space-y-4"
             }
           >
-            {filteredApps.map((app) => (
+            {filteredApps.map((app, idx) => (
               <AppCard
                 key={app.id}
                 app={app}
+                index={idx + 1}
                 viewMode={viewMode}
-                onSelect={(selected) => setSelectedApp(selected)}
               />
             ))}
           </div>
         ) : (
-          /* Empty State */
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="text-center py-16 px-4 rounded-3xl bg-[#111c34]/50 border border-white/10 backdrop-blur-xl max-w-lg mx-auto"
-          >
-            <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-3xl">
-              🔍
+          <div className="text-center py-16 px-4 rounded-3xl bg-[#1e293b]/60 border border-cyan-500/20 max-w-lg mx-auto">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center">
+              <Search className="w-6 h-6 text-cyan-400" aria-hidden="true" />
             </div>
-            <h3 className="text-xl font-bold text-white mb-2">
-              Aplikasi Tidak Ditemukan
-            </h3>
-            <p className="text-sm text-gray-400 mb-6">
-              Tidak ada aplikasi yang cocok dengan kata kunci "<strong>{searchQuery}</strong>"
-              atau filter yang dipilih. Coba cari dengan kata kunci lain.
+            <h2 className="text-xl font-bold text-white mb-2">Aplikasi Tidak Ditemukan</h2>
+            <p className="text-sm text-gray-300 mb-6">
+              Tidak ada aplikasi yang cocok dengan kata kunci &ldquo;{searchQuery}&rdquo; atau
+              filter yang dipilih.
             </p>
             <button
+              type="button"
               onClick={() => {
                 setSearchQuery("");
                 setSelectedCategory("all");
                 setSelectedStatus("all");
               }}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-900 font-bold text-sm transition-all shadow-lg shadow-cyan-500/20"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-900 font-bold text-sm transition-colors min-h-[44px]"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
               <span>Reset Semua Filter</span>
             </button>
-          </motion.div>
+          </div>
         )}
 
-        {/* ━━━ COLLABORATION CALL TO ACTION BANNER ━━━ */}
-        <motion.div
-          initial={{ opacity: 0, y: 30 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.6 }}
-          className="mt-20 p-8 sm:p-10 rounded-3xl bg-gradient-to-r from-blue-900/40 via-cyan-950/40 to-indigo-950/40 border border-cyan-500/30 backdrop-blur-xl relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-6 shadow-2xl"
-        >
-          <div className="space-y-2 text-center md:text-left">
-            <span className="text-xs uppercase tracking-widest text-cyan-400 font-bold">
+        {/* Collaboration Call to Action */}
+        <section className="p-6 sm:p-8 rounded-3xl bg-gradient-to-br from-[#1e293b]/90 to-[#0f172a]/95 border border-cyan-500/25 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-2 max-w-xl">
+            <span className="text-xs uppercase tracking-widest text-cyan-300 font-bold">
               Kolaborasi & Pengembangan
             </span>
-            <h3 className="text-2xl sm:text-3xl font-extrabold text-white">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
               Punya Ide Aplikasi atau Ingin Bekerja Sama?
-            </h3>
-            <p className="text-sm text-gray-300 max-w-xl">
-              Saya selalu terbuka untuk mendiskusikan pembuatan aplikasi baru, integrasi web interaktif, atau proyek kolaboratif lainnya.
+            </h2>
+            <p className="text-sm text-gray-300 leading-relaxed">
+              Saya terbuka untuk mendiskusikan pembuatan aplikasi baru, integrasi web
+              interaktif, atau proyek kolaboratif lainnya.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Link
               to="/contact"
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-900 font-bold text-sm shadow-lg shadow-cyan-500/25 transition-all hover:scale-105"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 hover:from-cyan-300 hover:to-blue-400 text-slate-900 font-bold text-sm transition-colors min-h-[44px]"
             >
-              <Send className="w-4 h-4" />
+              <Send className="w-4 h-4" aria-hidden="true" />
               <span>Hubungi Saya</span>
             </Link>
             <Link
               to="/projects"
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-white/5 hover:bg-white/10 text-white font-semibold text-sm border border-white/10 transition-colors"
+              className="inline-flex items-center px-6 py-3 rounded-2xl bg-white/5 hover:bg-white/10 text-white font-semibold text-sm border border-white/15 transition-colors min-h-[44px]"
             >
               <span>Katalog Proyek</span>
-              <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
-        </motion.div>
+        </section>
       </div>
 
-      {/* ━━━ QUICK VIEW MODAL ━━━ */}
-      {selectedApp && (
-        <AppModal app={selectedApp} onClose={() => setSelectedApp(null)} />
-      )}
-
-      {/* ━━━ SCROLL TO TOP FLOATING BUTTON ━━━ */}
+      {/* Scroll to Top */}
       <AnimatePresence>
         {showScrollTop && (
           <motion.button
-            initial={{ opacity: 0, scale: 0.8 }}
+            type="button"
+            initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.85 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.8 }}
+            exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.85 }}
             onClick={scrollToTop}
-            className="fixed bottom-6 right-6 p-3 rounded-2xl bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 border border-cyan-400/40 backdrop-blur-xl shadow-xl shadow-cyan-950/50 transition-all z-40 hover:scale-110"
+            className="fixed bottom-6 right-6 p-3 rounded-2xl bg-cyan-500/20 hover:bg-cyan-500/40 text-cyan-300 border border-cyan-400/40 shadow-xl transition-colors z-40 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
             aria-label="Kembali ke atas"
           >
-            <ChevronUp className="w-5 h-5" />
+            <ChevronUp className="w-5 h-5" aria-hidden="true" />
           </motion.button>
         )}
       </AnimatePresence>
