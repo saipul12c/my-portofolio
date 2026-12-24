@@ -9,7 +9,78 @@ import {
 } from '../config/maintenanceRoutes';
 
 const DISMISS_STORAGE_KEY = 'saipul_maintenance_notice_dismissed_sig';
-const ANNOUNCEMENT_DISMISS_KEY = 'saipul_maintenance_announcement_dismissed_sig';
+const ANNOUNCEMENT_DISMISS_SESSION_MAP_KEY = 'saipul_maintenance_ann_dismissed_session_v1';
+const ANNOUNCEMENT_DISMISS_LOCAL_MAP_KEY = 'saipul_maintenance_ann_dismissed_local_v1';
+const UPCOMING_WINDOW_DISMISS_KEY = 'saipul_maintenance_upcoming_dismissed_sig';
+
+function readDismissMap(storage, key) {
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDismissMap(storage, key, map) {
+  try {
+    storage.setItem(key, JSON.stringify(map));
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+function resolvePreferredLang(languageMode) {
+  if (languageMode === 'en') return 'en';
+  if (languageMode === 'id') return 'id';
+  if (typeof navigator !== 'undefined' && String(navigator.language || '').toLowerCase().startsWith('en')) {
+    return 'en';
+  }
+  return 'id';
+}
+
+function matchesTargetRoutes(pathname, targetRoutes) {
+  if (!Array.isArray(targetRoutes) || targetRoutes.length === 0) return true;
+  return targetRoutes.some((route) => {
+    const normalized = String(route || '').trim();
+    if (!normalized) return false;
+    if (normalized === '/') return pathname === '/';
+    return pathname === normalized || pathname.startsWith(`${normalized}/`);
+  });
+}
+
+function isAnnouncementActiveNow(ann, pathname, nowMs) {
+  if (!ann || !ann.enabled) return false;
+  if (!String(ann.title || '').trim() && !String(ann.message || '').trim()) return false;
+  if (ann.startAt) {
+    const startMs = new Date(ann.startAt).getTime();
+    if (!Number.isNaN(startMs) && nowMs < startMs) return false;
+  }
+  if (ann.autoExpire !== false && ann.endAt) {
+    const endMs = new Date(ann.endAt).getTime();
+    if (!Number.isNaN(endMs) && nowMs >= endMs) return false;
+  }
+  return matchesTargetRoutes(pathname, ann.targetRoutes);
+}
+
+function buildAnnouncementSignature(ann) {
+  return [
+    ann.id,
+    ann.type,
+    ann.title,
+    ann.titleEn,
+    ann.message,
+    ann.messageEn,
+    ann.targetTime,
+    ann.startAt,
+    ann.endAt,
+    ann.ctaLabel,
+    ann.ctaUrl,
+    ann.dismissible === false ? '0' : '1',
+  ].join('|');
+}
 
 /**
  * Hook untuk mendeteksi status Maintenance, jadwal mendatang, dan pengumuman global
@@ -39,9 +110,15 @@ export function useMaintenanceCheck() {
       return '';
     }
   });
-  const [dismissedAnnouncementSig, setDismissedAnnouncementSig] = useState(() => {
+  const [dismissedSessionMap, setDismissedSessionMap] = useState(() =>
+    readDismissMap(sessionStorage, ANNOUNCEMENT_DISMISS_SESSION_MAP_KEY)
+  );
+  const [dismissedLocalMap, setDismissedLocalMap] = useState(() =>
+    readDismissMap(localStorage, ANNOUNCEMENT_DISMISS_LOCAL_MAP_KEY)
+  );
+  const [dismissedUpcomingSig, setDismissedUpcomingSig] = useState(() => {
     try {
-      return sessionStorage.getItem(ANNOUNCEMENT_DISMISS_KEY) || '';
+      return sessionStorage.getItem(UPCOMING_WINDOW_DISMISS_KEY) || '';
     } catch {
       return '';
     }
@@ -130,7 +207,50 @@ export function useMaintenanceCheck() {
   );
 
   const upcomingWindow = scheduleState?.upcomingWindow || null;
-  const announcement = config?.announcement?.enabled ? config.announcement : null;
+  const preferredLang = useMemo(
+    () => resolvePreferredLang(config?.languageMode),
+    [config?.languageMode]
+  );
+
+  // Kumpulkan semua pengumuman aktif dari daftar `announcements` (dengan fallback ke `announcement` lama)
+  const activeAnnouncements = useMemo(() => {
+    const rawList = Array.isArray(config?.announcements) && config.announcements.length > 0
+      ? config.announcements
+      : config?.announcement?.enabled
+        ? [{ id: 'ann-legacy', ...config.announcement }]
+        : [];
+    const currentNow = nowMs || Date.now();
+    return rawList
+      .filter((ann) => isAnnouncementActiveNow(ann, location.pathname, currentNow))
+      .map((ann) => {
+        const useEn = preferredLang === 'en';
+        const signature = buildAnnouncementSignature(ann);
+        const scope = ann.dismissScope === 'local' ? 'local' : 'session';
+        const isDismissed =
+          ann.dismissible !== false &&
+          (scope === 'local'
+            ? dismissedLocalMap[ann.id] === signature
+            : dismissedSessionMap[ann.id] === signature);
+        return {
+          ...ann,
+          signature,
+          isDismissed,
+          displayTitle: (useEn && ann.titleEn?.trim()) || ann.title,
+          displayMessage: (useEn && ann.messageEn?.trim()) || ann.message,
+          displayCtaLabel: (useEn && ann.ctaLabelEn?.trim()) || ann.ctaLabel,
+        };
+      });
+  }, [
+    config?.announcements,
+    config?.announcement,
+    location.pathname,
+    nowMs,
+    preferredLang,
+    dismissedLocalMap,
+    dismissedSessionMap,
+  ]);
+
+  const announcement = activeAnnouncements[0] || null;
 
   // Tanda tangan unik status maintenance saat ini; bila berubah, notifikasi muncul ulang
   const statusSignature = useMemo(() => {
@@ -156,16 +276,12 @@ export function useMaintenanceCheck() {
     liveChatMaintenance,
   ]);
 
-  const announcementSignature = useMemo(() => {
-    if (!announcement && !upcomingWindow) return '';
-    return JSON.stringify({
-      v: config?.configVersion || 1,
-      ann: announcement
-        ? `${announcement.type}|${announcement.title}|${announcement.message}|${announcement.targetTime}`
-        : null,
-      up: upcomingWindow ? `${upcomingWindow.id}|${upcomingWindow.startAt}` : null,
-    });
-  }, [announcement, upcomingWindow, config?.configVersion]);
+  // Tidak lagi menyertakan configVersion agar perubahan konfigurasi lain
+  // tidak memunculkan kembali jadwal yang sudah ditutup pengunjung.
+  const upcomingWindowSignature = useMemo(() => {
+    if (!upcomingWindow) return '';
+    return `${upcomingWindow.id}|${upcomingWindow.startAt}|${upcomingWindow.endAt || ''}`;
+  }, [upcomingWindow]);
 
   // Deteksi pemulihan otomatis (ketika sebelumnya ada maintenance lalu kembali online)
   const prevHasMaintenanceRef = useRef(false);
@@ -212,15 +328,49 @@ export function useMaintenanceCheck() {
     setDismissedSignature(statusSignature);
   }, [statusSignature]);
 
-  const dismissAnnouncement = useCallback(() => {
-    if (!announcementSignature) return;
+  const dismissAnnouncement = useCallback(
+    (announcementId) => {
+      const targets = announcementId
+        ? activeAnnouncements.filter((a) => a.id === announcementId && a.dismissible !== false)
+        : activeAnnouncements.filter((a) => a.dismissible !== false);
+      if (targets.length === 0) return;
+
+      const nextSession = { ...dismissedSessionMap };
+      const nextLocal = { ...dismissedLocalMap };
+      let touchedSession = false;
+      let touchedLocal = false;
+
+      for (const item of targets) {
+        if (item.dismissScope === 'local') {
+          nextLocal[item.id] = item.signature;
+          touchedLocal = true;
+        } else {
+          nextSession[item.id] = item.signature;
+          touchedSession = true;
+        }
+      }
+
+      if (touchedSession) {
+        writeDismissMap(sessionStorage, ANNOUNCEMENT_DISMISS_SESSION_MAP_KEY, nextSession);
+        setDismissedSessionMap(nextSession);
+      }
+      if (touchedLocal) {
+        writeDismissMap(localStorage, ANNOUNCEMENT_DISMISS_LOCAL_MAP_KEY, nextLocal);
+        setDismissedLocalMap(nextLocal);
+      }
+    },
+    [activeAnnouncements, dismissedLocalMap, dismissedSessionMap]
+  );
+
+  const dismissUpcomingWindow = useCallback(() => {
+    if (!upcomingWindowSignature) return;
     try {
-      sessionStorage.setItem(ANNOUNCEMENT_DISMISS_KEY, announcementSignature);
+      sessionStorage.setItem(UPCOMING_WINDOW_DISMISS_KEY, upcomingWindowSignature);
     } catch {
       // Abaikan error storage
     }
-    setDismissedAnnouncementSig(announcementSignature);
-  }, [announcementSignature]);
+    setDismissedUpcomingSig(upcomingWindowSignature);
+  }, [upcomingWindowSignature]);
 
   const dismissRecovered = useCallback(() => {
     setRecoveredInfo(null);
@@ -242,12 +392,22 @@ export function useMaintenanceCheck() {
       statusSignature !== dismissedSignature
   );
 
-  const shouldShowAnnouncement = Boolean(
-    (announcement || upcomingWindow) &&
+  const visibleAnnouncements = useMemo(
+    () =>
+      !isBypassPath && !isCurrentScreenBlocked
+        ? activeAnnouncements.filter((a) => !a.isDismissed)
+        : [],
+    [activeAnnouncements, isBypassPath, isCurrentScreenBlocked]
+  );
+
+  const shouldShowUpcomingWindow = Boolean(
+    upcomingWindow &&
       !isBypassPath &&
       !isCurrentScreenBlocked &&
-      announcementSignature !== dismissedAnnouncementSig
+      upcomingWindowSignature !== dismissedUpcomingSig
   );
+
+  const shouldShowAnnouncement = visibleAnnouncements.length > 0;
 
   return {
     loading,
@@ -264,13 +424,17 @@ export function useMaintenanceCheck() {
     chatbotDisabled: config?.chatbotEnabled === false,
     upcomingWindow,
     announcement,
+    activeAnnouncements,
+    visibleAnnouncements,
     hasAnyMaintenance,
     shouldShowNotification,
     shouldShowAnnouncement,
+    shouldShowUpcomingWindow,
     recoveredInfo,
     currentResolution,
     dismissNotice,
     dismissAnnouncement,
+    dismissUpcomingWindow,
     dismissRecovered,
     checkMaintenanceNow,
   };

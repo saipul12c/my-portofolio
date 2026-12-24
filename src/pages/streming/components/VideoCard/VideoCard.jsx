@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import api from '../../lib/api';
 import { likedVideos } from '../../utils/storage';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 import { 
   Clock, MoreVertical, Play, CheckCircle, Watch, 
   Save, Download, Share, Flag, ThumbsUp, UserPlus,
@@ -11,6 +12,7 @@ const VideoCard = ({ video, onVideoClick, onMenuAction }) => {
   const [isHovered, setIsHovered] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
   const [isLiked, setIsLiked] = useState(false);
+  const isStreamingReadOnly = useReadOnlyControl('streamingDisabled');
 
   useEffect(() => {
     try {
@@ -22,6 +24,7 @@ const VideoCard = ({ video, onVideoClick, onMenuAction }) => {
 
   const handleLikeClick = (e) => {
     e.stopPropagation();
+    if (isStreamingReadOnly) return;
     const next = !isLiked;
     setIsLiked(next);
     try {
@@ -184,7 +187,9 @@ const VideoCard = ({ video, onVideoClick, onMenuAction }) => {
         <div className="hidden lg:flex items-center">
           <button 
             onClick={handleLikeClick}
-            className={`p-2 rounded-full transition-colors ${
+            disabled={isStreamingReadOnly}
+            title={isStreamingReadOnly ? 'Interaksi streaming dinonaktifkan sementara' : 'Suka'}
+            className={`p-2 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
               isLiked ? 'text-red-500' : 'text-gray-400 hover:text-white'
             }`}
           >

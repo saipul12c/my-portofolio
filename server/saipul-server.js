@@ -9,7 +9,7 @@
  */
 
 import http from 'http';
-import handler from '../api/saipul.js';
+import handler, { SAIPUL_VERSION } from '../api/saipul.js';
 
 const PORT = process.env.PORT || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -32,7 +32,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log('========================================================');
-  console.log(`🤖 SaipulAI Standalone Server  v8.0.0 aktif!`);
+  console.log(`🤖 SaipulAI Standalone Server  v${SAIPUL_VERSION} aktif!`);
   console.log(`📡 URL API: http://localhost:${PORT}/api/saipul`);
   console.log(`💡 Health Check: http://localhost:${PORT}/api/saipul`);
   console.log(`🔒 Zero Sensitive Keys • CORS Enabled • PII Filter Active`);

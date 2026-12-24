@@ -42,6 +42,11 @@ import {
   Mail,
   Pencil,
   Tablet,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  BarChart3,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { useMaintenance } from '../../../context/useMaintenance';
@@ -73,6 +78,16 @@ import AccessBypassTab from './components/AccessBypassTab';
 import ConfirmActionModal from './components/ConfirmActionModal';
 import NotificationPreviewPanel from './components/NotificationPreviewPanel';
 import ContactMessagesTab from './components/ContactMessagesTab';
+import SecurityOpsTab from './components/SecurityOpsTab';
+import AnalyticsUptimeTab from './components/AnalyticsUptimeTab';
+import UnifiedCmsTab from './components/UnifiedCmsTab';
+import AdsTab from './components/AdsTab';
+import {
+  canAccessConsoleTab,
+  checkCurrentSessionRevoked,
+  createApprovalRequest,
+  registerAdminSession,
+} from '../../../services/maintenanceEnterpriseService';
 
 const Maintenance = lazy(() => import('../../errors/Maintenance'));
 
@@ -84,15 +99,21 @@ function stableStringify(obj) {
 }
 
 const TABS = [
-  { id: 'overview', label: 'Kontrol Global', icon: Globe },
-  { id: 'pages', label: 'Per Halaman', icon: Layers },
-  { id: 'schedule', label: 'Jadwal & Pengumuman', icon: CalendarClock },
-  { id: 'access', label: 'Akses & Bypass', icon: KeyRound },
-  { id: 'appearance', label: 'Tampilan & Pesan', icon: Palette },
-  { id: 'preview', label: 'Live Preview', icon: Eye },
-  { id: 'contacts', label: 'Pesan Kontak', icon: Mail },
-  { id: 'database', label: 'Database & Riwayat', icon: Database },
+  { id: 'overview', label: 'Kontrol Global', desc: 'Saklar utama, playbook, dan pemantauan live', icon: Globe, group: 'Operasional' },
+  { id: 'pages', label: 'Per Halaman', desc: 'Atur status maintenance dan info unik tiap rute', icon: Layers, group: 'Operasional' },
+  { id: 'schedule', label: 'Jadwal & Pengumuman', desc: 'Agenda maintenance window, banner, dan webhook', icon: CalendarClock, group: 'Operasional' },
+  { id: 'access', label: 'Akses & Bypass', desc: 'Role bypass, QA token, whitelist, dan LaunchGuard', icon: KeyRound, group: 'Operasional' },
+  { id: 'appearance', label: 'Tampilan & Pesan', desc: 'Tema, teks, progres, dan template pesan global', icon: Palette, group: 'Konten & Pesan' },
+  { id: 'contacts', label: 'Pesan Kontak', desc: 'Kelola dan balas pesan masuk dari pengunjung', icon: Mail, group: 'Konten & Pesan' },
+  { id: 'cms', label: 'Hub CMS', desc: 'Akses cepat panel Blog, Diskusi, Kontak, dan Akun', icon: LayoutGrid, group: 'Konten & Pesan' },
+  { id: 'ads', label: 'Iklan & Sponsor', desc: 'Kelola house ads, penempatan, jadwal, dan pratinjau', icon: Megaphone, group: 'Konten & Pesan' },
+  { id: 'security', label: 'Keamanan & Tim', desc: '2FA, RBAC, sesi aktif, IP rule, approval, dan handoff', icon: ShieldCheck, group: 'Diagnostik' },
+  { id: 'analytics', label: 'Uptime & Analitik', desc: 'Riwayat latensi, error server, hit harian, dan post-mortem', icon: BarChart3, group: 'Diagnostik' },
+  { id: 'preview', label: 'Live Preview', desc: 'Uji tampilan layar maintenance dan notifikasi', icon: Eye, group: 'Diagnostik' },
+  { id: 'database', label: 'Database & Riwayat', desc: 'Diagnostik Supabase, backup JSON, dan log audit', icon: Database, group: 'Diagnostik' },
 ];
+
+const TAB_GROUPS = ['Operasional', 'Konten & Pesan', 'Diagnostik'];
 
 export default function MaintenanceDashboard({ adminUser }) {
   const navigate = useNavigate();
@@ -110,10 +131,28 @@ export default function MaintenanceDashboard({ adminUser }) {
   } = useMaintenance();
 
   const validTabIds = useMemo(() => new Set(TABS.map((t) => t.id)), []);
-  const initialTab = searchParams.get('tab');
+  const tabParam = searchParams.get('tab');
   const [activeTab, setActiveTabState] = useState(() =>
-    initialTab && validTabIds.has(initialTab) ? initialTab : 'overview'
+    tabParam && validTabIds.has(tabParam) ? tabParam : 'overview'
   );
+  // Jaga agar tab aktif tetap mengikuti URL (?tab=...) setelah mount,
+  // misalnya saat deep-link, popstate, atau navigasi in-app ke query berbeda.
+  useEffect(() => {
+    const nextTab = tabParam && validTabIds.has(tabParam) ? tabParam : 'overview';
+    setActiveTabState((prev) => (prev === nextTab ? prev : nextTab));
+    // Normalisasi URL: buang nilai ?tab= yang tidak dikenal agar tidak
+    // tersimpan sebagai deep-link yang menyesatkan.
+    if (tabParam && !validTabIds.has(tabParam)) {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('tab');
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [tabParam, validTabIds, setSearchParams]);
   const setActiveTab = useCallback(
     (nextTab) => {
       setActiveTabState(nextTab);
@@ -165,10 +204,13 @@ export default function MaintenanceDashboard({ adminUser }) {
   const [previewSimulateExpired, setPreviewSimulateExpired] = useState(false);
   const [previewLang, setPreviewLang] = useState('id');
 
-  // Command Palette, Quick Switcher, Auto-Lock & Emergency Broadcast
+  // Command Palette, Quick Switcher, Sidebar, Auto-Lock & Emergency Broadcast
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuTriggerRef = useRef(null);
   const [isScreenLocked, setIsScreenLockedState] = useState(() => {
     try {
       return sessionStorage.getItem('saipul_console_locked_v1') === '1';
@@ -254,6 +296,18 @@ export default function MaintenanceDashboard({ adminUser }) {
 
   // Pre-fetch jumlah pesan kontak belum dibalas agar badge tab tampil sejak awal
   useEffect(() => {
+    registerAdminSession(adminUser).catch(() => {});
+    const sessionCheck = setInterval(async () => {
+      const revoked = await checkCurrentSessionRevoked();
+      if (revoked && supabase) {
+        await supabase.auth.signOut().catch(() => {});
+        navigate(MAINTENANCE_ADMIN_LOGIN_PATH, { replace: true });
+      }
+    }, 60 * 1000);
+    return () => clearInterval(sessionCheck);
+  }, [adminUser, navigate]);
+
+  useEffect(() => {
     let active = true;
     fetch('/api/contact')
       .then((res) => (res.ok ? res.json() : null))
@@ -301,7 +355,13 @@ export default function MaintenanceDashboard({ adminUser }) {
 
   const triggerWebhook = useCallback(
     async (eventCategory, payload) => {
-      if (!webhookConfig?.enabled || !webhookConfig?.url) return;
+      const hasTarget =
+        webhookConfig?.provider === 'telegram'
+          ? Boolean(webhookConfig?.telegramBotToken && webhookConfig?.telegramChatId)
+          : webhookConfig?.provider === 'email'
+            ? Boolean(webhookConfig?.emailApiUrl && webhookConfig?.emailTo)
+            : Boolean(webhookConfig?.url);
+      if (!webhookConfig?.enabled || !hasTarget) return;
       if (eventCategory === 'global' && webhookConfig.notifyOnGlobal === false) return;
       if (eventCategory === 'panic' && webhookConfig.notifyOnPanic === false) return;
       if (eventCategory === 'recovery' && webhookConfig.notifyOnRecovery === false) return;
@@ -366,6 +426,15 @@ export default function MaintenanceDashboard({ adminUser }) {
         setCmdOpen(false);
         return;
       }
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        mobileMenuTriggerRef.current?.focus();
+        return;
+      }
+      if (e.key === 'Escape' && quickSwitcherOpen) {
+        setQuickSwitcherOpen(false);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         if (isDirty && (activeTab === 'appearance' || activeTab === 'schedule' || activeTab === 'access')) {
           e.preventDefault();
@@ -379,7 +448,7 @@ export default function MaintenanceDashboard({ adminUser }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDirty, activeTab, draftConfig, commitConfig, cmdOpen]);
+  }, [isDirty, activeTab, draftConfig, commitConfig, cmdOpen, mobileMenuOpen, quickSwitcherOpen]);
 
   // Proteksi beforeunload jika ada draft yang belum disimpan
   useEffect(() => {
@@ -417,9 +486,12 @@ export default function MaintenanceDashboard({ adminUser }) {
       setUnlockError('Masukkan password akun admin Anda.');
       return;
     }
-    if (!supabase || !adminUser?.email) {
-      setIsScreenLocked(false);
-      setUnlockPassword('');
+    if (!supabase) {
+      setUnlockError('Supabase belum dikonfigurasi. Gunakan verifikasi sesi server.');
+      return;
+    }
+    if (!adminUser?.email) {
+      setUnlockError('Email admin tidak tersedia. Gunakan verifikasi sesi server.');
       return;
     }
     setUnlocking(true);
@@ -593,6 +665,19 @@ export default function MaintenanceDashboard({ adminUser }) {
           globalEnabled: nextEnabled,
           startedAt: nextEnabled ? draftConfig.startedAt || nowIso : draftConfig.startedAt,
         };
+        if (draftConfig.requireApprovalForCritical && adminUser?.role !== 'SUPER_ADMIN') {
+          await createApprovalRequest({
+            action: nextEnabled ? 'ENABLE_GLOBAL' : 'DISABLE_GLOBAL',
+            scope: 'global',
+            title: nextEnabled ? 'Aktifkan Maintenance Global' : 'Matikan Maintenance Global',
+            reason: reasonText || 'Memerlukan persetujuan admin kedua.',
+            payload: { nextConfig },
+            requestedByName: adminUser?.nama || adminUser?.email || 'Admin',
+            requestedById: adminUser?.id || null,
+          });
+          showToast('success', 'Permintaan perubahan masuk ke antrean Persetujuan Dua Admin (tab Keamanan & Tim).');
+          return;
+        }
         const ok = await commitConfig(
           nextConfig,
           {
@@ -1130,6 +1215,8 @@ export default function MaintenanceDashboard({ adminUser }) {
   };
 
   const handleLogout = async () => {
+    // Lepas kunci sesi agar login berikutnya di tab yang sama tidak langsung terkunci.
+    setIsScreenLocked(false);
     if (supabase) {
       await supabase.auth.signOut().catch(() => {});
     }
@@ -1158,9 +1245,280 @@ export default function MaintenanceDashboard({ adminUser }) {
   );
 
   const readOnly = draftConfig.readOnlyControls || {};
+  const activeTabMeta = useMemo(
+    () => TABS.find((t) => t.id === activeTab) || TABS[0],
+    [activeTab]
+  );
+
+  const closeMobileMenu = useCallback(() => {
+    setMobileMenuOpen(false);
+    mobileMenuTriggerRef.current?.focus();
+  }, []);
+
+  const renderSidebarNav = (isCollapsed = false, isMobile = false) => (
+    <div className="flex flex-col h-full">
+      {/* Brand / Logo */}
+      <div
+        className={`h-16 shrink-0 flex items-center border-b border-white/10 ${
+          isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-teal-500 text-slate-950 flex items-center justify-center shrink-0">
+            <Wrench className="w-4 h-4" />
+          </div>
+          {!isCollapsed && (
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-white truncate leading-tight">
+                Maintenance
+              </p>
+              <p className="text-[11px] text-gray-400 truncate leading-tight">
+                Internal Console
+              </p>
+            </div>
+          )}
+        </div>
+        {isMobile && (
+          <button
+            type="button"
+            onClick={closeMobileMenu}
+            aria-label="Tutup menu navigasi"
+            className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      {/* Grouped Navigation */}
+      <nav
+        aria-label="Navigasi Maintenance Console"
+        className="flex-1 overflow-y-auto px-3 py-5 space-y-6"
+      >
+        {TAB_GROUPS.map((group) => {
+          const items = TABS.filter(
+            (t) =>
+              t.group === group &&
+              canAccessConsoleTab(adminUser?.role, t.id, draftConfig?.rbacPermissions)
+          );
+          if (items.length === 0) return null;
+          return (
+            <div key={group} className="space-y-1.5">
+              {!isCollapsed && (
+                <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                  {group}
+                </p>
+              )}
+              {items.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
+                const badgeCount =
+                  tab.id === 'pages'
+                    ? activePageKeys.length
+                    : tab.id === 'contacts'
+                      ? unrepliedContactsCount
+                      : 0;
+                const hasDirtyDot =
+                  isDirty &&
+                  (tab.id === 'appearance' || tab.id === 'schedule' || tab.id === 'access');
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    title={isCollapsed ? tab.label : undefined}
+                    onClick={() => {
+                      handleSwitchTab(tab.id);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className={`w-full relative flex items-center rounded-xl transition-colors cursor-pointer min-h-[42px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-400 ${
+                      isCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                    } ${
+                      active
+                        ? 'bg-teal-500/15 text-teal-200 font-semibold border border-teal-400/30'
+                        : 'text-gray-300 hover:bg-white/5 hover:text-white border border-transparent'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full bg-teal-400"
+                      />
+                    )}
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${active ? 'text-teal-300' : 'text-gray-400'}`}
+                        aria-hidden="true"
+                      />
+                      {!isCollapsed && <span className="text-xs truncate">{tab.label}</span>}
+                    </span>
+                    {!isCollapsed && (
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {hasDirtyDot && (
+                          <span
+                            className="w-2 h-2 rounded-full bg-amber-400"
+                            title="Ada perubahan draft belum disimpan"
+                          />
+                        )}
+                        {badgeCount > 0 && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold ${
+                              tab.id === 'contacts'
+                                ? 'bg-amber-500/20 text-amber-200'
+                                : 'bg-cyan-500/20 text-cyan-200'
+                            }`}
+                          >
+                            {badgeCount}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {isCollapsed && badgeCount > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+
+        {/* External & Panel Links */}
+        <div className="space-y-1.5 pt-4 border-t border-white/10">
+          {!isCollapsed && (
+            <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+              Tautan Cepat
+            </p>
+          )}
+          {draftConfig.statusPageEnabled !== false && (
+            <Link
+              to={SYSTEM_STATUS_PATH}
+              title={isCollapsed ? 'Status Publik' : undefined}
+              onClick={() => {
+                if (isMobile) setMobileMenuOpen(false);
+              }}
+              className={`flex items-center rounded-xl text-gray-300 hover:bg-white/5 hover:text-white transition-colors min-h-[40px] ${
+                isCollapsed ? 'justify-center px-0' : 'gap-3 px-3'
+              }`}
+            >
+              <Activity className="w-4 h-4 text-teal-400 shrink-0" aria-hidden="true" />
+              {!isCollapsed && <span className="text-xs truncate">Status Publik</span>}
+            </Link>
+          )}
+          <Link
+            to="/"
+            title={isCollapsed ? 'Lihat Website' : undefined}
+            onClick={() => {
+              if (isMobile) setMobileMenuOpen(false);
+            }}
+            className={`flex items-center rounded-xl text-gray-300 hover:bg-white/5 hover:text-white transition-colors min-h-[40px] ${
+              isCollapsed ? 'justify-center px-0' : 'gap-3 px-3'
+            }`}
+          >
+            <ExternalLink className="w-4 h-4 text-gray-400 shrink-0" aria-hidden="true" />
+            {!isCollapsed && <span className="text-xs truncate">Lihat Website</span>}
+          </Link>
+          {!isCollapsed && (
+            <div className="relative pt-1">
+              <button
+                type="button"
+                aria-expanded={quickSwitcherOpen}
+                onClick={() => setQuickSwitcherOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between px-3 rounded-xl text-xs text-gray-300 hover:bg-white/5 hover:text-white min-h-[40px] cursor-pointer"
+              >
+                <span className="flex items-center gap-3">
+                  <LayoutGrid className="w-4 h-4 text-indigo-300 shrink-0" aria-hidden="true" />
+                  <span>Panel Admin Lain</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-gray-400 transition-transform ${
+                    quickSwitcherOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {quickSwitcherOpen && (
+                <div className="mt-1 ml-3 pl-3 border-l border-white/10 space-y-1 text-xs">
+                  <Link
+                    to="/blog-admin"
+                    onClick={() => {
+                      setQuickSwitcherOpen(false);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-white/5 text-gray-300 hover:text-white"
+                  >
+                    <span>Blog Admin</span>
+                    <ExternalLink className="w-3 h-3 text-gray-500" />
+                  </Link>
+                  <Link
+                    to="/Live-Discussion/dashboard"
+                    onClick={() => {
+                      setQuickSwitcherOpen(false);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-white/5 text-gray-300 hover:text-white"
+                  >
+                    <span>Live Discussion</span>
+                    <ExternalLink className="w-3 h-3 text-gray-500" />
+                  </Link>
+                  <Link
+                    to="/contact"
+                    onClick={() => {
+                      setQuickSwitcherOpen(false);
+                      if (isMobile) setMobileMenuOpen(false);
+                    }}
+                    className="flex items-center justify-between px-2.5 py-2 rounded-lg hover:bg-white/5 text-gray-300 hover:text-white"
+                  >
+                    <span>Halaman Kontak</span>
+                    <ExternalLink className="w-3 h-3 text-gray-500" />
+                  </Link>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </nav>
+
+      {/* Admin Identity & Collapse Footer */}
+      <div className="shrink-0 p-3 border-t border-white/10 space-y-2">
+        {!isCollapsed && (
+          <div className="px-3 py-2.5 rounded-xl bg-slate-950/70 border border-white/10">
+            <p className="text-xs font-semibold text-white truncate">
+              {adminUser?.nama || adminUser?.email || 'Admin'}
+            </p>
+            <p className="text-[11px] text-teal-300/90 truncate mt-0.5">
+              {adminUser?.role || 'ADMIN'} • {syncSource === 'supabase' ? 'Supabase Live' : syncSource}
+            </p>
+          </div>
+        )}
+        {!isMobile && (
+          <button
+            type="button"
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
+            onClick={() => setSidebarCollapsed((prev) => !prev)}
+            className={`w-full flex items-center rounded-xl text-gray-400 hover:text-white hover:bg-white/5 min-h-[38px] text-xs cursor-pointer transition-colors ${
+              isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+            }`}
+          >
+            {isCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <>
+                <PanelLeftClose className="w-4 h-4" />
+                <span>Ciutkan Sidebar</span>
+              </>
+            )}
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white">
+    <div className="min-h-screen bg-slate-950 text-white flex">
       <Helmet>
         <title>Internal Maintenance Console</title>
         <meta name="robots" content="noindex, nofollow" />
@@ -1169,10 +1527,11 @@ export default function MaintenanceDashboard({ adminUser }) {
       {/* Toast Feedback */}
       {toast && (
         <div
-          className={`fixed top-5 right-5 z-50 max-w-md px-4 py-3 rounded-2xl border backdrop-blur-xl shadow-2xl flex items-center gap-2.5 text-xs font-medium ${
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-xl border shadow-xl flex items-center gap-2.5 text-xs font-medium ${
             toast.type === 'success'
-              ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
-              : 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+              ? 'bg-emerald-950 border-emerald-500/40 text-emerald-200'
+              : 'bg-rose-950 border-rose-500/40 text-rose-200'
           }`}
         >
           {toast.type === 'success' ? (
@@ -1184,267 +1543,207 @@ export default function MaintenanceDashboard({ adminUser }) {
         </div>
       )}
 
-      {/* Header */}
-      <header className="sticky top-0 z-30 bg-slate-900/90 backdrop-blur-xl border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-teal-500 to-cyan-600 flex items-center justify-center text-slate-950 shadow-lg shadow-teal-500/20">
-              <Wrench className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base sm:text-lg font-bold text-white">
-                  Dashboard Kontrol Maintenance
+      {/* Desktop Left Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col shrink-0 sticky top-0 h-screen bg-slate-900 border-r border-white/10 transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-[76px]' : 'w-64'
+        }`}
+      >
+        {renderSidebarNav(sidebarCollapsed, false)}
+      </aside>
+
+      {/* Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Menu navigasi"
+        >
+          <div
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={closeMobileMenu}
+          />
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full bg-slate-900 border-r border-white/10 flex flex-col">
+            {renderSidebarNav(false, true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Right Shell: Top Bar + Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Clean Single-Row Top Bar */}
+        <header className="sticky top-0 z-30 h-16 shrink-0 bg-slate-900/95 border-b border-white/10 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              ref={mobileMenuTriggerRef}
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Buka menu navigasi"
+              className="lg:hidden inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer shrink-0 min-h-[40px]"
+            >
+              <Menu className="w-4 h-4" />
+              <span>Menu</span>
+            </button>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-sm sm:text-base font-bold text-white truncate">
+                  {activeTabMeta.label}
                 </h1>
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
                     scheduleState?.effectiveGlobalEnabled
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                      ? 'bg-amber-500/15 text-amber-200 border border-amber-400/30'
                       : activePageKeys.length > 0
-                        ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-400/30'
-                        : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        ? 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/30'
+                        : 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
                   }`}
                 >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      scheduleState?.effectiveGlobalEnabled
+                        ? 'bg-amber-400'
+                        : activePageKeys.length > 0
+                          ? 'bg-cyan-400'
+                          : 'bg-emerald-400'
+                    }`}
+                  />
                   {scheduleState?.effectiveGlobalEnabled
                     ? 'Global Maintenance'
                     : activePageKeys.length > 0
                       ? `${activePageKeys.length} Halaman Maintenance`
                       : 'Semua Online'}
                 </span>
-                {isDirty && (
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() =>
-                      commitConfig(
-                        draftConfig,
-                        { action: `QUICK_SAVE_${activeTab.toUpperCase()}`, scope: activeTab },
-                        'Perubahan draft berhasil disimpan ke database.'
-                      )
-                    }
-                    className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer disabled:opacity-50"
-                    title="Klik untuk menyimpan draft yang belum disimpan (Ctrl+S)"
-                  >
-                    Simpan Draft
-                  </button>
-                )}
-              </div>
-              <p className="text-xs text-gray-400">
-                Terhubung ke Supabase • Admin:{' '}
-                <span className="text-teal-300 font-medium">
-                  {adminUser?.nama || adminUser?.email || 'Admin'} ({adminUser?.role || 'ADMIN'})
-                </span>
                 {(liveVisitors?.adminCount ?? 0) > 1 && (
-                  <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-[10px] font-semibold text-amber-200">
-                    {liveVisitors.adminCount} Admin Aktif Bersamaan
+                  <span className="hidden xl:inline-flex items-center px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/30 text-[11px] font-medium text-amber-200 shrink-0">
+                    {liveVisitors.adminCount} Admin Aktif
                   </span>
                 )}
+              </div>
+              <p className="hidden md:block text-xs text-gray-400 truncate">
+                {activeTabMeta.desc}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
+            {isDirty && (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() =>
+                  commitConfig(
+                    draftConfig,
+                    { action: `QUICK_SAVE_${activeTab.toUpperCase()}`, scope: activeTab },
+                    'Perubahan draft berhasil disimpan ke database.'
+                  )
+                }
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 cursor-pointer disabled:opacity-50 min-h-[40px]"
+                title="Simpan perubahan draft (Ctrl+S)"
+              >
+                Simpan Draft
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
+              aria-label="Buka pencarian cepat (Ctrl+K)"
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer min-h-[40px]"
               title="Command Palette (Ctrl+K)"
             >
               <Command className="w-3.5 h-3.5 text-cyan-300" />
-              <span className="hidden sm:inline">Cari Cepat</span>
-              <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-gray-400">
+              <span className="hidden sm:inline">Cari</span>
+              <kbd className="hidden md:inline px-1.5 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-gray-400">
                 Ctrl+K
               </kbd>
             </button>
 
-            {/* Quick Switcher Panel Admin Lain */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setQuickSwitcherOpen((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
-              >
-                <LayoutGrid className="w-3.5 h-3.5 text-indigo-300" />
-                <span>Panel Lain</span>
-                <ChevronDown className="w-3 h-3 text-gray-400" />
-              </button>
-              {quickSwitcherOpen && (
-                <div
-                  className="absolute right-0 mt-2 w-56 rounded-2xl bg-slate-900 border border-white/15 shadow-2xl p-1.5 z-50 text-xs"
-                  onMouseLeave={() => setQuickSwitcherOpen(false)}
-                >
-                  <Link
-                    to="/blog-admin"
-                    onClick={() => setQuickSwitcherOpen(false)}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200"
-                  >
-                    <span>Blog Admin</span>
-                    <ExternalLink className="w-3 h-3 text-gray-400" />
-                  </Link>
-                  <Link
-                    to="/Live-Discussion/dashboard"
-                    onClick={() => setQuickSwitcherOpen(false)}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200"
-                  >
-                    <span>Live Discussion Admin</span>
-                    <ExternalLink className="w-3 h-3 text-gray-400" />
-                  </Link>
-                  <Link
-                    to="/contact"
-                    onClick={() => setQuickSwitcherOpen(false)}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-white/10 text-gray-200"
-                  >
-                    <span>Halaman Kontak</span>
-                    <ExternalLink className="w-3 h-3 text-gray-400" />
-                  </Link>
-                </div>
-              )}
-            </div>
-
-            {draftConfig.statusPageEnabled !== false && (
-              <Link
-                to={SYSTEM_STATUS_PATH}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-teal-200 transition-colors"
-              >
-                <Activity className="w-3.5 h-3.5" />
-                <span>Status Publik</span>
-              </Link>
-            )}
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Lihat Website</span>
-            </Link>
             <button
               type="button"
               onClick={() => {
                 refreshMaintenance();
                 loadLogs();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
+              aria-label="Sinkronkan ulang database"
+              title="Sync Database"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer min-h-[40px]"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Sync DB</span>
+              <span className="hidden xl:inline">Sync</span>
             </button>
+
             <button
               type="button"
               onClick={() => setIsScreenLocked(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs text-amber-200 cursor-pointer"
+              aria-label="Kunci layar konsol"
               title="Kunci layar dashboard sementara"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 text-xs text-amber-200 cursor-pointer min-h-[40px]"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Kunci</span>
+              <span className="hidden xl:inline">Kunci</span>
             </button>
+
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs text-rose-200 cursor-pointer"
+              aria-label="Keluar dari konsol"
+              title="Keluar"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-xs text-rose-200 cursor-pointer min-h-[40px]"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Keluar</span>
+              <span className="hidden sm:inline">Keluar</span>
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Tab Navigasi */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pb-3 flex gap-2 overflow-x-auto">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            const badgeCount =
-              tab.id === 'pages'
-                ? activePageKeys.length
-                : tab.id === 'contacts'
-                  ? unrepliedContactsCount
-                  : 0;
-            const hasDirtyDot =
-              isDirty && (tab.id === 'appearance' || tab.id === 'schedule' || tab.id === 'access');
-            return (
+        {/* Banner Konflik Remote Saat Sedang Mengedit Draft */}
+        {remoteUpdatePending && isDirty && (
+          <div className="w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 pt-6">
+            <div className="p-4 rounded-2xl bg-cyan-500/15 border border-cyan-400/35 text-xs text-cyan-100 flex flex-wrap items-center justify-between gap-3">
+              <span>
+                Konfigurasi di database diperbarui saat Anda memiliki draft lokal yang belum disimpan.
+              </span>
               <button
-                key={tab.id}
                 type="button"
-                onClick={() => handleSwitchTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
-                  active
-                    ? 'bg-gradient-to-r from-teal-500 to-cyan-500 text-slate-950 shadow-md shadow-teal-500/20'
-                    : 'bg-white/5 text-gray-300 hover:bg-white/10 border border-white/10'
-                }`}
+                onClick={() => {
+                  setDraftConfig(normalizedLiveConfig);
+                  setRemoteUpdatePending(false);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold cursor-pointer"
               >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-                {badgeCount > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${
-                      active
-                        ? 'bg-slate-950/20 text-slate-950'
-                        : tab.id === 'contacts'
-                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                          : 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
-                    }`}
-                  >
-                    {badgeCount}
-                  </span>
-                )}
-                {hasDirtyDot && (
-                  <span
-                    className="w-2 h-2 rounded-full bg-amber-400"
-                    title="Ada perubahan draft belum disimpan"
-                  />
-                )}
+                Terapkan Versi Database
               </button>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* Banner Konflik Remote Saat Sedang Mengedit Draft */}
-      {remoteUpdatePending && isDirty && (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
-          <div className="p-3.5 rounded-2xl bg-cyan-500/15 border border-cyan-400/35 text-xs text-cyan-100 flex flex-wrap items-center justify-between gap-3">
-            <span>
-              Konfigurasi di database diperbarui saat Anda memiliki draft lokal yang belum disimpan.
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setDraftConfig(normalizedLiveConfig);
-                setRemoteUpdatePending(false);
-              }}
-              className="px-3 py-1.5 rounded-lg bg-cyan-500 text-slate-950 font-bold cursor-pointer"
-            >
-              Terapkan Versi Database (Buang Draft)
-            </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Konten Utama */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {/* Konten Utama */}
+        <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
         {activeTab === 'overview' && (
-          <div className="space-y-6">
+          <div className="space-y-8">
             {/* Master Switch Card */}
-            <div
-              className={`p-6 sm:p-8 rounded-3xl border transition-all ${
+            <section
+              className={`p-6 sm:p-8 rounded-2xl border transition-colors ${
                 scheduleState?.effectiveGlobalEnabled
-                  ? 'bg-gradient-to-br from-amber-500/15 via-slate-900 to-slate-900 border-amber-400/40'
-                  : 'bg-slate-900/80 border-white/10'
+                  ? 'bg-amber-500/10 border-amber-400/40'
+                  : 'bg-slate-900 border-white/10'
               }`}
             >
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-                <div className="space-y-2 max-w-2xl">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/5 border border-white/10 text-teal-300">
-                    <Power className="w-3.5 h-3.5" />
-                    Saklar Utama Website
-                  </span>
-                  <h2 className="text-2xl font-extrabold text-white">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                <div className="space-y-2.5 max-w-2xl">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-300">
+                    <Power className="w-4 h-4" />
+                    <span>Saklar Utama Website</span>
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                     {scheduleState?.effectiveGlobalEnabled
                       ? 'Website Sedang dalam Mode Maintenance Global'
                       : 'Website Berjalan Normal (Online)'}
                   </h2>
                   <p className="text-sm text-gray-300 leading-relaxed">
-                    Jika diaktifkan, seluruh rute publik website akan otomatis menampilkan halaman Maintenance dan tersinkron langsung ke database Supabase. Rute internal admin tetap aman dan tersembunyi.
+                    Jika diaktifkan, seluruh rute publik website otomatis menampilkan halaman Maintenance dan tersinkron ke Supabase. Rute internal admin tetap aman dan dapat diakses.
                   </p>
                 </div>
 
@@ -1452,10 +1751,10 @@ export default function MaintenanceDashboard({ adminUser }) {
                   type="button"
                   disabled={saving}
                   onClick={handleToggleGlobal}
-                  className={`px-6 py-4 rounded-2xl font-bold text-sm shadow-xl transition-all shrink-0 cursor-pointer disabled:opacity-50 ${
+                  className={`px-6 py-3.5 rounded-xl font-bold text-sm transition-colors shrink-0 cursor-pointer disabled:opacity-50 min-h-[46px] ${
                     draftConfig.globalEnabled
-                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20'
-                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/20'
+                      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
                   }`}
                 >
                   {draftConfig.globalEnabled
@@ -1463,140 +1762,12 @@ export default function MaintenanceDashboard({ adminUser }) {
                     : 'Aktifkan Maintenance Global'}
                 </button>
               </div>
-            </div>
+            </section>
 
-            {/* Ringkasan Statistik */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10">
-                <p className="text-xs text-gray-400">Total Rute Terdaftar</p>
-                <p className="text-2xl font-black text-white mt-1">
-                  {MAINTENANCE_PAGE_CATALOG.length + (draftConfig.customPaths?.length || 0)}
-                </p>
-              </div>
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10">
-                <p className="text-xs text-gray-400">Halaman Maintenance Selektif</p>
-                <p className="text-2xl font-black text-amber-300 mt-1">{activePageKeys.length}</p>
-              </div>
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10">
-                <p className="text-xs text-gray-400 flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Pengunjung Live Sekarang</span>
-                </p>
-                <p className="text-2xl font-black text-cyan-300 mt-1">
-                  {liveVisitors?.publicCount ?? 0}
-                  <span className="text-xs font-medium text-gray-400 ml-2">
-                    ({liveVisitors?.adminCount ?? 0} admin)
-                  </span>
-                </p>
-              </div>
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10">
-                <p className="text-xs text-gray-400">Sinkronisasi & Update</p>
-                <p className="text-sm font-bold text-emerald-300 mt-1.5 truncate">
-                  {syncSource === 'supabase' ? 'Supabase Live' : `Mode ${syncSource}`} •{' '}
-                  {draftConfig.updatedBy || '-'}
-                </p>
-              </div>
-            </div>
-
-            {/* Pemantauan Live Visitors & Ringkasan Ekosistem */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2 p-5 rounded-3xl bg-slate-900/80 border border-white/10 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-bold text-white">
-                    <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
-                    <span>Pemantauan Pengunjung Aktif (Realtime Presence)</span>
-                  </div>
-                  <span className="text-[11px] font-mono text-gray-400">
-                    Total sesi terpantau: {liveVisitors?.totalCount ?? 0}
-                  </span>
-                </div>
-                {Array.isArray(liveVisitors?.routeCounts) && liveVisitors.routeCounts.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {liveVisitors.routeCounts.slice(0, 8).map((item) => (
-                      <span
-                        key={item.path}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-950/80 border border-white/10 text-xs font-mono text-gray-200"
-                      >
-                        <span className="text-teal-300">{item.path}</span>
-                        <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 text-[10px] font-bold">
-                          {item.count}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-gray-400">
-                    Belum ada pengunjung publik lain yang terdeteksi di saluran presence saat ini.
-                  </p>
-                )}
-              </div>
-
-              <div className="p-5 rounded-3xl bg-slate-900/80 border border-white/10 space-y-2.5 text-xs">
-                <p className="font-bold text-white">Status Modul Terjadwal & Fitur</p>
-                <div className="space-y-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab('schedule')}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-gray-300">
-                      <CalendarClock className="w-3.5 h-3.5 text-indigo-300" />
-                      Jadwal Window
-                    </span>
-                    <span className="font-semibold text-indigo-200">
-                      {scheduleState?.activeWindow
-                        ? 'Sedang Aktif'
-                        : scheduleState?.upcomingWindow
-                          ? 'Segera Mulai'
-                          : `${(draftConfig.scheduledWindows || []).length} Agenda`}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab('schedule')}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-gray-300">
-                      <Megaphone className="w-3.5 h-3.5 text-cyan-300" />
-                      Banner Pengumuman
-                    </span>
-                    <span className={draftConfig.announcement?.enabled ? 'text-cyan-300 font-bold' : 'text-gray-500'}>
-                      {draftConfig.announcement?.enabled ? 'Aktif' : 'Nonaktif'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab('access')}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-gray-300">
-                      <Rocket className="w-3.5 h-3.5 text-purple-300" />
-                      LaunchGuard
-                    </span>
-                    <span className={draftConfig.launchGuardConfig?.enabled ? 'text-amber-300 font-bold' : 'text-gray-500'}>
-                      {draftConfig.launchGuardConfig?.enabled ? 'Aktif' : 'Nonaktif'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab('schedule')}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/10 hover:border-white/20 cursor-pointer"
-                  >
-                    <span className="inline-flex items-center gap-1.5 text-gray-300">
-                      <BellRing className="w-3.5 h-3.5 text-teal-300" />
-                      Webhook Alert
-                    </span>
-                    <span className={webhookConfig?.enabled && webhookConfig?.url ? 'text-emerald-300 font-bold' : 'text-gray-500'}>
-                      {webhookConfig?.enabled && webhookConfig?.url ? 'Aktif' : 'Nonaktif'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
+            {/* Catatan Insiden Aktif */}
             {draftConfig.currentIncidentReason && (
-              <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
-                <div>
+              <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-400/30 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+                <div className="leading-relaxed">
                   <strong className="text-amber-300">Catatan Insiden Aktif: </strong>
                   <span>{draftConfig.currentIncidentReason}</span>
                 </div>
@@ -1610,21 +1781,354 @@ export default function MaintenanceDashboard({ adminUser }) {
                       'Catatan insiden aktif dibersihkan.'
                     )
                   }
-                  className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-amber-200 cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-amber-200 cursor-pointer font-medium"
                 >
                   Hapus Catatan
                 </button>
               </div>
             )}
 
-            {/* Playbook Skenario Sekali Klik & Playbook Kustom */}
-            <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-4 h-4 text-teal-300" />
-                  <h3 className="text-sm font-bold text-white">
-                    Playbook Skenario Sekali Klik ({MAINTENANCE_PLAYBOOKS.length + (draftConfig.customPlaybooks || []).length})
+            {/* Ringkasan Operasional */}
+            <section aria-label="Ringkasan operasional" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+              <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 space-y-2">
+                <p className="text-xs font-medium text-gray-400">Total Rute Terdaftar</p>
+                <p className="text-3xl font-bold text-white tracking-tight">
+                  {MAINTENANCE_PAGE_CATALOG.length + (draftConfig.customPaths?.length || 0)}
+                </p>
+                <p className="text-xs text-gray-500">Katalog + rute kustom</p>
+              </div>
+              <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 space-y-2">
+                <p className="text-xs font-medium text-gray-400">Maintenance Selektif</p>
+                <p className="text-3xl font-bold text-amber-300 tracking-tight">{activePageKeys.length}</p>
+                <p className="text-xs text-gray-500">Halaman sedang ditutup</p>
+              </div>
+              <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 space-y-2">
+                <p className="text-xs font-medium text-gray-400 flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Pengunjung Live</span>
+                </p>
+                <p className="text-3xl font-bold text-cyan-300 tracking-tight">
+                  {liveVisitors?.publicCount ?? 0}
+                </p>
+                <p className="text-xs text-gray-500">{liveVisitors?.adminCount ?? 0} sesi admin aktif</p>
+              </div>
+              <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 space-y-2">
+                <p className="text-xs font-medium text-gray-400">Sumber Sinkronisasi</p>
+                <p className="text-lg font-bold text-emerald-300 truncate pt-1">
+                  {syncSource === 'supabase' ? 'Supabase Live' : `Mode ${syncSource}`}
+                </p>
+                <p className="text-xs text-gray-500 truncate">
+                  Update oleh {draftConfig.updatedBy || '-'}
+                </p>
+              </div>
+            </section>
+
+            {/* Daftar Halaman Maintenance Aktif saat ini */}
+            {activePageKeys.length > 0 && (
+              <section className="p-6 rounded-2xl bg-slate-900 border border-amber-400/30 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-bold text-amber-300">
+                    Halaman dalam Mode Maintenance Selektif ({activePageKeys.length})
                   </h3>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('pages')}
+                    className="text-xs font-medium text-cyan-300 hover:underline cursor-pointer"
+                  >
+                    Kelola di Per Halaman
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2.5">
+                  {activePageKeys.map((key) => (
+                    <span
+                      key={key}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/30 text-xs text-amber-200 font-mono"
+                    >
+                      {key}
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePage(key, false)}
+                        className="text-amber-300 hover:text-white font-bold cursor-pointer px-1"
+                        title="Kembalikan Online"
+                        aria-label={`Online-kan ${key}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Pemantauan Live Visitors & Ringkasan Ekosistem */}
+            <section className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+              <div className="xl:col-span-2 p-6 rounded-2xl bg-slate-900 border border-white/10 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 text-sm font-bold text-white">
+                    <Radio className="w-4 h-4 text-emerald-400" />
+                    <span>Pemantauan Pengunjung Aktif (Realtime Presence)</span>
+                  </div>
+                  <span className="text-xs font-mono text-gray-400">
+                    Total sesi: {liveVisitors?.totalCount ?? 0}
+                  </span>
+                </div>
+                {Array.isArray(liveVisitors?.routeCounts) && liveVisitors.routeCounts.length > 0 ? (
+                  <div className="flex flex-wrap gap-2.5 pt-1">
+                    {liveVisitors.routeCounts.slice(0, 10).map((item) => (
+                      <span
+                        key={item.path}
+                        className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-gray-200"
+                      >
+                        <span className="text-teal-300">{item.path}</span>
+                        <span className="px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-200 text-[11px] font-bold">
+                          {item.count}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-400 leading-relaxed py-2">
+                    Belum ada pengunjung publik lain yang terdeteksi di saluran presence saat ini.
+                  </p>
+                )}
+              </div>
+
+              <div className="p-6 rounded-2xl bg-slate-900 border border-white/10 space-y-4">
+                <h3 className="text-sm font-bold text-white">Status Modul Terjadwal</h3>
+                <div className="space-y-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('schedule')}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 hover:border-white/25 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 text-gray-300">
+                      <CalendarClock className="w-4 h-4 text-indigo-300" />
+                      Jadwal Window
+                    </span>
+                    <span className="font-semibold text-indigo-200">
+                      {scheduleState?.activeWindow
+                        ? 'Sedang Aktif'
+                        : scheduleState?.upcomingWindow
+                          ? 'Segera Mulai'
+                          : `${(draftConfig.scheduledWindows || []).length} Agenda`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('schedule')}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 hover:border-white/25 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 text-gray-300">
+                      <Megaphone className="w-4 h-4 text-cyan-300" />
+                      Banner Pengumuman
+                    </span>
+                    <span className={draftConfig.announcement?.enabled ? 'text-cyan-300 font-semibold' : 'text-gray-500'}>
+                      {draftConfig.announcement?.enabled ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('access')}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 hover:border-white/25 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 text-gray-300">
+                      <Rocket className="w-4 h-4 text-purple-300" />
+                      LaunchGuard
+                    </span>
+                    <span className={draftConfig.launchGuardConfig?.enabled ? 'text-amber-300 font-semibold' : 'text-gray-500'}>
+                      {draftConfig.launchGuardConfig?.enabled ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab('schedule')}
+                    className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 hover:border-white/25 cursor-pointer transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2 text-gray-300">
+                      <BellRing className="w-4 h-4 text-teal-300" />
+                      Webhook Alert
+                    </span>
+                    <span className={webhookConfig?.enabled && webhookConfig?.url ? 'text-emerald-300 font-semibold' : 'text-gray-500'}>
+                      {webhookConfig?.enabled && webhookConfig?.url ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Kontrol Layanan & Integrasi */}
+            <section className="space-y-4">
+              <div>
+                <h3 className="text-base font-bold text-white">Kontrol Layanan & Integrasi</h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  Pengaturan cepat untuk bypass role, menu bantuan, chatbot, dan ruang diskusi.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
+                {/* Admin Bypass */}
+                <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-cyan-300 text-sm font-bold">
+                      <Shield className="w-4 h-4 shrink-0" />
+                      <span>Bypass Role Otomatis</span>
+                    </div>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Role terpilih tetap dapat mengakses situs saat maintenance aktif.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleToggleBooleanOption(
+                        'allowAdminBypass',
+                        'Admin Bypass',
+                        'TOGGLE_ADMIN_BYPASS'
+                      )
+                    }
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
+                      draftConfig.allowAdminBypass
+                        ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
+                        : 'bg-white/5 text-gray-300 border border-white/10'
+                    }`}
+                  >
+                    {draftConfig.allowAdminBypass ? 'Aktif (Bypass Diizinkan)' : 'Nonaktif'}
+                  </button>
+                </div>
+
+                {/* HelpButton Maintenance */}
+                <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-teal-300 text-sm font-bold">
+                      <HelpCircle className="w-4 h-4 shrink-0" />
+                      <span>Tombol Bantuan (HelpButton)</span>
+                    </div>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Mengontrol status maintenance tombol bantuan melayang di semua halaman.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleToggleBooleanOption(
+                        'helpButtonMaintenance',
+                        'Maintenance HelpButton',
+                        'TOGGLE_HELP_BUTTON'
+                      )
+                    }
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
+                      draftConfig.helpButtonMaintenance
+                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                        : 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                    }`}
+                  >
+                    {draftConfig.helpButtonMaintenance ? 'Sedang Maintenance' : 'Beroperasi Normal'}
+                  </button>
+                </div>
+
+                {/* Chatbot SaipulAI */}
+                <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-indigo-300 text-sm font-bold">
+                      <Bot className="w-4 h-4 shrink-0" />
+                      <span>Chatbot SaipulAI</span>
+                    </div>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Matikan sementara tombol Chatbot SaipulAI di dalam menu HelpButton.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleToggleBooleanOption(
+                        'chatbotEnabled',
+                        'Chatbot SaipulAI',
+                        'TOGGLE_CHATBOT_ENABLED'
+                      )
+                    }
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
+                      draftConfig.chatbotEnabled !== false
+                        ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                        : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                    }`}
+                  >
+                    {draftConfig.chatbotEnabled !== false ? 'Chatbot Aktif' : 'Chatbot Dinonaktifkan'}
+                  </button>
+                </div>
+
+                {/* Integrasi Live Discussion */}
+                <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-purple-300 text-sm font-bold">
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>Live Discussion Chat Lockdown</span>
+                    </div>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Mengontrol kunci chat <code className="text-purple-300">maintenance_mode</code> pada Live Discussion.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleToggleLiveChat}
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
+                      liveChatMaintenance
+                        ? 'bg-rose-500/20 text-rose-200 border border-rose-400/30'
+                        : 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                    }`}
+                  >
+                    {liveChatMaintenance ? 'Chat Terkunci (Lockdown)' : 'Chat Terbuka (Online)'}
+                  </button>
+                </div>
+
+                {/* Visibilitas Menu Room Diskusi di HelpMenu */}
+                <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-white/10 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5 text-emerald-300 text-sm font-bold">
+                      <MessageSquare className="w-4 h-4 shrink-0" />
+                      <span>Menu Room Diskusi (HelpMenu)</span>
+                    </div>
+                    <p className="text-xs text-gray-400 leading-relaxed">
+                      Mengatur visibilitas tombol Room Diskusi (<code className="text-emerald-300">roomDiscussionEnabled</code>) di menu bantuan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() =>
+                      handleToggleBooleanOption(
+                        'roomDiscussionEnabled',
+                        'Menu Room Diskusi',
+                        'TOGGLE_ROOM_DISCUSSION'
+                      )
+                    }
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
+                      draftConfig.roomDiscussionEnabled !== false
+                        ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
+                        : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                    }`}
+                  >
+                    {draftConfig.roomDiscussionEnabled !== false ? 'Menu Aktif' : 'Menu Dinonaktifkan'}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Playbook Skenario Sekali Klik & Playbook Kustom */}
+            <section className="p-6 sm:p-7 rounded-2xl bg-slate-900 border border-white/10 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <Sparkles className="w-4 h-4 text-teal-300" />
+                    <h3 className="text-base font-bold text-white">
+                      Playbook Skenario Sekali Klik ({MAINTENANCE_PLAYBOOKS.length + (draftConfig.customPlaybooks || []).length})
+                    </h3>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Terapkan konfigurasi lengkap untuk skenario umum hanya dalam satu klik.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -1635,17 +2139,17 @@ export default function MaintenanceDashboard({ adminUser }) {
                     }
                     setShowPlaybookForm((prev) => !prev);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-xs font-semibold text-teal-200 cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-400/30 text-xs font-semibold text-teal-200 cursor-pointer min-h-[40px]"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{showPlaybookForm ? 'Tutup Form Playbook' : 'Simpan Status Saat Ini jadi Playbook'}</span>
+                  <Plus className="w-4 h-4" />
+                  <span>{showPlaybookForm ? 'Tutup Form' : 'Simpan jadi Playbook'}</span>
                 </button>
               </div>
 
               {showPlaybookForm && (
                 <form
                   onSubmit={handleSaveCustomPlaybook}
-                  className="p-4 rounded-2xl bg-slate-950/75 border border-teal-500/25 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+                  className="p-5 rounded-2xl bg-slate-950 border border-teal-500/25 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
                 >
                   <input
                     type="text"
@@ -1653,19 +2157,19 @@ export default function MaintenanceDashboard({ adminUser }) {
                     value={newPlaybook.label}
                     onChange={(e) => setNewPlaybook((p) => ({ ...p, label: e.target.value }))}
                     placeholder="Nama Playbook (mis: Update Galeri & Blog)"
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   />
                   <input
                     type="text"
                     value={newPlaybook.badge}
                     onChange={(e) => setNewPlaybook((p) => ({ ...p, badge: e.target.value }))}
                     placeholder="Badge (mis: Kustom)"
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   />
                   <select
                     value={newPlaybook.severity}
                     onChange={(e) => setNewPlaybook((p) => ({ ...p, severity: e.target.value }))}
-                    className="px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   >
                     <option value="info">Info (Biru/Teal)</option>
                     <option value="warning">Peringatan (Amber)</option>
@@ -1675,38 +2179,38 @@ export default function MaintenanceDashboard({ adminUser }) {
                   <button
                     type="submit"
                     disabled={saving || !newPlaybook.label.trim()}
-                    className="px-4 py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-50"
                   >
-                    {editingPlaybookId ? 'Perbarui Playbook' : 'Simpan Playbook Kustom'}
+                    {editingPlaybookId ? 'Perbarui Playbook' : 'Simpan Playbook'}
                   </button>
                   <input
                     type="text"
                     value={newPlaybook.description}
                     onChange={(e) => setNewPlaybook((p) => ({ ...p, description: e.target.value }))}
                     placeholder="Deskripsi singkat skenario playbook ini (opsional)..."
-                    className="sm:col-span-2 lg:col-span-4 px-3 py-2 rounded-xl bg-slate-900 border border-white/10 text-xs text-white"
+                    className="sm:col-span-2 lg:col-span-4 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   />
                 </form>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {[...MAINTENANCE_PLAYBOOKS, ...(draftConfig.customPlaybooks || []).map((pb) => ({ ...pb, isCustom: true }))].map((pb) => {
                   const sevClass =
                     pb.severity === 'danger'
-                      ? 'border-rose-500/30 hover:border-rose-400/60 bg-rose-500/[0.06]'
+                      ? 'border-rose-500/30 hover:border-rose-400/60 bg-rose-500/[0.05]'
                       : pb.severity === 'success'
-                        ? 'border-emerald-500/30 hover:border-emerald-400/60 bg-emerald-500/[0.06]'
+                        ? 'border-emerald-500/30 hover:border-emerald-400/60 bg-emerald-500/[0.05]'
                         : pb.severity === 'warning'
-                          ? 'border-amber-500/30 hover:border-amber-400/60 bg-amber-500/[0.06]'
-                          : 'border-white/10 hover:border-cyan-400/40 bg-slate-950/70';
+                          ? 'border-amber-500/30 hover:border-amber-400/60 bg-amber-500/[0.05]'
+                          : 'border-white/10 hover:border-cyan-400/40 bg-slate-950';
                   return (
                     <div
                       key={pb.id}
-                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-2 transition-all ${sevClass}`}
+                      className={`p-5 rounded-2xl border flex flex-col justify-between gap-4 transition-colors ${sevClass}`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/10 text-gray-200">
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-block px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-white/10 text-gray-200">
                             {pb.badge}
                           </span>
                           {pb.isCustom && (
@@ -1724,11 +2228,11 @@ export default function MaintenanceDashboard({ adminUser }) {
                                   });
                                   setShowPlaybookForm(true);
                                 }}
-                                className="p-1 rounded text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
+                                className="p-1.5 rounded-lg text-cyan-300 hover:bg-cyan-500/20 cursor-pointer"
                                 aria-label="Edit playbook kustom"
                                 title="Edit playbook"
                               >
-                                <Pencil className="w-3 h-3" />
+                                <Pencil className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -1749,7 +2253,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                                     `Playbook "${copyEntry.label}" diduplikasi.`
                                   );
                                 }}
-                                className="px-1.5 py-0.5 rounded text-[10px] text-teal-300 hover:bg-teal-500/20 cursor-pointer"
+                                className="px-2 py-1 rounded-lg text-[11px] text-teal-300 hover:bg-teal-500/20 cursor-pointer"
                                 title="Duplikat playbook"
                               >
                                 Duplikat
@@ -1758,264 +2262,137 @@ export default function MaintenanceDashboard({ adminUser }) {
                                 type="button"
                                 disabled={saving}
                                 onClick={() => handleDeleteCustomPlaybook(pb.id)}
-                                className="p-1 rounded text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                                className="p-1.5 rounded-lg text-rose-300 hover:bg-rose-500/20 cursor-pointer"
                                 aria-label="Hapus playbook kustom"
                                 title="Hapus playbook"
                               >
-                                <Trash2 className="w-3 h-3" />
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           )}
                         </div>
-                        <p className="text-xs font-bold text-white">{pb.label}</p>
-                        <p className="text-[11px] text-gray-400 leading-snug">{pb.description}</p>
+                        <p className="text-sm font-bold text-white">{pb.label}</p>
+                        <p className="text-xs text-gray-400 leading-relaxed">{pb.description}</p>
                       </div>
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => handleApplyPlaybook(pb)}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-300 hover:text-teal-200 pt-1 cursor-pointer disabled:opacity-50"
-                      >
-                        <Play className="w-3 h-3" />
-                        Terapkan
-                      </button>
+                      <div className="pt-2 border-t border-white/10">
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => handleApplyPlaybook(pb)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-300 hover:text-teal-200 cursor-pointer disabled:opacity-50"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Terapkan Playbook</span>
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
               </div>
-            </div>
-
-            {/* Kontrol Tambahan & Integrasi */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-              {/* Admin Bypass */}
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-cyan-300 text-sm font-bold">
-                    <Shield className="w-4 h-4" />
-                    <span>Bypass Role Otomatis</span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">
-                    Role terpilih tetap dapat mengakses situs saat maintenance aktif.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    handleToggleBooleanOption(
-                      'allowAdminBypass',
-                      'Admin Bypass',
-                      'TOGGLE_ADMIN_BYPASS'
-                    )
-                  }
-                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    draftConfig.allowAdminBypass
-                      ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
-                      : 'bg-white/5 text-gray-300 border border-white/10'
-                  }`}
-                >
-                  {draftConfig.allowAdminBypass ? 'Aktif (Bypass Diizinkan)' : 'Nonaktif'}
-                </button>
-              </div>
-
-              {/* HelpButton Maintenance */}
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-teal-300 text-sm font-bold">
-                    <HelpCircle className="w-4 h-4" />
-                    <span>Tombol Bantuan (HelpButton)</span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">
-                    Mengontrol status maintenance tombol bantuan melayang di semua halaman.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    handleToggleBooleanOption(
-                      'helpButtonMaintenance',
-                      'Maintenance HelpButton',
-                      'TOGGLE_HELP_BUTTON'
-                    )
-                  }
-                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    draftConfig.helpButtonMaintenance
-                      ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                      : 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
-                  }`}
-                >
-                  {draftConfig.helpButtonMaintenance ? 'Sedang Maintenance' : 'Beroperasi Normal'}
-                </button>
-              </div>
-
-              {/* Chatbot SaipulAI */}
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-indigo-300 text-sm font-bold">
-                    <Bot className="w-4 h-4" />
-                    <span>Chatbot SaipulAI</span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">
-                    Matikan sementara tombol Chatbot SaipulAI di dalam menu HelpButton.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    handleToggleBooleanOption(
-                      'chatbotEnabled',
-                      'Chatbot SaipulAI',
-                      'TOGGLE_CHATBOT_ENABLED'
-                    )
-                  }
-                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    draftConfig.chatbotEnabled !== false
-                      ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
-                      : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                  }`}
-                >
-                  {draftConfig.chatbotEnabled !== false ? 'Chatbot Aktif' : 'Chatbot Dinonaktifkan'}
-                </button>
-              </div>
-
-              {/* Integrasi Live Discussion */}
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-purple-300 text-sm font-bold">
-                    <MessageSquare className="w-4 h-4" />
-                    <span>Live Discussion Chat Lockdown</span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">
-                    Mengontrol kunci chat <code className="text-purple-300">maintenance_mode</code> pada Live Discussion.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleToggleLiveChat}
-                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    liveChatMaintenance
-                      ? 'bg-rose-500/20 text-rose-200 border border-rose-400/30'
-                      : 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
-                  }`}
-                >
-                  {liveChatMaintenance ? 'Chat Terkunci (Lockdown)' : 'Chat Terbuka (Online)'}
-                </button>
-              </div>
-
-              {/* Visibilitas Menu Room Diskusi di HelpMenu */}
-              <div className="p-5 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-emerald-300 text-sm font-bold">
-                    <MessageSquare className="w-4 h-4" />
-                    <span>Menu Room Diskusi (HelpMenu)</span>
-                  </div>
-                  <p className="text-xs text-gray-400 leading-relaxed">
-                    Mengaktifkan/menonaktifkan tombol Room Diskusi (<code className="text-emerald-300">roomDiscussionEnabled</code>) di menu bantuan.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() =>
-                    handleToggleBooleanOption(
-                      'roomDiscussionEnabled',
-                      'Menu Room Diskusi',
-                      'TOGGLE_ROOM_DISCUSSION'
-                    )
-                  }
-                  className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    draftConfig.roomDiscussionEnabled !== false
-                      ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
-                      : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                  }`}
-                >
-                  {draftConfig.roomDiscussionEnabled !== false ? 'Menu Aktif' : 'Menu Dinonaktifkan'}
-                </button>
-              </div>
-            </div>
+            </section>
 
             {/* Kontrol Mode Read-Only Interaksi */}
-            <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4">
-              <div className="flex items-center gap-2.5">
-                <Lock className="w-4 h-4 text-amber-300" />
+            <section className="p-6 sm:p-7 rounded-2xl bg-slate-900 border border-white/10 space-y-5">
+              <div className="flex items-start gap-3">
+                <Lock className="w-4 h-4 text-amber-300 mt-1 shrink-0" />
                 <div>
-                  <h3 className="text-sm font-bold text-white">
+                  <h3 className="text-base font-bold text-white">
                     Mode Read-Only Interaksi (Tanpa Menutup Halaman)
                   </h3>
-                  <p className="text-xs text-gray-400">
+                  <p className="text-xs text-gray-400 mt-1">
                     Nonaktifkan sementara aksi kirim data pada modul tertentu sambil tetap mengizinkan pengunjung membaca konten.
                   </p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {[
                   { key: 'contactFormDisabled', label: 'Formulir Kontak (/contact)' },
                   { key: 'blogCommentsDisabled', label: 'Komentar Artikel (/blog/*)' },
                   { key: 'authRegistrationDisabled', label: 'Pendaftaran Akun (/register)' },
                   { key: 'authLoginDisabled', label: 'Login Pengguna (/login)' },
-                  { key: 'testimonialsDisabled', label: 'Kirim Testimoni (/testimoni)' },
+                  {
+                    key: 'testimonialsDisabled',
+                    label: 'Kirim Testimoni (/testimoni)',
+                    unavailable: true,
+                    hint: 'Halaman /testimoni belum memiliki form pengiriman, jadi belum ada aksi yang bisa dikunci.',
+                  },
                   { key: 'communityDisabled', label: 'Interaksi Komunitas (/discord)' },
                   { key: 'streamingDisabled', label: 'Interaksi Streaming (/streming)' },
                 ].map((item) => {
                   const locked = Boolean(readOnly[item.key]);
+                  const unavailable = Boolean(item.unavailable);
                   return (
                     <button
                       key={item.key}
                       type="button"
-                      disabled={saving}
-                      onClick={() => handleToggleReadOnly(item.key, item.label)}
-                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer disabled:opacity-50 ${
+                      disabled={saving || unavailable}
+                      title={unavailable ? item.hint : undefined}
+                      onClick={() => {
+                        if (!unavailable) handleToggleReadOnly(item.key, item.label);
+                      }}
+                      className={`p-4 sm:p-5 rounded-2xl border text-left transition-colors disabled:opacity-50 min-h-[72px] ${
+                        unavailable
+                          ? 'bg-slate-950/40 border-white/5 cursor-not-allowed'
+                          : 'cursor-pointer'
+                      } ${
                         locked
                           ? 'bg-amber-500/15 border-amber-400/35 text-amber-100'
-                          : 'bg-slate-950/70 border-white/10 text-gray-300 hover:border-white/25'
+                          : !unavailable
+                            ? 'bg-slate-950 border-white/10 text-gray-300 hover:border-white/25'
+                            : ''
                       }`}
                     >
                       <p className="text-xs font-bold text-white">{item.label}</p>
-                      <p className={`text-[11px] font-semibold mt-1 ${locked ? 'text-amber-300' : 'text-emerald-300'}`}>
-                        {locked ? 'Terkunci (Read-Only)' : 'Normal (Terbuka)'}
+                      <p className={`text-xs font-medium mt-1.5 ${
+                        unavailable
+                          ? 'text-gray-500'
+                          : locked
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                      }`}>
+                        {unavailable
+                          ? 'Belum tersedia di frontend'
+                          : locked
+                            ? 'Terkunci (Read-Only)'
+                            : 'Normal (Terbuka)'}
                       </p>
                     </button>
                   );
                 })}
               </div>
-            </div>
+            </section>
 
             {/* Siaran Toast Darurat Real-Time & Kontrol Notifikasi Versi */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <section className="grid grid-cols-1 xl:grid-cols-3 gap-6">
               <form
                 onSubmit={handleSendEmergencyBroadcast}
-                className="lg:col-span-2 bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-4"
+                className="xl:col-span-2 bg-slate-900 border border-white/10 rounded-2xl p-6 sm:p-7 space-y-5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <Radio className="w-4 h-4 text-rose-400" />
-                    <div>
-                      <h3 className="text-sm font-bold text-white">
-                        Siaran Toast Darurat Real-Time (Pengunjung Aktif)
-                      </h3>
-                      <p className="text-xs text-gray-400">
-                        Kirim notifikasi instan ke semua pengunjung yang sedang membuka situs via Supabase Broadcast.
-                      </p>
-                    </div>
+                <div className="flex items-start gap-3">
+                  <Radio className="w-4 h-4 text-rose-400 mt-1 shrink-0" />
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      Siaran Toast Darurat Real-Time
+                    </h3>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Kirim notifikasi instan ke semua pengunjung aktif via Supabase Broadcast.
+                    </p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                   <input
                     type="text"
                     value={broadcastForm.title}
                     onChange={(e) => setBroadcastForm((p) => ({ ...p, title: e.target.value }))}
                     placeholder="Judul siaran..."
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   />
                   <select
                     value={broadcastForm.severity}
                     onChange={(e) => setBroadcastForm((p) => ({ ...p, severity: e.target.value }))}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   >
                     <option value="warning">Peringatan (Amber)</option>
                     <option value="danger">Darurat (Rose)</option>
@@ -2025,7 +2402,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                   <select
                     value={broadcastForm.targetRoute}
                     onChange={(e) => setBroadcastForm((p) => ({ ...p, targetRoute: e.target.value }))}
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                     title="Target rute penerima siaran"
                   >
                     <option value="">Semua Rute Publik</option>
@@ -2042,7 +2419,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                     value={broadcastForm.durationSec}
                     onChange={(e) => setBroadcastForm((p) => ({ ...p, durationSec: e.target.value }))}
                     placeholder="Durasi (detik)"
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                    className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   />
                 </div>
 
@@ -2053,20 +2430,20 @@ export default function MaintenanceDashboard({ adminUser }) {
                     value={broadcastForm.message}
                     onChange={(e) => setBroadcastForm((p) => ({ ...p, message: e.target.value }))}
                     placeholder="Contoh: Server akan restart dalam 2 menit, harap simpan perubahan Anda..."
-                    className="flex-1 px-3 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+                    className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-teal-400"
                   />
                   <button
                     type="button"
                     onClick={() => setBroadcastForm((p) => ({ ...p, showPreview: !p.showPreview }))}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 cursor-pointer min-h-[40px]"
                   >
                     <Eye className="w-3.5 h-3.5" />
-                    <span>{broadcastForm.showPreview ? 'Tutup Pratinjau' : 'Pratinjau'}</span>
+                    <span>{broadcastForm.showPreview ? 'Tutup' : 'Pratinjau'}</span>
                   </button>
                   <button
                     type="submit"
                     disabled={broadcastForm.sending || !broadcastForm.message.trim()}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs font-bold cursor-pointer disabled:opacity-50 min-h-[40px]"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>{broadcastForm.sending ? 'Mengirim...' : 'Kirim Siaran'}</span>
@@ -2075,7 +2452,7 @@ export default function MaintenanceDashboard({ adminUser }) {
 
                 {broadcastForm.showPreview && (
                   <div
-                    className={`rounded-2xl border p-3.5 text-xs ${
+                    className={`rounded-2xl border p-4 text-xs ${
                       broadcastForm.severity === 'danger'
                         ? 'bg-rose-950/90 border-rose-500/50 text-rose-100'
                         : broadcastForm.severity === 'success'
@@ -2087,7 +2464,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <strong className="text-xs">{broadcastForm.title || 'Pemberitahuan Sistem'}</strong>
-                      <span className="text-[10px] font-mono opacity-80">
+                      <span className="text-[11px] font-mono opacity-80">
                         {broadcastForm.targetRoute || 'Semua Rute'} • {broadcastForm.durationSec}d
                       </span>
                     </div>
@@ -2098,9 +2475,9 @@ export default function MaintenanceDashboard({ adminUser }) {
                 )}
 
                 {Array.isArray(draftConfig.broadcastHistory) && draftConfig.broadcastHistory.length > 0 && (
-                  <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <div className="pt-4 border-t border-white/10 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] font-semibold text-gray-400">
+                      <p className="text-xs font-semibold text-gray-400">
                         Riwayat Siaran Terakhir ({draftConfig.broadcastHistory.length})
                       </p>
                       <button
@@ -2113,25 +2490,25 @@ export default function MaintenanceDashboard({ adminUser }) {
                             'Riwayat siaran darurat dibersihkan.'
                           )
                         }
-                        className="text-[11px] text-rose-300 hover:underline cursor-pointer disabled:opacity-40"
+                        className="text-xs text-rose-300 hover:underline cursor-pointer disabled:opacity-40"
                       >
                         Hapus Riwayat
                       </button>
                     </div>
-                    <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                    <div className="max-h-36 overflow-y-auto space-y-2 pr-1">
                       {draftConfig.broadcastHistory.slice(0, 5).map((item) => (
                         <div
                           key={item.id}
-                          className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-slate-950/70 border border-white/5 text-[11px]"
+                          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/5 text-xs"
                         >
-                          <div className="min-w-0 truncate text-gray-300">
+                          <div className="min-w-0 truncate text-gray-300 flex-1">
                             <span className="font-semibold text-white">{item.title}:</span>{' '}
                             <span>{item.message}</span>
                             {item.targetRoute && (
                               <span className="ml-1.5 font-mono text-cyan-300">({item.targetRoute})</span>
                             )}
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center gap-3 shrink-0">
                             <button
                               type="button"
                               onClick={() =>
@@ -2178,17 +2555,17 @@ export default function MaintenanceDashboard({ adminUser }) {
                 )}
               </form>
 
-              <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-cyan-300 text-sm font-bold">
-                    <Sparkles className="w-4 h-4" />
+              <div className="bg-slate-900 border border-white/10 rounded-2xl p-6 sm:p-7 flex flex-col justify-between gap-5">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2.5 text-cyan-300 text-sm font-bold">
+                    <Sparkles className="w-4 h-4 shrink-0" />
                     <span>Notifikasi Update Versi</span>
                   </div>
                   <p className="text-xs text-gray-400 leading-relaxed">
                     Mengontrol banner pembaruan versi aplikasi (<code className="text-cyan-300">UpdateNotification</code>) di sisi pengunjung.
                   </p>
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <button
                     type="button"
                     disabled={saving}
@@ -2199,7 +2576,7 @@ export default function MaintenanceDashboard({ adminUser }) {
                         'TOGGLE_UPDATE_NOTIFICATION'
                       )
                     }
-                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer min-h-[40px] ${
                       draftConfig.updateNotificationEnabled !== false
                         ? 'bg-emerald-500/15 text-emerald-200 border border-emerald-400/30'
                         : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
@@ -2213,49 +2590,13 @@ export default function MaintenanceDashboard({ adminUser }) {
                     type="button"
                     disabled={saving || draftConfig.updateNotificationEnabled === false}
                     onClick={handleForceVersionCheck}
-                    className="w-full py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-xs font-semibold text-cyan-200 cursor-pointer disabled:opacity-40"
+                    className="w-full py-2.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-xs font-semibold text-cyan-200 cursor-pointer disabled:opacity-40 min-h-[40px]"
                   >
                     Paksa Cek Versi Semua Klien
                   </button>
                 </div>
               </div>
-            </div>
-
-            {/* Daftar Halaman Maintenance Aktif saat ini */}
-            {activePageKeys.length > 0 && (
-              <div className="p-6 rounded-3xl bg-slate-900/80 border border-amber-400/25 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-amber-300">
-                    Halaman dalam Mode Maintenance Selektif ({activePageKeys.length})
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('pages')}
-                    className="text-xs text-cyan-300 hover:underline cursor-pointer"
-                  >
-                    Kelola di Tab Per Halaman →
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {activePageKeys.map((key) => (
-                    <span
-                      key={key}
-                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-400/30 text-xs text-amber-200 font-mono"
-                    >
-                      {key}
-                      <button
-                        type="button"
-                        onClick={() => handleTogglePage(key, false)}
-                        className="text-amber-300 hover:text-white font-bold cursor-pointer"
-                        title="Kembalikan Online"
-                      >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+            </section>
           </div>
         )}
 
@@ -2285,6 +2626,7 @@ export default function MaintenanceDashboard({ adminUser }) {
             webhookSource={webhookSource}
             webhookTableMissing={webhookTableMissing}
             onDiscardDraft={() => setDraftConfig(normalizedLiveConfig)}
+            onOpenAppearance={() => setActiveTab('appearance')}
             onSaveSettings={() =>
               commitConfig(
                 draftConfig,
@@ -2565,7 +2907,42 @@ export default function MaintenanceDashboard({ adminUser }) {
             }
           />
         )}
-      </main>
+
+        {activeTab === 'cms' && (
+          <UnifiedCmsTab onNavigateTab={handleSwitchTab} />
+        )}
+
+        {activeTab === 'ads' && <AdsTab onNotify={showToast} />}
+
+        {activeTab === 'security' && (
+          <SecurityOpsTab
+            draftConfig={draftConfig}
+            adminUser={adminUser}
+            saving={saving}
+            onCommitConfig={commitConfig}
+            onNotify={showToast}
+            onExecuteApprovedAction={async (item) => {
+              if (item?.payload?.nextConfig) {
+                await commitConfig(
+                  item.payload.nextConfig,
+                  { action: `APPROVED_${item.action}`, scope: item.scope || 'global' },
+                  `Aksi "${item.title}" disetujui & diterapkan.`
+                );
+              }
+            }}
+          />
+        )}
+
+        {activeTab === 'analytics' && (
+          <AnalyticsUptimeTab
+            draftConfig={draftConfig}
+            logs={logs}
+            realtimeStatus={realtimeStatus}
+            onNotify={showToast}
+          />
+        )}
+        </main>
+      </div>
 
       <ConfirmActionModal
         open={confirmModal.open}

@@ -140,26 +140,15 @@ export const getBlogAnalyticsSummary = async (posts = []) => {
   });
 
   const hasTrackedEvents = events.length > 0;
-  const deviceBreakdown = hasTrackedEvents
-    ? Object.entries(deviceCounts).map(([name, value]) => ({ name, value }))
-    : [
-        { name: 'Desktop', value: Math.max(1, Math.round(totalViews * 0.56)) },
-        { name: 'Mobile', value: Math.max(1, Math.round(totalViews * 0.37)) },
-        { name: 'Tablet', value: Math.max(1, Math.round(totalViews * 0.07)) }
-      ];
+  const deviceBreakdown = Object.entries(deviceCounts)
+    .filter(([, value]) => value > 0)
+    .map(([name, value]) => ({ name, value }));
 
-  const referrerBreakdown = hasTrackedEvents
-    ? Object.entries(referrerCounts)
-        .map(([name, visits]) => ({ name, visits }))
-        .sort((a, b) => b.visits - a.visits)
-    : [
-        { name: 'Google Search', visits: Math.round(totalViews * 0.48) },
-        { name: 'Direct', visits: Math.round(totalViews * 0.27) },
-        { name: 'Social Media', visits: Math.round(totalViews * 0.16) },
-        { name: 'Internal', visits: Math.round(totalViews * 0.09) }
-      ];
+  const referrerBreakdown = Object.entries(referrerCounts)
+    .map(([name, visits]) => ({ name, visits }))
+    .sort((a, b) => b.visits - a.visits);
 
-  // Tren kunjungan 7 hari terakhir
+  // Tren kunjungan 7 hari terakhir - hanya dari event nyata (angka 0 jika tidak ada)
   const dailyTrend = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date();
@@ -169,8 +158,8 @@ export const getBlogAnalyticsSummary = async (posts = []) => {
     const dayEvents = events.filter(e => String(e.createdAt || '').startsWith(dateKey));
     dailyTrend.push({
       date: label,
-      views: dayEvents.length > 0 ? dayEvents.length : Math.max(12, Math.round((totalViews / 30) * (0.7 + ((6 - i) * 0.08)))),
-      interactions: dayEvents.length > 0 ? Math.max(1, Math.round(dayEvents.length * 0.25)) : Math.max(3, Math.round((totalLikes + totalShares) / 30))
+      views: dayEvents.length,
+      interactions: dayEvents.filter(e => (Number(e.readDurationSec) || 0) > 0).length
     });
   }
 
@@ -191,7 +180,7 @@ export const getBlogAnalyticsSummary = async (posts = []) => {
         : 0
     }));
 
-  const avgReadSeconds = durationCount > 0 ? Math.round(durationSum / durationCount) : 215;
+  const avgReadSeconds = durationCount > 0 ? Math.round(durationSum / durationCount) : 0;
 
   return {
     totalViews,
@@ -199,7 +188,7 @@ export const getBlogAnalyticsSummary = async (posts = []) => {
     totalShares,
     engagementRate,
     trackedEventsCount: events.length,
-    uniqueVisitorsCount: hasTrackedEvents ? uniqueVisitors.size : Math.max(1, Math.round(totalViews * 0.64)),
+    uniqueVisitorsCount: uniqueVisitors.size,
     avgReadSeconds,
     hasTrackedEvents,
     deviceBreakdown,

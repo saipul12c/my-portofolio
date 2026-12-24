@@ -4,6 +4,32 @@ Semua perubahan penting pada project My Portfolio Website akan didokumentasikan 
 
 **Latest Release:** v1.20.0 (2026-11-15)
 
+## [Unreleased]
+
+Perbaikan SaipulAI lintas UI, API, persistensi, dokumentasi, dan CI (sebagian dikerjakan sebagai satu rangkaian rilis):
+
+### ✨ UI Chat (HelpButton)
+- Stop generation, edit & resend pesan, multiline input (Shift+Enter), emoji picker, citations/sumber jawaban, dan perbaikan umpan balik (feedback) di permukaan chat.
+- Opsi konfigurasi lama yang tidak terpakai dihapus dari `DEFAULT_SETTINGS`; opsi yang terpakai tetap dipertahankan.
+
+### 🔌 API & SDK
+- API `/api/saipul`: dukungan `sessionId`, pilihan `model`/`language`, endpoint feedback & stats, serta `requestId` pada respons.
+- OpenAPI di `public/openapi.json`, SDK browser `public/saipul-sdk.js` (widget/stream dan definisi tipe `.d.ts`), dan pembaruan CLI `saipul`.
+- Publikasi paket SDK ke npm **belum dilakukan** — SDK saat ini didistribusikan sebagai file `public/saipul-sdk.js`.
+
+### 🗄️ Persistensi & Admin
+- Migrasi Supabase baru `database_supa/supabase-saipulai.sql` (tabel laporan chat, feedback, analytics opt-in, sesi chat, dokumen KB; RLS aktif) — **perlu dijalankan manual di Supabase SQL Editor**; belum diterapkan otomatis ke project mana pun.
+- Service sinkronisasi klien `src/services/saipulSyncService.js`: laporan/feedback dikirim ke Supabase bila terkonfigurasi, bila tidak/gagal diantrekan ke `localStorage` (`saipul_remote_queue`, maks. 100) dan direplay via `flushQueue()`; analytics bersifat opt-in dan droppable. ReportModal kini memakai service ini dan menyimpan `remoteStatus` pada catatan lokal — teks sukses modal diperbaiki agar tidak menjanjikan peninjauan tim bila sinkronisasi server mati.
+- Halaman `/status` (SystemStatus): kartu SaipulAI kini melakukan ping langsung ke `/api/saipul` (latensi, versi, waktu periksa, tombol "Periksa ulang") dan menampilkan ringkasan analytics lokal browser bila ada.
+
+### 📚 Kejujuran Dokumentasi
+- `AI-base.json`: klaim "fallback API Gemini" dan "database relasional Supabase" untuk menjawab chat diganti deskripsi mesin lokal yang sebenarnya (KB JSON lokal + runtime in-memory, tanpa panggilan LLM eksternal).
+- `docsSections.json` & `AIDoc/data.json`: "server Express" → "server HTTP Node.js mandiri tanpa framework"; rujukan SDK dipastikan `public/saipul-sdk.js`; klaim angka performa/akurasi yang belum terverifikasi (bundle, latensi, akurasi deteksi bahasa/PII) dilunakkan menjadi "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md"; klaim eliminasi dummy absolut dilunakkan sesuai poin UI di atas.
+
+### 🧪 CI & Test
+- Workflow GitHub Actions baru `.github/workflows/test.yml` (push + pull_request, Node 20, `npm ci`, `npm test`, `npm run build`).
+- `npm test` ditambah `testLiveAiRoom.js`, `testRealWorldHumanAI.js`, dan `testSaipulAllFeatures.js` (baru). Benchmark tetap terpisah di `npm run test:benchmark`.
+
 ## 📑 Daftar Isi
 - [Dalam Proses Penyempurnaan](#dalam-proses-penyempurnaan)
 - [v2.0.0](#v200---coming-soon)

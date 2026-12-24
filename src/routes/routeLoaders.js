@@ -59,6 +59,7 @@ const ROUTE_LOADERS = [
   ['/help/chatbot/settings', () => import('../pages/help/ChatbotSettingsRoute')],
   ['/live-discussion', () => import('../pages/live/Live')],
   ['/live-discussion/login', () => import('../pages/live/auth/Login')],
+  ['/live-discussion/reset-password', () => import('../pages/live/auth/ResetPassword')],
   ['/live-discussion/daftar', () => import('../pages/live/auth/Daftar')],
   ['/live-discussion/dashboard', () => import('../pages/live/dash/dashboard')],
 ];

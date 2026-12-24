@@ -8,12 +8,6 @@
 import { generateEmbedding, semanticSearch, EMBEDDING_DIM } from './semanticEmbeddings.js';
 import { classifyNeuralIntent, NEURAL_CLASSES } from './microNeuralNet.js';
 import {
-  initLargeScaleTransformer,
-  isLargeScaleTransformerReady,
-  largeScaleSemanticSearch,
-  computeLargeScaleEmbedding
-} from './largeScaleTransformer.js';
-import {
   TECHNICAL_KNOWLEDGE,
   PERSONA_KNOWLEDGE,
   COMPLEX_KNOWLEDGE,
@@ -317,36 +311,7 @@ export function formatNeuralAnswer(neuralResult) {
  */
 export function warmUpNeuralIndex(knowledgeBase = {}) {
   const run = () => {
-    let entities = null;
-    try { entities = indexKnowledgeBaseEmbeddings(knowledgeBase); } catch { /* jalur native tetap lazy */ }
-    // Setelah indeks native siap, panaskan embedding transformer 384-D per entitas
-    // secara bertahap saat idle — membuat jalur async dapat melayani dari cache
-    // tanpa komputasi per-query yang berat.
-    if (entities && typeof window !== 'undefined') {
-      ensureLargeScaleTransformerLoaded()
-        .then((ready) => {
-          if (!ready) return;
-          let idx = 0;
-          const step = () => {
-            const end = Math.min(idx + 8, entities.length);
-            const pending = [];
-            for (; idx < end; idx++) {
-              const entity = entities[idx];
-              if (entity && !entity.largeEmbedding) {
-                pending.push(computeLargeScaleEmbedding(entity.text).then(vec => { if (vec) entity.largeEmbedding = vec; }).catch(() => {}));
-              }
-            }
-            Promise.allSettled(pending).then(() => {
-              if (idx < entities.length) {
-                if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(step, { timeout: 4000 });
-                else setTimeout(step, 50);
-              }
-            });
-          };
-          step();
-        })
-        .catch(() => { /* transformer opsional */ });
-    }
+    try { indexKnowledgeBaseEmbeddings(knowledgeBase); } catch { /* jalur native tetap lazy */ }
   };
   if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
     window.requestIdleCallback(run, { timeout: 4000 });
@@ -388,70 +353,5 @@ export function processDeepNeuralQuery(query = '', knowledgeBase = {}) {
     isHighConfidenceSemantic: bestSemanticMatch && bestSemanticMatch.score > 0.40,
     engine: 'native_self_attention_256d',
     embeddingDimensions: EMBEDDING_DIM
-  };
-}
-
-// ===== Jalur 1 (opsional, async): Large-Scale Transformer 384-D =====
-// Engine sinkron di atas TIDAK diubah. Jalur ini hanya aktif bila model
-// Transformers.js berhasil dimuat di latar belakang; bila tidak, hasil
-// identik dengan processDeepNeuralQuery (fallback native 256-D).
-
-let transformerInitPromise = null;
-
-/**
- * Mulai memuat model transformer sekali saja (non-blocking, aman dipanggil
- * berkali-kali). Kegagalan dimuat (Node tanpa paket, offline) ditelan diam-diam
- * dan pipeline tetap memakai engine native.
- */
-export function ensureLargeScaleTransformerLoaded(onProgress = null) {
-  if (isLargeScaleTransformerReady()) return Promise.resolve(true);
-  if (!transformerInitPromise) {
-    transformerInitPromise = initLargeScaleTransformer(onProgress)
-      .then((ready) => {
-        if (!ready) transformerInitPromise = null;
-        return ready;
-      })
-      .catch(() => {
-        transformerInitPromise = null;
-        return false;
-      });
-  }
-  return transformerInitPromise;
-}
-
-/**
- * Varian async dari processDeepNeuralQuery: bila transformer siap, pencarian
- * semantik memakai embedding 384-D (MiniLM) atas entitas yang sama persis
- * dengan jalur native (tanpa indeks/duplikasi baru); selain itu fallback.
- */
-export async function processDeepNeuralQueryWithTransformer(query = '', knowledgeBase = {}) {
-  const nativeResult = processDeepNeuralQuery(query, knowledgeBase);
-  if (!query || typeof query !== 'string' || !isLargeScaleTransformerReady()) {
-    return nativeResult;
-  }
-
-  const indexedEntities = indexKnowledgeBaseEmbeddings(knowledgeBase);
-  const docs = indexedEntities.map((entity) => ({
-    text: entity.text,
-    entity
-  }));
-  const largeResults = await largeScaleSemanticSearch(query, docs, 3);
-  if (!largeResults || largeResults.length === 0 || largeResults[0].score < 0.35) {
-    return nativeResult;
-  }
-
-  const top = largeResults[0];
-  return {
-    ...nativeResult,
-    bestMatch: {
-      item: top.item.entity || top.item,
-      score: top.score,
-      text: top.text,
-      sourceType: 'large_scale_transformer'
-    },
-    topSemanticCandidates: largeResults,
-    isHighConfidenceSemantic: top.score > 0.40,
-    engine: 'large_scale_transformer_384d',
-    embeddingDimensions: 384
   };
 }

@@ -21,6 +21,7 @@ import {
   computeEffectiveScheduleState,
 } from '../config/maintenanceRoutes';
 import { setMaintenanceStatusData } from '../utils/ai/kbRuntimeState';
+import { tryConsumeBypassTokenServer, recordAnalyticsEvent } from '../services/maintenanceEnterpriseService';
 
 export function MaintenanceProvider({ children }) {
   const initialCache = useRef(readCachedMaintenanceState());
@@ -106,11 +107,23 @@ export function MaintenanceProvider({ children }) {
         if (!active) return;
 
         if (res.valid) {
-          sessionStorage.setItem(BYPASS_SESSION_KEY, candidate);
-          setBypassTokenInfo(res.tokenEntry);
-          if (urlToken && res.tokenEntry?.id) {
+          // Token berkuota: konsumsi satu penggunaan di server SEBELUM akses
+          // diberikan (sekali per presentasi URL). Konsumsi server sudah
+          // mencatatkan pemakaian, jadi recordBypassTokenUsage dilewati
+          // pada jalur ini agar tidak terhitung ganda.
+          if (urlToken && res.tokenEntry?.maxUses) {
+            const consume = await tryConsumeBypassTokenServer(res.tokenEntry.id, res.tokenEntry.maxUses);
+            if (!active) return;
+            if (!consume.allowed) {
+              sessionStorage.removeItem(BYPASS_SESSION_KEY);
+              setBypassTokenInfo(null);
+              return;
+            }
+          } else if (urlToken && res.tokenEntry?.id) {
             recordBypassTokenUsage(res.tokenEntry.id);
           }
+          sessionStorage.setItem(BYPASS_SESSION_KEY, candidate);
+          setBypassTokenInfo(res.tokenEntry);
           if (urlToken) {
             params.delete('bypass');
             params.delete('preview_token');
@@ -134,6 +147,15 @@ export function MaintenanceProvider({ children }) {
       active = false;
     };
   }, [config, location.pathname]);
+
+  // Catat kunjungan halaman ke analitik server (sekali per pathname per sesi).
+  const lastAnalyticsViewRef = useRef('');
+  useEffect(() => {
+    const path = location.pathname || '/';
+    if (lastAnalyticsViewRef.current === path) return;
+    lastAnalyticsViewRef.current = path;
+    recordAnalyticsEvent(path, 'view');
+  }, [location.pathname]);
 
   const clearBypassToken = useCallback(() => {
     try {

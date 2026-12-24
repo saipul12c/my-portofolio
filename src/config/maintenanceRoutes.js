@@ -755,7 +755,33 @@ export function isBypassMaintenancePath(pathname = '/', config = null) {
   return isStaticBypassPath(pathname) || isDynamicBypassPath(pathname, config);
 }
 
-export function detectScheduleWindowConflicts(windows = []) {
+/**
+ * Daftar occurrence (mulai–selesai) sebuah window dalam rentang horizon tertentu.
+ * Window sekali-jalan mengembalikan satu occurrence; window berulang diiterasi
+ * memakai resolveWindowOccurrence sampai horizon habis / maxCount tercapai.
+ */
+export function getWindowOccurrences(
+  win,
+  fromMs = Date.now(),
+  horizonMs = 90 * 24 * 60 * 60 * 1000,
+  maxCount = 60
+) {
+  if (!win) return [];
+  const occurrences = [];
+  const horizonEnd = fromMs + horizonMs;
+  let cursor = fromMs;
+  while (occurrences.length < maxCount) {
+    const occ = resolveWindowOccurrence(win, cursor);
+    if (!occ || occ.startMs > horizonEnd) break;
+    if (occurrences.some((o) => o.startMs === occ.startMs)) break;
+    occurrences.push(occ);
+    if ((win.recurrence || 'none') === 'none') break;
+    cursor = occ.endMs;
+  }
+  return occurrences;
+}
+
+export function detectScheduleWindowConflicts(windows = [], nowMs = Date.now()) {
   const list = Array.isArray(windows) ? windows : [];
   const activeOnes = list.filter(
     (w) => w && w.status !== 'cancelled' && w.status !== 'completed'
@@ -765,33 +791,31 @@ export function detectScheduleWindowConflicts(windows = []) {
 
   for (let i = 0; i < activeOnes.length; i += 1) {
     const a = activeOnes[i];
-    const aStart = parseTimestampMs(a.startAt);
-    const aEnd = parseTimestampMs(a.endAt);
-    if (aStart === null || aEnd === null || aEnd <= aStart) continue;
+    const aOccs = getWindowOccurrences(a, nowMs);
+    if (aOccs.length === 0) continue;
 
     for (let j = i + 1; j < activeOnes.length; j += 1) {
       const b = activeOnes[j];
-      const bStart = parseTimestampMs(b.startAt);
-      const bEnd = parseTimestampMs(b.endAt);
-      if (bStart === null || bEnd === null || bEnd <= bStart) continue;
-
-      if (aStart < bEnd && bStart < aEnd) {
-        let overlapKeys = [];
-        if (a.scope === 'global' || b.scope === 'global') {
-          overlapKeys = ['global'];
-        } else {
-          const setB = new Set(Array.isArray(b.pageKeys) ? b.pageKeys : []);
-          overlapKeys = (Array.isArray(a.pageKeys) ? a.pageKeys : []).filter((k) => setB.has(k));
-        }
-
-        if (overlapKeys.length > 0) {
-          pairs.push({ aId: a.id, bId: b.id, overlapKeys });
-          if (!conflictsByWindowId[a.id]) conflictsByWindowId[a.id] = [];
-          if (!conflictsByWindowId[b.id]) conflictsByWindowId[b.id] = [];
-          conflictsByWindowId[a.id].push({ withId: b.id, withTitle: b.title, overlapKeys });
-          conflictsByWindowId[b.id].push({ withId: a.id, withTitle: a.title, overlapKeys });
-        }
+      let overlapKeys = [];
+      if (a.scope === 'global' || b.scope === 'global') {
+        overlapKeys = ['global'];
+      } else {
+        const setB = new Set(Array.isArray(b.pageKeys) ? b.pageKeys : []);
+        overlapKeys = (Array.isArray(a.pageKeys) ? a.pageKeys : []).filter((k) => setB.has(k));
       }
+      if (overlapKeys.length === 0) continue;
+
+      const bOccs = getWindowOccurrences(b, nowMs);
+      const hasOverlap = aOccs.some((ao) =>
+        bOccs.some((bo) => ao.startMs < bo.endMs && bo.startMs < ao.endMs)
+      );
+      if (!hasOverlap) continue;
+
+      pairs.push({ aId: a.id, bId: b.id, overlapKeys });
+      if (!conflictsByWindowId[a.id]) conflictsByWindowId[a.id] = [];
+      if (!conflictsByWindowId[b.id]) conflictsByWindowId[b.id] = [];
+      conflictsByWindowId[a.id].push({ withId: b.id, withTitle: b.title, overlapKeys });
+      conflictsByWindowId[b.id].push({ withId: a.id, withTitle: a.title, overlapKeys });
     }
   }
 
@@ -819,9 +843,9 @@ function parseTimestampMs(val) {
   return Number.isNaN(t) ? null : t;
 }
 
-function resolveWindowOccurrence(win, nowMs) {
-  const wStart = parseTimestampMs(win.startAt);
-  const wEnd = parseTimestampMs(win.endAt);
+export function resolveWindowOccurrence(win, nowMs) {
+  const wStart = parseTimestampMs(win?.startAt);
+  const wEnd = parseTimestampMs(win?.endAt);
   if (wStart === null || wEnd === null || wEnd <= wStart) return null;
 
   const recurrence = win.recurrence || 'none';
@@ -853,8 +877,19 @@ function resolveWindowOccurrence(win, nowMs) {
     if (monthDiff < 0) monthDiff = 0;
 
     for (let offset = Math.max(0, monthDiff - 1); offset <= monthDiff + 2; offset += 1) {
-      const candidate = new Date(base.getTime());
-      candidate.setMonth(base.getMonth() + offset);
+      const targetMonth = base.getMonth() + offset;
+      // Jumlah hari pada bulan target (new Date(y, m + 1, 0) = hari terakhir bulan m).
+      const lastDayOfMonth = new Date(base.getFullYear(), targetMonth + 1, 0).getDate();
+      const day = Math.min(base.getDate(), lastDayOfMonth);
+      const candidate = new Date(
+        base.getFullYear(),
+        targetMonth,
+        day,
+        base.getHours(),
+        base.getMinutes(),
+        base.getSeconds(),
+        base.getMilliseconds()
+      );
       const occStart = candidate.getTime();
       const occEnd = occStart + durationMs;
       if (nowMs < occEnd) {

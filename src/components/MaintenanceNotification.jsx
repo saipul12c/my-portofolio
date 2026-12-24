@@ -15,6 +15,8 @@ import {
   CalendarClock,
   Activity,
   Bot,
+  ExternalLink,
+  ArrowRight,
 } from 'lucide-react';
 import { useMaintenanceCheck } from '../hooks/useMaintenanceCheck';
 import { useMaintenance } from '../context/useMaintenance';
@@ -40,12 +42,13 @@ export default function MaintenanceNotification() {
     helpButtonMaintenance,
     chatbotDisabled,
     upcomingWindow,
-    announcement,
+    visibleAnnouncements,
     shouldShowNotification,
-    shouldShowAnnouncement,
+    shouldShowUpcomingWindow,
     recoveredInfo,
     dismissNotice,
     dismissAnnouncement,
+    dismissUpcomingWindow,
     dismissRecovered,
     checkMaintenanceNow,
   } = useMaintenanceCheck();
@@ -84,6 +87,39 @@ export default function MaintenanceNotification() {
     info: 'bg-cyan-950/95 border-cyan-500/40 text-cyan-100',
     warning: 'bg-amber-950/95 border-amber-500/40 text-amber-100',
     success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100',
+    danger: 'bg-rose-950/95 border-rose-500/50 text-rose-100',
+  };
+
+  const renderAnnouncementCta = (ann) => {
+    const label = String(ann.displayCtaLabel || ann.ctaLabel || '').trim();
+    const url = String(ann.ctaUrl || '').trim();
+    if (!label || !url) return null;
+    const isInternal = url.startsWith('/');
+    if (isInternal) {
+      return (
+        <Link
+          to={url}
+          className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-semibold transition-colors"
+        >
+          <span>{label}</span>
+          <ArrowRight className="w-3 h-3" />
+        </Link>
+      );
+    }
+    if (/^https?:\/\//i.test(url)) {
+      return (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 mt-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-semibold transition-colors"
+        >
+          <span>{label}</span>
+          <ExternalLink className="w-3 h-3" />
+        </a>
+      );
+    }
+    return null;
   };
 
   return (
@@ -134,9 +170,64 @@ export default function MaintenanceNotification() {
         )}
       </AnimatePresence>
 
-      {/* Pengumuman Pra-Maintenance / Banner Global */}
+      {/* Pengumuman Banner Global / Per-Rute (Multi-Pengumuman) */}
       <AnimatePresence>
-        {shouldShowAnnouncement && (
+        {visibleAnnouncements.map((ann) => {
+          const timeValue = ann.targetTime || ann.endAt;
+          const isTargetLabel = Boolean(ann.targetTime);
+          return (
+            <motion.aside
+              key={ann.id}
+              role={ann.type === 'danger' ? 'alert' : 'status'}
+              aria-live={ann.type === 'danger' ? 'assertive' : 'polite'}
+              initial={{ opacity: 0, y: -14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -10, scale: 0.96 }}
+              transition={{ duration: 0.25 }}
+              className={`pointer-events-auto relative rounded-2xl border p-3.5 shadow-xl backdrop-blur-xl ${
+                annTypeStyles[ann.type] || annTypeStyles.info
+              }`}
+            >
+              <div className={`flex items-start gap-3 ${ann.dismissible !== false ? 'pr-6' : ''}`}>
+                <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                  <Megaphone className="w-4 h-4" />
+                </div>
+                <div className="flex-1 text-xs space-y-1">
+                  {ann.displayTitle && <p className="font-bold leading-snug">{ann.displayTitle}</p>}
+                  {ann.displayMessage && (
+                    <p className="opacity-90 leading-relaxed">{ann.displayMessage}</p>
+                  )}
+                  {timeValue && (
+                    <p className="text-[11px] font-mono opacity-80 flex items-center gap-1 pt-0.5">
+                      <Clock className="w-3 h-3" />
+                      <span>
+                        {isTargetLabel
+                          ? `Target: ${formatTargetTime(timeValue)}`
+                          : `Berakhir: ${formatTargetTime(timeValue)}`}
+                      </span>
+                    </p>
+                  )}
+                  {renderAnnouncementCta(ann)}
+                </div>
+              </div>
+              {ann.dismissible !== false && (
+                <button
+                  type="button"
+                  onClick={() => dismissAnnouncement(ann.id)}
+                  aria-label="Tutup pengumuman"
+                  className="absolute top-3 right-3 opacity-70 hover:opacity-100 p-1 rounded-lg cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </motion.aside>
+          );
+        })}
+      </AnimatePresence>
+
+      {/* Pemberitahuan Jadwal Maintenance Mendatang (Terpisah agar tidak tertimpa pengumuman) */}
+      <AnimatePresence>
+        {shouldShowUpcomingWindow && upcomingWindow && (
           <motion.aside
             role="status"
             aria-live="polite"
@@ -144,45 +235,32 @@ export default function MaintenanceNotification() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
             transition={{ duration: 0.25 }}
-            className={`pointer-events-auto relative rounded-2xl border p-3.5 shadow-xl backdrop-blur-xl ${
-              announcement
-                ? annTypeStyles[announcement.type] || annTypeStyles.info
-                : 'bg-indigo-950/95 border-indigo-400/40 text-indigo-100'
-            }`}
+            className="pointer-events-auto relative rounded-2xl border p-3.5 shadow-xl backdrop-blur-xl bg-indigo-950/95 border-indigo-400/40 text-indigo-100"
           >
             <div className="flex items-start gap-3 pr-6">
               <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
-                {upcomingWindow && !announcement ? (
-                  <CalendarClock className="w-4 h-4 text-indigo-300" />
-                ) : (
-                  <Megaphone className="w-4 h-4 text-cyan-300" />
-                )}
+                <CalendarClock className="w-4 h-4 text-indigo-300" />
               </div>
               <div className="flex-1 text-xs space-y-1">
                 <p className="font-bold leading-snug">
-                  {announcement?.title ||
-                    `Jadwal Maintenance: ${upcomingWindow?.title || 'Pemeliharaan Sistem'}`}
+                  Jadwal Maintenance: {upcomingWindow.title || 'Pemeliharaan Sistem'}
                 </p>
                 <p className="opacity-90 leading-relaxed">
-                  {announcement?.message ||
-                    `Pemeliharaan terjadwal akan dimulai pada ${formatTargetTime(upcomingWindow?.startAt) || 'sebentar lagi'}.`}
+                  Pemeliharaan terjadwal akan dimulai pada{' '}
+                  {formatTargetTime(upcomingWindow.startAt) || 'sebentar lagi'}.
                 </p>
-                {(announcement?.targetTime || upcomingWindow?.startAt) && (
+                {upcomingWindow.startAt && (
                   <p className="text-[11px] font-mono opacity-80 flex items-center gap-1 pt-0.5">
                     <Clock className="w-3 h-3" />
-                    <span>
-                      {announcement?.targetTime
-                        ? `Target: ${formatTargetTime(announcement.targetTime)}`
-                        : `Mulai: ${formatTargetTime(upcomingWindow?.startAt)}`}
-                    </span>
+                    <span>Mulai: {formatTargetTime(upcomingWindow.startAt)}</span>
                   </p>
                 )}
               </div>
             </div>
             <button
               type="button"
-              onClick={dismissAnnouncement}
-              aria-label="Tutup pengumuman"
+              onClick={dismissUpcomingWindow}
+              aria-label="Tutup pemberitahuan jadwal"
               className="absolute top-3 right-3 opacity-70 hover:opacity-100 p-1 rounded-lg cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />

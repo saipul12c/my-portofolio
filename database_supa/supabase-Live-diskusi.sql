@@ -369,6 +369,12 @@ CREATE POLICY "Post tags"
   TO authenticated
   WITH CHECK (user_id = (select auth.uid()));
 
+DROP POLICY IF EXISTS "Delete own tags" ON public.tags;
+CREATE POLICY "Delete own tags"
+  ON public.tags FOR DELETE
+  TO authenticated
+  USING (user_id = (select auth.uid()));
+
 -- Reactions Policies
 DROP POLICY IF EXISTS "View reactions" ON public.reactions;
 CREATE POLICY "View reactions" ON public.reactions FOR SELECT USING (true);
@@ -546,8 +552,20 @@ BEGIN
         RETURN new;
     END IF;
 
+    -- Izinkan balasan bot resmi Saipul AI yang dipicu khusus melalui RPC SECURITY DEFINER
+    IF current_setting('app.saipul_ai_reply', true) = 'true'
+       AND new.user_id IS NULL
+       AND new.username = 'Saipul AI' THEN
+        IF new.content ~* public.get_profanity_pattern() THEN
+            RAISE EXCEPTION 'Pesan balasan mengandung kata-kata yang tidak diperbolehkan.';
+        END IF;
+        new.role := 'SUPER_ADMIN';
+        new.timestamp := EXTRACT(EPOCH FROM now()) * 1000;
+        RETURN new;
+    END IF;
+
     -- Profanity Filter (Dual-Layer Server-Side Defense)
-    IF new.content ~* '\y(anjing|babi|monyet|bangsat|memek|kontol|jembut|asu|perek|lonte|bajingan|pelacur|pukimak|tolol|goblok|fuck|shit|asshole|bitch|cunt|dick|pussy|bastard)\y' THEN
+    IF new.content ~* public.get_profanity_pattern() THEN
         RAISE EXCEPTION 'Pesan Anda mengandung kata-kata yang tidak diperbolehkan. Mohon jaga kesopanan.';
     END IF;
 
@@ -652,8 +670,14 @@ BEGIN
         RAISE EXCEPTION 'Muted: Anda sedang di-mute dan tidak dapat mengubah pesan.';
     END IF;
 
+    -- Pin dibatasi untuk staff; aturan satu pin per channel ditegakkan RPC toggle_pin_message.
+    IF new.is_pinned IS DISTINCT FROM old.is_pinned
+       AND public.get_role_level(caller_role) < 5 THEN
+        RAISE EXCEPTION 'Hanya Moderator ke atas yang dapat menyematkan pesan.';
+    END IF;
+
     IF new.content IS DISTINCT FROM old.content THEN
-        IF new.content ~* '\y(anjing|babi|monyet|bangsat|memek|kontol|jembut|asu|perek|lonte|bajingan|pelacur|pukimak|tolol|goblok|fuck|shit|asshole|bitch|cunt|dick|pussy|bastard)\y' THEN
+        IF new.content ~* public.get_profanity_pattern() THEN
             RAISE EXCEPTION 'Pesan Anda mengandung kata-kata yang tidak diperbolehkan. Mohon jaga kesopanan.';
         END IF;
         new.is_edited := true;
@@ -1079,6 +1103,50 @@ BEGIN
 END;
 $$;
 
+-- L. RPC Aman untuk Toggle Pin Pesan (khusus Staff; satu pin aktif per channel)
+CREATE OR REPLACE FUNCTION public.toggle_pin_message(p_message_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    caller_role TEXT;
+    msg_channel TEXT;
+    next_state BOOLEAN;
+BEGIN
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Autentikasi diperlukan.';
+    END IF;
+
+    SELECT role INTO caller_role FROM public.users WHERE id = auth.uid();
+    IF public.get_role_level(caller_role) < 5 THEN
+        RAISE EXCEPTION 'Hanya Moderator ke atas yang dapat menyematkan pesan.';
+    END IF;
+
+    SELECT channel, NOT COALESCE(is_pinned, false)
+    INTO msg_channel, next_state
+    FROM public.messages
+    WHERE id = p_message_id;
+
+    IF msg_channel IS NULL THEN
+        RAISE EXCEPTION 'Pesan tidak ditemukan.';
+    END IF;
+
+    -- Maksimal satu pesan tersemat per channel: lepas pin lain di channel yang sama.
+    IF next_state THEN
+        UPDATE public.messages SET is_pinned = false
+        WHERE channel IS NOT DISTINCT FROM msg_channel AND is_pinned = true;
+    END IF;
+
+    UPDATE public.messages
+    SET is_pinned = next_state
+    WHERE id = p_message_id;
+
+    RETURN next_state;
+END;
+$$;
+
 -- ==============================================================================
 -- 8. View Profiles (Dengan security_invoker = true agar mengikuti RLS tabel dasar)
 -- ==============================================================================
@@ -1343,55 +1411,8 @@ ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS poll_data JSONB DEFAULT NUL
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON public.messages(channel);
 CREATE INDEX IF NOT EXISTS idx_messages_is_best_answer ON public.messages(is_best_answer) WHERE is_best_answer = true;
 
-CREATE TABLE IF NOT EXISTS public.polls (
-    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    creator_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
-    creator_name TEXT NOT NULL,
-    channel TEXT DEFAULT 'umum' NOT NULL,
-    question TEXT NOT NULL,
-    options JSONB NOT NULL,
-    is_closed BOOLEAN DEFAULT false NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS public.poll_votes (
-    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
-    poll_id UUID REFERENCES public.polls(id) ON DELETE CASCADE,
-    user_id UUID REFERENCES public.users(id) ON DELETE CASCADE,
-    option_id TEXT NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
-    UNIQUE(poll_id, user_id)
-);
-
-ALTER TABLE public.polls ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.poll_votes ENABLE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS "Public can view polls" ON public.polls;
-CREATE POLICY "Public can view polls" ON public.polls FOR SELECT USING (true);
-
-DROP POLICY IF EXISTS "Authenticated can insert polls" ON public.polls;
-CREATE POLICY "Authenticated can insert polls"
-  ON public.polls FOR INSERT
-  TO authenticated
-  WITH CHECK ((select auth.uid()) = COALESCE(creator_id, (select auth.uid())));
-
-DROP POLICY IF EXISTS "Public can view poll votes" ON public.poll_votes;
-CREATE POLICY "Public can view poll votes" ON public.poll_votes FOR SELECT USING (true);
-
-DROP POLICY IF EXISTS "Users can vote once" ON public.poll_votes;
-CREATE POLICY "Users can vote once"
-  ON public.poll_votes FOR INSERT
-  TO authenticated
-  WITH CHECK ((select auth.uid()) = user_id);
-
-DO $$ 
-BEGIN
-  BEGIN
-    ALTER PUBLICATION supabase_realtime ADD TABLE public.polls;
-    ALTER PUBLICATION supabase_realtime ADD TABLE public.poll_votes;
-  EXCEPTION WHEN duplicate_object THEN NULL;
-  END;
-END $$;
+-- Catatan: polling di frontend memakai JSONB poll_data pada public.messages
+-- (RPC vote_message_poll), bukan tabel terpisah — jadi tidak ada tabel polls.
 
 -- ==============================================================================
 -- 14. EXPLICIT PERMISSIONS & GRANTS (Di akhir skrip agar semua tabel & RPC tercakup)
@@ -1443,15 +1464,6 @@ GRANT SELECT ON public.system_config TO authenticated, anon;
 GRANT INSERT, UPDATE, DELETE ON public.system_config TO authenticated;
 GRANT ALL ON public.system_config TO service_role;
 
--- Polls & Poll Votes (Wajib pasca-30 Okt 2026)
-GRANT SELECT ON public.polls TO authenticated, anon;
-GRANT INSERT, UPDATE ON public.polls TO authenticated;
-GRANT ALL ON public.polls TO service_role;
-
-GRANT SELECT ON public.poll_votes TO authenticated, anon;
-GRANT INSERT, DELETE ON public.poll_votes TO authenticated;
-GRANT ALL ON public.poll_votes TO service_role;
-
 -- RPC Functions
 GRANT EXECUTE ON FUNCTION public.get_role_level(TEXT) TO authenticated, anon;
 GRANT EXECUTE ON FUNCTION public.is_staff(UUID) TO authenticated, anon;
@@ -1461,8 +1473,903 @@ GRANT EXECUTE ON FUNCTION public.get_public_profiles() TO authenticated, anon;
 GRANT EXECUTE ON FUNCTION public.get_dashboard_stats() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.reset_monthly_message_counts() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.archive_old_messages(INTEGER) TO authenticated;
+-- RPC: Kirim balasan resmi Saipul AI tanpa menimpa identitas user, cooldown, atau kuota harian.
+-- Hardening: hanya untuk pesan milik pemanggil yang masih baru, satu balasan per pesan,
+-- kanal & reply_to diturunkan dari server, dan correlation id dibuat server.
+DROP FUNCTION IF EXISTS public.send_ai_reply(TEXT, TEXT, JSONB, TEXT);
+CREATE OR REPLACE FUNCTION public.send_ai_reply(
+    p_content TEXT,
+    p_channel TEXT DEFAULT 'umum',
+    p_reply_to JSONB DEFAULT NULL,
+    p_correlation_id TEXT DEFAULT NULL,
+    p_source TEXT DEFAULT NULL,
+    p_confidence NUMERIC DEFAULT NULL,
+    p_via TEXT DEFAULT NULL
+)
+RETURNS public.messages
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    user_role TEXT;
+    user_status TEXT;
+    user_mute_until TIMESTAMP WITH TIME ZONE;
+    is_maintenance BOOLEAN;
+    clean_content TEXT;
+    clean_channel TEXT;
+    clean_correlation TEXT;
+    reply_source_id UUID;
+    reply_source public.messages;
+    inserted_row public.messages;
+    clean_source TEXT;
+    clean_via TEXT;
+BEGIN
+    IF auth.uid() IS NULL THEN
+        RAISE EXCEPTION 'Autentikasi diperlukan untuk memanggil Saipul AI.';
+    END IF;
+
+    clean_content := trim(COALESCE(p_content, ''));
+    IF char_length(clean_content) = 0 THEN
+        RAISE EXCEPTION 'Isi balasan AI tidak boleh kosong.';
+    END IF;
+    IF char_length(clean_content) > 3000 THEN
+        RAISE EXCEPTION 'Isi balasan AI melebihi batas maksimum (3000 karakter).';
+    END IF;
+
+    IF clean_content ~* public.get_profanity_pattern() THEN
+        RAISE EXCEPTION 'Pesan balasan mengandung kata-kata yang tidak diperbolehkan.';
+    END IF;
+
+    clean_source := NULLIF(left(regexp_replace(COALESCE(p_source, ''), '[^a-zA-Z0-9_-]', '', 'g'), 40), '');
+    clean_via := CASE WHEN p_via IN ('sse', 'local', 'edge') THEN p_via ELSE NULL END;
+
+    SELECT role, status, mute_until
+    INTO user_role, user_status, user_mute_until
+    FROM public.users
+    WHERE id = auth.uid();
+
+    IF user_role IS NULL THEN
+        RAISE EXCEPTION 'Profil belum siap. Silakan coba lagi.';
+    END IF;
+
+    IF user_status = 'nonaktif' OR user_status = 'banned' THEN
+        RAISE EXCEPTION 'Akun Anda telah dinonaktifkan atau dibanned dari diskusi.';
+    END IF;
+
+    IF user_mute_until IS NOT NULL AND user_mute_until > now() THEN
+        RAISE EXCEPTION 'Muted: Anda sedang di-mute dan tidak dapat memanggil Saipul AI.';
+    END IF;
+
+    SELECT (value::BOOLEAN) INTO is_maintenance FROM public.system_config WHERE key = 'maintenance_mode';
+    IF is_maintenance = true AND user_role NOT IN ('SUPER_ADMIN', 'ADMIN') THEN
+        RAISE EXCEPTION 'Sistem sedang dalam pemeliharaan (Maintenance Mode).';
+    END IF;
+
+    -- Validasi konteks: balasan AI hanya untuk pesan milik pemanggil yang masih baru.
+    IF p_reply_to IS NULL
+       OR (p_reply_to->>'id') IS NULL
+       OR (p_reply_to->>'id') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+        RAISE EXCEPTION 'Konteks pesan yang dibalas tidak valid.';
+    END IF;
+
+    reply_source_id := (p_reply_to->>'id')::UUID;
+
+    -- Kunci baris sumber: panggilan konkuren untuk pesan yang sama terserialisasi
+    -- di sini, sehingga cek "sudah ada balasan" di bawah tidak bisa dilompati dua
+    -- panggilan yang membaca snapshot yang sama (cegah duplikat balasan AI).
+    SELECT * INTO reply_source FROM public.messages WHERE id = reply_source_id FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Pesan yang dibalas tidak ditemukan.';
+    END IF;
+
+    IF reply_source.user_id IS DISTINCT FROM auth.uid() THEN
+        RAISE EXCEPTION 'Anda hanya dapat meminta balasan AI untuk pesan Anda sendiri.';
+    END IF;
+
+    IF reply_source.created_at < now() - interval '10 minutes' THEN
+        RAISE EXCEPTION 'Pesan terlalu lama untuk dibalas AI. Silakan kirim pesan baru.';
+    END IF;
+
+    -- Satu balasan AI per pesan user; panggilan ulang (regenerate) memperbarui
+    -- balasan yang ada alih-alih membuat duplikat.
+    IF EXISTS (
+        SELECT 1 FROM public.messages
+        WHERE username = 'Saipul AI'
+          AND reply_to->>'id' = reply_source_id::text
+    ) THEN
+        PERFORM set_config('app.saipul_ai_reply', 'true', true);
+        UPDATE public.messages
+        SET content = clean_content,
+            ai_source = clean_source,
+            ai_confidence = p_confidence,
+            ai_via = clean_via
+        WHERE username = 'Saipul AI'
+          AND reply_to->>'id' = reply_source_id::text
+        RETURNING * INTO inserted_row;
+        PERFORM set_config('app.saipul_ai_reply', '', true);
+        RETURN inserted_row;
+    END IF;
+
+    -- Kanal & metadata reply diturunkan dari pesan asli, bukan dipercaya dari client.
+    clean_channel := COALESCE(reply_source.channel, 'umum');
+    -- Correlation id dibuat server dengan prefix id pemanggil agar tidak dapat
+    -- menimpa state pesan milik user lain di client (dedupe realtime by correlation_id).
+    clean_correlation := 'saipul-' || auth.uid()::text || '-' || gen_random_uuid()::text;
+
+    -- Set flag lokal transaksi agar trigger handle_message_security menjaga identitas bot
+    PERFORM set_config('app.saipul_ai_reply', 'true', true);
+
+    INSERT INTO public.messages (
+        user_id,
+        username,
+        content,
+        role,
+        channel,
+        reply_to,
+        correlation_id,
+        timestamp,
+        ai_source,
+        ai_confidence,
+        ai_via
+    ) VALUES (
+        NULL,
+        'Saipul AI',
+        clean_content,
+        'SUPER_ADMIN',
+        clean_channel,
+        jsonb_build_object(
+            'id', reply_source.id,
+            'username', reply_source.username,
+            'content', left(reply_source.content, 50) || CASE WHEN char_length(reply_source.content) > 50 THEN '...' ELSE '' END
+        ),
+        clean_correlation,
+        EXTRACT(EPOCH FROM now()) * 1000,
+        clean_source,
+        p_confidence,
+        clean_via
+    )
+    RETURNING * INTO inserted_row;
+
+    PERFORM set_config('app.saipul_ai_reply', '', true);
+
+    RETURN inserted_row;
+END;
+$$;
+
 GRANT EXECUTE ON FUNCTION public.vote_message_poll(UUID, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.toggle_best_answer(UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.toggle_pin_message(UUID) TO authenticated;
+-- Jangan biarkan anon/PUBLIC mengeksekusi RPC balasan bot.
+REVOKE ALL ON FUNCTION public.send_ai_reply(TEXT, TEXT, JSONB, TEXT, TEXT, NUMERIC, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.send_ai_reply(TEXT, TEXT, JSONB, TEXT, TEXT, NUMERIC, TEXT) TO authenticated;
+
+-- ==============================================================================
+-- 15. FITUR LANJUTAN: DM, READ RECEIPTS, EDIT HISTORY, CHANNEL DINAMIS, TAGS UNIQUE
+-- ==============================================================================
+-- Jadikan tag personal unik per pengguna (cegah duplikat dari client).
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'tags_user_tag_unique'
+  ) THEN
+    ALTER TABLE public.tags ADD CONSTRAINT tags_user_tag_unique UNIQUE (user_id, tag_name);
+  END IF;
+END $$;
+
+-- Seed daftar channel kustom kosong (frontend menyertakan channel bawaan).
+INSERT INTO public.system_config (key, value) VALUES ('live_channels', '[]'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+-- 15a. Pesan langsung (DM) antar pengguna
+CREATE TABLE IF NOT EXISTS public.live_direct_messages (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  sender_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  recipient_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  content TEXT NOT NULL CHECK (char_length(content) <= 3000),
+  media_url TEXT,
+  is_read BOOLEAN DEFAULT false NOT NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  CONSTRAINT dm_not_to_self CHECK (sender_id <> recipient_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dm_sender_recipient_created
+  ON public.live_direct_messages(sender_id, recipient_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_dm_recipient_sender_created
+  ON public.live_direct_messages(recipient_id, sender_id, created_at DESC);
+
+ALTER TABLE public.live_direct_messages ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can read own DMs" ON public.live_direct_messages;
+CREATE POLICY "Users can read own DMs"
+  ON public.live_direct_messages FOR SELECT
+  TO authenticated
+  USING (
+    (select auth.uid()) = sender_id
+    OR (select auth.uid()) = recipient_id
+    OR (select public.is_staff((select auth.uid())))
+  );
+
+DROP POLICY IF EXISTS "Users can send DMs" ON public.live_direct_messages;
+CREATE POLICY "Users can send DMs"
+  ON public.live_direct_messages FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    (select auth.uid()) = sender_id
+    AND EXISTS (SELECT 1 FROM public.users u WHERE u.id = recipient_id)
+  );
+
+DROP POLICY IF EXISTS "Recipient can mark DM read" ON public.live_direct_messages;
+CREATE POLICY "Recipient can mark DM read"
+  ON public.live_direct_messages FOR UPDATE
+  TO authenticated
+  USING ((select auth.uid()) = recipient_id)
+  WITH CHECK ((select auth.uid()) = recipient_id);
+
+DROP POLICY IF EXISTS "Sender can delete own DMs" ON public.live_direct_messages;
+CREATE POLICY "Sender can delete own DMs"
+  ON public.live_direct_messages FOR DELETE
+  TO authenticated
+  USING ((select auth.uid()) = sender_id OR (select public.is_staff((select auth.uid()))));
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.live_direct_messages TO authenticated;
+GRANT ALL ON public.live_direct_messages TO service_role;
+
+ALTER TABLE public.live_direct_messages REPLICA IDENTITY FULL;
+DO $$
+BEGIN
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.live_direct_messages;
+  EXCEPTION WHEN duplicate_object THEN NULL;
+  END;
+END $$;
+
+-- 15b. Read receipts untuk pesan channel (siapa sudah membaca pesan siapa)
+CREATE TABLE IF NOT EXISTS public.message_reads (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  message_id UUID NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  read_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  UNIQUE (message_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_message_reads_message_id
+  ON public.message_reads(message_id);
+
+ALTER TABLE public.message_reads ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Participants can read receipts" ON public.message_reads;
+CREATE POLICY "Participants can read receipts"
+  ON public.message_reads FOR SELECT
+  TO authenticated
+  USING (
+    (select auth.uid()) = user_id
+    OR EXISTS (
+      SELECT 1 FROM public.messages m
+      WHERE m.id = message_id AND m.user_id = (select auth.uid())
+    )
+    OR (select public.is_staff((select auth.uid())))
+  );
+
+DROP POLICY IF EXISTS "Users can record own reads" ON public.message_reads;
+CREATE POLICY "Users can record own reads"
+  ON public.message_reads FOR INSERT
+  TO authenticated
+  WITH CHECK ((select auth.uid()) = user_id);
+
+GRANT SELECT, INSERT ON public.message_reads TO authenticated;
+GRANT ALL ON public.message_reads TO service_role;
+
+ALTER TABLE public.message_reads REPLICA IDENTITY FULL;
+DO $$
+BEGIN
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.message_reads;
+  EXCEPTION WHEN duplicate_object THEN NULL;
+  END;
+END $$;
+
+-- 15c. Riwayat edit pesan (direkam trigger; hanya pemilik/staff yang bisa membaca)
+CREATE TABLE IF NOT EXISTS public.message_edit_history (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  message_id UUID NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
+  old_content TEXT NOT NULL,
+  edited_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_edit_history_message_created
+  ON public.message_edit_history(message_id, created_at DESC);
+
+ALTER TABLE public.message_edit_history ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Owner and staff can read edit history" ON public.message_edit_history;
+CREATE POLICY "Owner and staff can read edit history"
+  ON public.message_edit_history FOR SELECT
+  TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.messages m
+      WHERE m.id = message_id AND m.user_id = (select auth.uid())
+    )
+    OR (select public.is_staff((select auth.uid())))
+  );
+
+GRANT SELECT ON public.message_edit_history TO authenticated;
+GRANT ALL ON public.message_edit_history TO service_role;
+
+CREATE OR REPLACE FUNCTION public.record_message_edit_history()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.content IS DISTINCT FROM OLD.content THEN
+    INSERT INTO public.message_edit_history (message_id, old_content, edited_by)
+    VALUES (OLD.id, OLD.content, (select auth.uid()));
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_message_record_edit_history ON public.messages;
+CREATE TRIGGER on_message_record_edit_history
+  BEFORE UPDATE ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.record_message_edit_history();
+
+-- ==============================================================================
+-- 16. FITUR PER ROLE: ROLE_PERMISSIONS, BLOCK, BOOKMARK, SCHEDULED, DRAFT,
+--     WARNINGS, NAME STYLE, FORCE RESET, AUTO-MOD CHANNEL & LINK
+-- ==============================================================================
+INSERT INTO public.system_config (key, value) VALUES (
+  'role_permissions',
+  '{
+    "USER":     { "slowmodeSeconds": 10, "maxTags": 3,  "canCreatePoll": false, "canInitiateDm": false, "voiceMaxSeconds": 60,  "maxUploadMB": { "image": 15, "video": 10, "doc": 5 } },
+    "VERIFIED": { "slowmodeSeconds": 5,  "maxTags": 5,  "canCreatePoll": true,  "canInitiateDm": true,  "voiceMaxSeconds": 60,  "maxUploadMB": { "image": 15, "video": 25, "doc": 10 } },
+    "PREMIUM":  { "slowmodeSeconds": 2,  "maxTags": 10, "canCreatePoll": true,  "canInitiateDm": true,  "voiceMaxSeconds": 120, "maxUploadMB": { "image": 25, "video": 50, "doc": 25 } },
+    "MODERATOR": { "slowmodeSeconds": 0, "maxTags": 25, "canCreatePoll": true,  "canInitiateDm": true,  "voiceMaxSeconds": 120, "maxUploadMB": { "image": 25, "video": 50, "doc": 25 } },
+    "ADMIN":     { "slowmodeSeconds": 0, "maxTags": 50, "canCreatePoll": true,  "canInitiateDm": true,  "voiceMaxSeconds": 120, "maxUploadMB": { "image": 25, "video": 50, "doc": 25 } },
+    "SUPER_ADMIN": { "slowmodeSeconds": 0, "maxTags": 999, "canCreatePoll": true, "canInitiateDm": true, "voiceMaxSeconds": 120, "maxUploadMB": { "image": 25, "video": 50, "doc": 25 } }
+  }'::jsonb
+) ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.system_config (key, value) VALUES ('profanity_words', '[]'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.system_config (key, value) VALUES ('link_min_messages', '10'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.system_config (key, value) VALUES ('live_dashboard_rbac', '{}'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+-- Kolom profil tambahan
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS name_style TEXT DEFAULT '' NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS force_password_reset BOOLEAN DEFAULT false NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS premium_expires_at TIMESTAMP WITH TIME ZONE;
+
+-- Wordlist dinamis: gabungan daftar bawaan + kata kustom dari system_config.
+-- Kata kustom hanya huruf/angka agar tidak bisa menginjeksi pola regex.
+CREATE OR REPLACE FUNCTION public.get_profanity_pattern()
+RETURNS TEXT
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_custom TEXT;
+BEGIN
+  SELECT COALESCE(
+    (SELECT string_agg(word, '|' ORDER BY word)
+     FROM (
+       SELECT DISTINCT lower(regexp_replace(elem, '[^a-zA-Z0-9]', '', 'g')) AS word
+       FROM jsonb_array_elements_text(
+         COALESCE((SELECT value FROM public.system_config WHERE key = 'profanity_words'), '[]'::jsonb)
+       ) AS elem
+       WHERE regexp_replace(elem, '[^a-zA-Z0-9]', '', 'g') <> ''
+     ) s),
+    ''
+  ) INTO v_custom;
+
+  RETURN '\y(anjing|babi|monyet|bangsat|memek|kontol|jembut|asu|perek|lonte|bajingan|pelacur|pukimak|tolol|goblok|fuck|shit|asshole|bitch|cunt|dick|pussy|bastard'
+    || CASE WHEN v_custom <> '' THEN '|' || v_custom ELSE '' END
+    || ')\y';
+END;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_profanity_pattern() TO anon, authenticated;
+
+-- 16a. Blokir pengguna (disembunyikan dari stream pemblokir di client)
+CREATE TABLE IF NOT EXISTS public.user_blocks (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  blocker_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  blocked_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  UNIQUE (blocker_id, blocked_id),
+  CONSTRAINT block_not_self CHECK (blocker_id <> blocked_id)
+);
+ALTER TABLE public.user_blocks ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own blocks" ON public.user_blocks;
+CREATE POLICY "Users manage own blocks"
+  ON public.user_blocks FOR ALL TO authenticated
+  USING ((select auth.uid()) = blocker_id)
+  WITH CHECK ((select auth.uid()) = blocker_id);
+GRANT SELECT, INSERT, DELETE ON public.user_blocks TO authenticated;
+GRANT ALL ON public.user_blocks TO service_role;
+
+-- 16b. Bookmark pesan
+CREATE TABLE IF NOT EXISTS public.saved_messages (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  message_id UUID NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  UNIQUE (user_id, message_id)
+);
+ALTER TABLE public.saved_messages ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own saved messages" ON public.saved_messages;
+CREATE POLICY "Users manage own saved messages"
+  ON public.saved_messages FOR ALL TO authenticated
+  USING ((select auth.uid()) = user_id)
+  WITH CHECK ((select auth.uid()) = user_id);
+GRANT SELECT, INSERT, DELETE ON public.saved_messages TO authenticated;
+GRANT ALL ON public.saved_messages TO service_role;
+
+-- 16c. Draft composer per channel (tersinkron lintas perangkat)
+CREATE TABLE IF NOT EXISTS public.user_drafts (
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL DEFAULT 'umum',
+  content TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  PRIMARY KEY (user_id, channel)
+);
+ALTER TABLE public.user_drafts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own drafts" ON public.user_drafts;
+CREATE POLICY "Users manage own drafts"
+  ON public.user_drafts FOR ALL TO authenticated
+  USING ((select auth.uid()) = user_id)
+  WITH CHECK ((select auth.uid()) = user_id);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_drafts TO authenticated;
+GRANT ALL ON public.user_drafts TO service_role;
+
+-- 16d. Jadwal kirim pesan (diproses RPC oleh pg_cron)
+CREATE TABLE IF NOT EXISTS public.scheduled_messages (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL DEFAULT 'umum',
+  content TEXT NOT NULL CHECK (char_length(content) <= 3000),
+  send_at TIMESTAMP WITH TIME ZONE NOT NULL,
+  sent_at TIMESTAMP WITH TIME ZONE,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+ALTER TABLE public.scheduled_messages ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Users manage own scheduled messages" ON public.scheduled_messages;
+CREATE POLICY "Users manage own scheduled messages"
+  ON public.scheduled_messages FOR ALL TO authenticated
+  USING ((select auth.uid()) = user_id)
+  WITH CHECK ((select auth.uid()) = user_id);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.scheduled_messages TO authenticated;
+GRANT ALL ON public.scheduled_messages TO service_role;
+
+CREATE OR REPLACE FUNCTION public.process_due_scheduled_messages()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_row RECORD;
+  v_count INTEGER := 0;
+BEGIN
+  FOR v_row IN
+    SELECT s.*, u.nama AS username, u.role AS user_role
+    FROM public.scheduled_messages s
+    JOIN public.users u ON u.id = s.user_id
+    WHERE s.sent_at IS NULL AND s.send_at <= now()
+    ORDER BY s.send_at ASC
+    LIMIT 50
+    FOR UPDATE OF s SKIP LOCKED
+  LOOP
+    INSERT INTO public.messages (user_id, username, content, role, channel, timestamp, correlation_id)
+    VALUES (
+      v_row.user_id,
+      v_row.username,
+      v_row.content,
+      v_row.user_role,
+      v_row.channel,
+      (EXTRACT(EPOCH FROM now()) * 1000)::bigint,
+      'scheduled-' || v_row.id::text
+    );
+    UPDATE public.scheduled_messages SET sent_at = now() WHERE id = v_row.id;
+    v_count := v_count + 1;
+  END LOOP;
+  RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.process_due_scheduled_messages() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.process_due_scheduled_messages() TO service_role;
+
+DO $$
+BEGIN
+  BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    PERFORM cron.schedule('live-scheduled-messages', '* * * * *', 'SELECT public.process_due_scheduled_messages();');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_cron tidak aktif untuk scheduled messages: %', SQLERRM;
+  END;
+END $$;
+
+-- 16e. Peringatan moderasi (strike) oleh moderator ke atas
+CREATE TABLE IF NOT EXISTS public.moderation_warnings (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  target_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  moderator_id UUID REFERENCES public.users(id) ON DELETE SET NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_warnings_target_created
+  ON public.moderation_warnings(target_id, created_at DESC);
+ALTER TABLE public.moderation_warnings ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Staff manage warnings" ON public.moderation_warnings;
+CREATE POLICY "Staff manage warnings"
+  ON public.moderation_warnings FOR ALL TO authenticated
+  USING ((select public.is_staff((select auth.uid()))))
+  WITH CHECK ((select public.is_staff((select auth.uid()))));
+DROP POLICY IF EXISTS "Target can read own warnings" ON public.moderation_warnings;
+CREATE POLICY "Target can read own warnings"
+  ON public.moderation_warnings FOR SELECT TO authenticated
+  USING ((select auth.uid()) = target_id);
+GRANT SELECT, INSERT, DELETE ON public.moderation_warnings TO authenticated;
+GRANT ALL ON public.moderation_warnings TO service_role;
+
+-- 16f. Trigger pembatasan per role & channel (poll, link, DM initiation, lock/slowmode channel, cap tag)
+CREATE OR REPLACE FUNCTION public.check_message_role_restrictions()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_count INTEGER;
+  v_min_link INTEGER;
+  v_channel_cfg JSONB;
+  v_locked BOOLEAN;
+  v_slowmode INTEGER;
+  v_last_at TIMESTAMP WITH TIME ZONE;
+BEGIN
+  IF (select auth.uid()) IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT role, message_count INTO v_role, v_count FROM public.users WHERE id = (select auth.uid());
+
+  -- Pembuatan polling hanya VERIFIED ke atas (level >= 2).
+  IF NEW.poll_data IS NOT NULL AND public.get_role_level(v_role) < 2 THEN
+    RAISE EXCEPTION 'Hanya pengguna VERIFIED ke atas yang dapat membuat polling.';
+  END IF;
+
+  -- Akun baru (USER dengan pesan sedikit) belum boleh memposting tautan.
+  SELECT COALESCE((value::INTEGER), 10) INTO v_min_link
+  FROM public.system_config WHERE key = 'link_min_messages';
+  v_min_link := COALESCE(v_min_link, 10);
+  IF v_role = 'USER' AND COALESCE(v_count, 0) < v_min_link AND NEW.content ~* 'https?://' THEN
+    RAISE EXCEPTION 'Akun baru belum dapat memposting tautan. Kirim beberapa pesan dulu (% pesan).', v_min_link;
+  END IF;
+
+  -- Konfigurasi channel dinamis: lock & slowmode per channel.
+  SELECT elem INTO v_channel_cfg
+  FROM public.system_config cfg,
+       jsonb_array_elements(COALESCE(cfg.value, '[]'::jsonb)) AS elem
+  WHERE cfg.key = 'live_channels' AND elem ->> 'id' = NEW.channel
+  LIMIT 1;
+
+  IF v_channel_cfg IS NOT NULL THEN
+    v_locked := COALESCE((v_channel_cfg ->> 'locked')::BOOLEAN, false);
+    v_slowmode := COALESCE((v_channel_cfg ->> 'slowmodeSeconds')::INTEGER, 0);
+
+    IF v_locked AND public.get_role_level(v_role) < 5 THEN
+      RAISE EXCEPTION 'Channel #% sedang dikunci oleh moderator.', NEW.channel;
+    END IF;
+
+    IF v_slowmode > 0 AND public.get_role_level(v_role) < 5 THEN
+      SELECT created_at INTO v_last_at
+      FROM public.messages
+      WHERE user_id = (select auth.uid()) AND channel IS NOT DISTINCT FROM NEW.channel
+      ORDER BY created_at DESC
+      LIMIT 1;
+      IF v_last_at IS NOT NULL AND now() - v_last_at < (v_slowmode || ' seconds')::INTERVAL THEN
+        RAISE EXCEPTION 'Slowmode channel aktif: tunggu % detik antar pesan.', v_slowmode;
+      END IF;
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_message_role_restrictions ON public.messages;
+CREATE TRIGGER on_message_role_restrictions
+  BEFORE INSERT ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.check_message_role_restrictions();
+
+CREATE OR REPLACE FUNCTION public.check_dm_initiation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_can BOOLEAN;
+BEGIN
+  IF (select auth.uid()) IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT role INTO v_role FROM public.users WHERE id = NEW.sender_id;
+
+  -- USER biasa tidak bisa memulai DM ke orang yang belum pernah menghubunginya.
+  IF v_role = 'USER' THEN
+    SELECT COALESCE((value -> 'USER' ->> 'canInitiateDm')::BOOLEAN, false)
+      INTO v_can FROM public.system_config WHERE key = 'role_permissions';
+    IF NOT COALESCE(v_can, false) AND NOT EXISTS (
+      SELECT 1 FROM public.live_direct_messages d
+      WHERE (d.sender_id = NEW.sender_id AND d.recipient_id = NEW.recipient_id)
+         OR (d.sender_id = NEW.recipient_id AND d.recipient_id = NEW.sender_id)
+    ) THEN
+      RAISE EXCEPTION 'Pengguna baru hanya dapat membalas DM yang sudah masuk. Verified ke atas dapat memulai DM.';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_dm_check_initiation ON public.live_direct_messages;
+CREATE TRIGGER on_dm_check_initiation
+  BEFORE INSERT ON public.live_direct_messages
+  FOR EACH ROW EXECUTE PROCEDURE public.check_dm_initiation();
+
+CREATE OR REPLACE FUNCTION public.check_tag_cap()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_max INTEGER;
+  v_current INTEGER;
+BEGIN
+  SELECT role INTO v_role FROM public.users WHERE id = NEW.user_id;
+  SELECT COALESCE((value -> v_role ->> 'maxTags')::INTEGER, 3)
+    INTO v_max FROM public.system_config WHERE key = 'role_permissions';
+  v_max := COALESCE(v_max, 3);
+
+  SELECT count(*) INTO v_current FROM public.tags WHERE user_id = NEW.user_id;
+  IF v_current >= v_max THEN
+    RAISE EXCEPTION 'Batas tag personal tercapai (% tag untuk role %).', v_max, v_role;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_tag_cap ON public.tags;
+CREATE TRIGGER on_tag_cap
+  BEFORE INSERT ON public.tags
+  FOR EACH ROW EXECUTE PROCEDURE public.check_tag_cap();
+
+-- 16g. Visibilitas channel premium/staff pada policy baca pesan.
+-- Policy SELECT messages diganti agar channel dengan visibility premium/staff
+-- di live_channels hanya bisa dibaca role yang berhak.
+DROP POLICY IF EXISTS "Messages are viewable by everyone" ON public.messages;
+CREATE POLICY "Messages are viewable by everyone" ON public.messages FOR SELECT USING (
+  (
+    NOT EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = public.messages.user_id AND u.is_shadowbanned = true
+    )
+    OR (select auth.uid()) = user_id
+    OR (select public.is_staff((select auth.uid())))
+  )
+  AND (
+    NOT EXISTS (
+      SELECT 1
+      FROM public.system_config cfg,
+           jsonb_array_elements(COALESCE(cfg.value, '[]'::jsonb)) AS elem
+      WHERE cfg.key = 'live_channels'
+        AND elem ->> 'id' = public.messages.channel
+        AND elem ->> 'visibility' IN ('premium', 'staff')
+    )
+    OR public.get_role_level((SELECT role FROM public.users WHERE id = (select auth.uid()))) >= 3
+       AND (
+         NOT EXISTS (
+           SELECT 1
+           FROM public.system_config cfg,
+                jsonb_array_elements(COALESCE(cfg.value, '[]'::jsonb)) AS elem
+           WHERE cfg.key = 'live_channels'
+             AND elem ->> 'id' = public.messages.channel
+             AND elem ->> 'visibility' = 'staff'
+         )
+         OR public.get_role_level((SELECT role FROM public.users WHERE id = (select auth.uid()))) >= 5
+       )
+  )
+);
+
+-- 16h. Demote premium kedaluwarsa (dipanggil pg_cron bila tersedia).
+CREATE OR REPLACE FUNCTION public.demote_expired_premium()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count INTEGER;
+BEGIN
+  UPDATE public.users
+  SET role = 'VERIFIED', premium_expires_at = NULL, updated_at = timezone('utc'::text, now())
+  WHERE role = 'PREMIUM'
+    AND premium_expires_at IS NOT NULL
+    AND premium_expires_at <= now();
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.demote_expired_premium() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.demote_expired_premium() TO service_role;
+
+DO $$
+BEGIN
+  BEGIN
+    PERFORM cron.schedule('live-demote-expired-premium', '0 * * * *', 'SELECT public.demote_expired_premium();');
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_cron tidak aktif untuk demote premium: %', SQLERRM;
+  END;
+END $$;
+
+-- 16i. Jendela edit pesan sendiri: 15 menit untuk pengguna biasa (staff bebas).
+CREATE OR REPLACE FUNCTION public.check_message_edit_window()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+BEGIN
+  IF (select auth.uid()) IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.content IS DISTINCT FROM OLD.content
+     AND (select auth.uid()) = OLD.user_id THEN
+    SELECT role INTO v_role FROM public.users WHERE id = (select auth.uid());
+    IF public.get_role_level(v_role) < 5
+       AND OLD.created_at < now() - interval '15 minutes' THEN
+      RAISE EXCEPTION 'Masa edit pesan telah berakhir (15 menit).';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_message_edit_window ON public.messages;
+CREATE TRIGGER on_message_edit_window
+  BEFORE UPDATE ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.check_message_edit_window();
+
+-- ==============================================================================
+-- 17. FEEDBACK AI, REGENERATE, GUARD AI PER CHANNEL & RATE LIMIT AI
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.ai_message_feedback (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  message_id UUID NOT NULL REFERENCES public.messages(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL CHECK (rating IN (-1, 1)),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
+  UNIQUE (message_id, user_id)
+);
+
+ALTER TABLE public.ai_message_feedback ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users manage own AI feedback" ON public.ai_message_feedback;
+CREATE POLICY "Users manage own AI feedback"
+  ON public.ai_message_feedback FOR ALL TO authenticated
+  USING ((select auth.uid()) = user_id OR (select public.is_staff((select auth.uid()))))
+  WITH CHECK ((select auth.uid()) = user_id);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.ai_message_feedback TO authenticated;
+GRANT ALL ON public.ai_message_feedback TO service_role;
+
+-- Guard insert balasan AI: hormati toggle aiEnabled per channel dan batasi
+-- 10 balasan AI per pengaju per jam (balasan bot tidak memotong kuota harian,
+-- jadi perlu plafon khusus agar room tidak dibanjiri bot).
+CREATE OR REPLACE FUNCTION public.check_ai_reply_guards()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_ai_enabled BOOLEAN;
+  v_recent INTEGER;
+  v_ai_disabled BOOLEAN;
+BEGIN
+  IF NEW.username <> 'Saipul AI' THEN
+    RETURN NEW;
+  END IF;
+
+  -- Serialisasi per pengaju: hitungan rate-limit di bawah tidak bisa dibaca
+  -- dua insert konkuren dari snapshot yang sama.
+  PERFORM pg_advisory_xact_lock(hashtext('live-ai-reply:' || COALESCE((select auth.uid())::text, 'anon')));
+
+  -- Opt-out per pengguna.
+  SELECT ai_disabled INTO v_ai_disabled FROM public.users WHERE id = (select auth.uid());
+  IF COALESCE(v_ai_disabled, false) THEN
+    RAISE EXCEPTION 'AI dinonaktifkan untuk akun Anda.';
+  END IF;
+
+  SELECT (elem ->> 'aiEnabled')::BOOLEAN INTO v_ai_enabled
+  FROM public.system_config cfg,
+       jsonb_array_elements(COALESCE(cfg.value, '[]'::jsonb)) AS elem
+  WHERE cfg.key = 'live_channels' AND elem ->> 'id' = NEW.channel
+  LIMIT 1;
+
+  IF v_ai_enabled = false THEN
+    RAISE EXCEPTION 'AI dinonaktifkan untuk channel ini.';
+  END IF;
+
+  SELECT count(*) INTO v_recent
+  FROM public.messages m
+  WHERE m.username = 'Saipul AI'
+    AND m.created_at > now() - interval '1 hour'
+    AND EXISTS (
+      SELECT 1 FROM public.messages src
+      WHERE src.id::text = m.reply_to ->> 'id'
+        AND src.user_id = (select auth.uid())
+    );
+
+  IF v_recent >= 10 THEN
+    RAISE EXCEPTION 'Batas AI tercapai: maksimal 10 balasan AI per jam. Coba lagi nanti.';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_message_ai_guards ON public.messages;
+CREATE TRIGGER on_message_ai_guards
+  BEFORE INSERT ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.check_ai_reply_guards();
+
+-- ==============================================================================
+-- 18. KONKURENSI AI: SATU BALASAN BOT PER PESAN SUMBER
+-- ==============================================================================
+DO $$
+BEGIN
+  BEGIN
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_ai_reply_per_source
+      ON public.messages ((reply_to ->> 'id'))
+      WHERE username = 'Saipul AI' AND reply_to IS NOT NULL;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Unique index balasan AI dilewati (kemungkinan duplikat lama): %', SQLERRM;
+  END;
+END $$;
+
+-- ==============================================================================
+-- 19. METADATA BALASAN AI (sumber & confidence dari generator)
+-- ==============================================================================
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ai_source TEXT;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ai_confidence NUMERIC;
+ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ai_via TEXT;
+
+-- ==============================================================================
+-- 20. OPT-OUT AI PER PENGGUNA
+-- ==============================================================================
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS ai_disabled BOOLEAN DEFAULT false NOT NULL;
 
 -- ==============================================================================
 -- SELESAI

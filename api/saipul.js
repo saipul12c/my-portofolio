@@ -16,7 +16,7 @@
  */
 
 import { solveMathQuery } from '../src/components/helpbutton/chat/components/logic/utils/mathEngine.js';
-import { analyzeSentiment, detectSarcasmAndIrony } from '../src/components/helpbutton/chat/components/logic/utils/nluProcessing.js';
+import { analyzeSentiment, detectSarcasmAndIrony, detectLanguage as detectLanguageNLU } from '../src/components/helpbutton/chat/components/logic/utils/nluProcessing.js';
 import { generatePrediction, analyzeData, calculateStatistics } from '../src/components/helpbutton/chat/components/logic/utils/analytics.js';
 import { ConversationContextManager, analyzeQueryDynamics } from '../src/components/helpbutton/chat/components/logic/utils/conversationContext.js';
 import { detectEmotion } from '../src/components/helpbutton/chat/components/logic/utils/emotionEngine.js';
@@ -29,6 +29,11 @@ import { getSmartReply } from '../src/components/helpbutton/chat/components/logi
 import { getDataStatistics } from '../src/components/helpbutton/chat/components/logic/utils/dataIntegration.js';
 import { processDeepNeuralQuery, formatNeuralAnswer } from '../src/utils/ai/neural/deepNeuralPipeline.js';
 import { detectPII } from '../src/components/helpbutton/chat/components/logic/utils/piiDetector.js';
+import {
+  normalizeAdsConfig,
+  pickAdForPlacement,
+  shouldSuppressAdContext,
+} from '../src/services/adsCore.js';
 
 // Konfigurasi Batas Keamanan & Rate Limiting
 const RATE_LIMIT_WINDOW_MS = 60000; // 1 menit
@@ -37,6 +42,136 @@ const MAX_RATE_LIMIT_ENTRIES = 5000; // Batas memori maksimum entri IP
 const MAX_PAYLOAD_BYTES = 64 * 1024; // Maksimal 64 KB per payload body
 const MAX_QUERY_LENGTH = 2500; // Maksimal 2500 karakter per query/message
 const MAX_HISTORY_ITEMS = 10; // Maksimal 10 putaran dialog pada multi-turn history
+
+export const SAIPUL_VERSION = '8.0.0';
+const PROCESS_STARTED_AT = Date.now();
+const ALLOWED_MODELS = ['expert', 'enhanced', 'fast', 'creative'];
+const SESSION_TTL_MS = 60 * 60 * 1000; // 1 jam
+const MAX_SESSIONS = 500;
+const MAX_SESSION_TURNS = 20;
+const MAX_FEEDBACK_STORED = 1000;
+
+// In-memory per-instance session store (NOT distributed): lost on restart/scale-out.
+const sessionStore = new Map(); // sessionId -> { turns: [{role,text}], updatedAt }
+const feedbackStore = []; // in-memory only, capped at MAX_FEEDBACK_STORED
+
+function normalizeModel(model) {
+  return ALLOWED_MODELS.includes(model) ? model : 'expert';
+}
+
+function normalizeLanguage(language) {
+  return language === 'id' || language === 'en' ? language : 'auto';
+}
+
+function normalizeSessionId(sessionId) {
+  if (typeof sessionId !== 'string') return null;
+  const trimmed = sessionId.trim();
+  if (!trimmed || trimmed.length > 128) return null;
+  return trimmed;
+}
+
+function getSessionTurns(sessionId) {
+  if (!sessionId) return [];
+  const entry = sessionStore.get(sessionId);
+  if (!entry) return [];
+  if (Date.now() - entry.updatedAt > SESSION_TTL_MS) {
+    sessionStore.delete(sessionId);
+    return [];
+  }
+  return entry.turns;
+}
+
+function appendSessionTurns(sessionId, userText, replyText) {
+  if (!sessionId) return;
+  let entry = sessionStore.get(sessionId);
+  if (entry && Date.now() - entry.updatedAt > SESSION_TTL_MS) {
+    sessionStore.delete(sessionId);
+    entry = null;
+  }
+  if (!entry) {
+    if (sessionStore.size >= MAX_SESSIONS) {
+      const oldestKey = sessionStore.keys().next().value;
+      if (oldestKey) sessionStore.delete(oldestKey);
+    }
+    entry = { turns: [], updatedAt: Date.now() };
+    sessionStore.set(sessionId, entry);
+  }
+  entry.turns.push({ role: 'user', text: String(userText || '').slice(0, MAX_QUERY_LENGTH) });
+  entry.turns.push({ role: 'bot', text: String(replyText || '').slice(0, MAX_QUERY_LENGTH) });
+  if (entry.turns.length > MAX_SESSION_TURNS) {
+    entry.turns = entry.turns.slice(-MAX_SESSION_TURNS);
+  }
+  entry.updatedAt = Date.now();
+}
+
+// Stored turns form the context base; client-provided history is appended after them.
+function resolveRequestHistory(sessionId, clientHistory) {
+  const client = sanitizeHistory(clientHistory);
+  if (!sessionId) return client;
+  const stored = getSessionTurns(sessionId).map(t => ({ role: t.role, content: t.text }));
+  return [...stored, ...client].slice(-MAX_SESSION_TURNS);
+}
+
+function generateRequestId() {
+  try {
+    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+      return globalThis.crypto.randomUUID();
+    }
+  } catch { /* fallback below */ }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function errorPayload(requestId, code, error) {
+  return { success: false, error, code, requestId };
+}
+
+function buildHealthPayload(requestId) {
+  let knowledgeStatistics = {};
+  try { knowledgeStatistics = getDataStatistics(getKnowledgeBase()); } catch { knowledgeStatistics = {}; }
+  return {
+    status: "online",
+    service: "SaipulAI Unified Dual-Engine API",
+    version: SAIPUL_VERSION,
+    requestId: requestId || null,
+    architecture: "Harmonized Dual-Engine (Shared On-Device & REST API Intelligence)",
+    description: `Ekosistem terpadu SaipulAI v${SAIPUL_VERSION}: Inferensi On-Device Browser dan REST API Serverless ditenagai Universal Knowledge Base (getUnifiedKnowledgeBase), smartKBQuery, Deep Neural Pipeline, NLU, Math Engine, Analitik Data, dan Konteks Percakapan yang selaras 100%.`,
+    capabilities: [
+      "Streaming Respons Server-Sent Events (SSE): Streaming token kata demi kata real-time",
+      "Pemahaman Semantik Kalimat & Deteksi Sarkasme / Inversi Valensi",
+      "Universal Knowledge Base: 22+ Proyek, Sertifikat, Keahlian, Hobi, Bahasa, Artikel Blog, Dokumen AIDoc, dan Akademik KKN",
+      "Mesin Pencari Cerdas: Pencarian multi-strategi (smartKBQuery) & penalaran semantik mendalam (processDeepNeuralQuery)",
+      "Kalkulator Matematika Lanjutan: Persamaan Linear, Kuadrat ABC, Integral & Turunan",
+      "Analitik Data Deterministik & Teori Probabilitas",
+      "Prediksi & Proyeksi Tren (Harga, Cuaca, Penjualan, Topik Bebas)",
+      "Memori Percakapan Multi-turn (History Payload / server-side sessionId)"
+    ],
+    endpoints: {
+      chat: { method: "POST", path: "/api/saipul", body: { message: "string", style: "friendly|formal", model: "expert|enhanced|fast|creative", language: "id|en|auto", sessionId: "string<=128", history: "array", stream: true } },
+      feedback: { method: "POST", path: "/api/saipul", body: { action: "feedback", rating: "up|down", message: "string?", reply: "string?" } },
+      stats: { method: "GET", path: "/api/saipul?stats=1" },
+      stream: { method: "GET", path: "/api/saipul?q=YOUR_QUERY&stream=true" },
+      quick: { method: "GET", path: "/api/saipul?q=YOUR_QUERY" }
+    },
+    security: "Zero Sensitive Keys Required • PII Filter Active • In-Memory Rate Limiting • 64KB Payload Limit • OWASP Headers",
+    knowledgeStatistics
+  };
+}
+
+// Coarse aggregates only (no auth): session/feedback counts, KB stats, uptime.
+function buildStatsPayload(requestId) {
+  let knowledgeStatistics = {};
+  try { knowledgeStatistics = getDataStatistics(getKnowledgeBase()); } catch { knowledgeStatistics = {}; }
+  return {
+    success: true,
+    version: SAIPUL_VERSION,
+    requestId: requestId || null,
+    sessions: sessionStore.size,
+    feedbackStored: feedbackStore.length,
+    knowledgeStatistics,
+    rateLimitBuckets: rateLimitMap.size,
+    uptimeSec: Math.floor((Date.now() - PROCESS_STARTED_AT) / 1000)
+  };
+}
 
 // In-memory rate limiting map (IP -> timestamps) dengan proteksi OOM
 const rateLimitMap = new Map();
@@ -94,6 +229,14 @@ const EN_WORDS = new Set(['the', 'is', 'are', 'you', 'what', 'how', 'why', 'who'
 const ID_WORDS = new Set(['yang', 'adalah', 'kamu', 'apa', 'bagaimana', 'kenapa', 'mengapa', 'siapa', 'kapan', 'dimana', 'halo', 'hai', 'terima', 'kasih', 'bisa', 'tolong', 'bantu', 'proyek', 'tentang', 'hitung', 'selamat']);
 
 export function detectLanguage(text) {
+  // Delegate to nluProcessing.detectLanguage: it returns { language, confidence, ... }
+  // (object shape), while this API contract returns the bare 'id' | 'en' code string.
+  // Adapt its result; fall back to the local wordlist scoring if it ever differs/throws.
+  try {
+    const nluResult = detectLanguageNLU(text);
+    const lang = typeof nluResult === 'string' ? nluResult : nluResult?.language;
+    if (lang === 'id' || lang === 'en') return lang;
+  } catch { /* fall through to local wordlist */ }
   const words = String(text || '').toLowerCase().split(/[\s,?.!]+/);
   let idCount = 0;
   let enCount = 0;
@@ -139,8 +282,8 @@ export function getKnowledgeBase() {
 // Basis Pengetahuan Statis SaipulAI (Fallback & Definisi Cepat)
 const KNOWLEDGE_BASE = {
   about_ai: {
-    id: "SaipulAI  v8.0.0 mengusung arsitektur Dual-Engine terpadu yang telah diselaraskan 100%: 1) Mesin On-Device Browser untuk inferensi lokal, privasi penuh, dan integrasi berkas di HelpButton & Live Room, serta 2) Public REST API mandiri di /api/saipul yang kini ditenagai modul NLU, Matematika Lanjutan, Analitik Data, dan Konteks Percakapan yang sama persis.",
-    en: "SaipulAI  v8.0.0 features a fully aligned Dual-Engine architecture: 1) On-Device In-Browser inference for 100% privacy and local file ingestion, and 2) Standalone Public REST API at /api/saipul powered by the identical advanced NLU, Math Engine, Analytics, and Conversational Context."
+    id: `SaipulAI  v${SAIPUL_VERSION} mengusung arsitektur Dual-Engine terpadu yang telah diselaraskan 100%: 1) Mesin On-Device Browser untuk inferensi lokal, privasi penuh, dan integrasi berkas di HelpButton & Live Room, serta 2) Public REST API mandiri di /api/saipul yang kini ditenagai modul NLU, Matematika Lanjutan, Analitik Data, dan Konteks Percakapan yang sama persis.`,
+    en: `SaipulAI  v${SAIPUL_VERSION} features a fully aligned Dual-Engine architecture: 1) On-Device In-Browser inference for 100% privacy and local file ingestion, and 2) Standalone Public REST API at /api/saipul powered by the identical advanced NLU, Math Engine, Analytics, and Conversational Context.`
   },
   author_profile: {
     id: "Muhammad Syaiful Mukmin adalah seorang calon pendidik dan pengembang web inovatif lulusan S1 PGMI UIN Antasari Banjarmasin. Berkomitmen menggabungkan teknologi, kreativitas, dan edukasi dalam menciptakan aplikasi modern yang berdampak nyata.",
@@ -188,11 +331,13 @@ const KNOWLEDGE_BASE = {
  */
 export function generateResponse(query, opts = 'friendly') {
   const options = typeof opts === 'string' ? { style: opts } : (opts || {});
-  const { style = 'friendly', history = [] } = options;
+  const { style = 'friendly', history = [], model, aiModel, language = 'auto' } = options;
+  const resolvedModel = normalizeModel(model || aiModel);
+  const resolvedLanguage = normalizeLanguage(language);
 
   const rawText = String(query || '').trim();
   const text = rawText.toLowerCase();
-  const lang = detectLanguage(rawText);
+  const lang = resolvedLanguage === 'auto' ? detectLanguage(rawText) : resolvedLanguage;
 
   // 1. Analisis Sentimen Leksikal & Deteksi Sarkasme/Ironi Struktur Kalimat
   const sarcasmAnalysis = detectSarcasmAndIrony(rawText);
@@ -359,7 +504,7 @@ export function generateResponse(query, opts = 'friendly') {
     // 11a. Panggil getSmartReply (Engine Utama Chatbot HelpButton) agar UI & API 100% sinkron
     const unifiedRes = getSmartReply(
       rawText,
-      { responseStyle: style, aiModel: 'expert', language: 'auto', enforcePIIProtection: true, memoryContext: true },
+      { responseStyle: style, aiModel: resolvedModel, language: resolvedLanguage, enforcePIIProtection: true, memoryContext: true },
       contextManager ? contextManager.getContext() : [],
       kb,
       null,
@@ -382,7 +527,7 @@ export function generateResponse(query, opts = 'friendly') {
     const kbRes = getKnowledgeResponse(rawText, kb, {
       creativeMode: style === 'creative' || style === 'detailed',
       responseStyle: style,
-      aiModel: 'expert'
+      aiModel: resolvedModel
     });
 
     if (kbRes && kbRes.text) {
@@ -579,14 +724,33 @@ function parseRequestBody(req) {
 /**
  * Mengalirkan respons menggunakan Server-Sent Events (SSE) token demi token
  */
-const SECURITY_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+const BASE_SECURITY_HEADERS = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'strict-origin-when-cross-origin'
 };
+
+// CORS: when SAIPUL_ALLOWED_ORIGINS (comma-separated) is set, reflect the request
+// Origin only if allowlisted (+ Vary: Origin). When unset, stay public with '*'.
+function getSecurityHeaders(reqHeaders = {}) {
+  const headers = { ...BASE_SECURITY_HEADERS };
+  const rawAllowed = typeof process !== 'undefined' && process.env ? process.env.SAIPUL_ALLOWED_ORIGINS : undefined;
+  if (rawAllowed) {
+    const allowed = String(rawAllowed).split(',').map(value => value.trim()).filter(Boolean);
+    const origin = reqHeaders?.origin || reqHeaders?.Origin;
+    headers['Vary'] = 'Origin';
+    if (origin && allowed.includes(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin;
+    }
+  } else {
+    headers['Access-Control-Allow-Origin'] = '*';
+  }
+  return headers;
+}
+
+const SECURITY_HEADERS = { ...BASE_SECURITY_HEADERS, 'Access-Control-Allow-Origin': '*' };
 
 const ALLOWED_PUBLIC_API_PATHS = new Set([
   '/api/saipul',
@@ -622,16 +786,110 @@ function applyRateLimit(rawIp) {
 
   const timestamps = (rateLimitMap.get(clientIp) || []).filter(ts => now - ts < RATE_LIMIT_WINDOW_MS);
   if (timestamps.length >= MAX_REQUESTS_PER_WINDOW) {
-    return true;
+    return { limited: true, limit: MAX_REQUESTS_PER_WINDOW, remaining: 0 };
   }
   timestamps.push(now);
   rateLimitMap.set(clientIp, timestamps);
-  return false;
+  return { limited: false, limit: MAX_REQUESTS_PER_WINDOW, remaining: Math.max(0, MAX_REQUESTS_PER_WINDOW - timestamps.length) };
 }
 
-function buildSseMetadataPayload(resObj, query) {
+/**
+ * Fase 2 integrasi iklan: API mengembalikan iklan sebagai field `ad`
+ * TERPISAH dari `reply` (tidak pernah disisipkan ke teks jawaban).
+ * Config dibaca dari Supabase system_config (key site_ads_config) via
+ * REST dengan cache 60 detik; kegagalan apa pun berarti tanpa iklan.
+ */
+const ADS_API_CACHE_TTL_MS = 60_000;
+const adsApiCache = { config: null, fetchedAt: 0, inflight: null };
+
+async function fetchAdsConfigForApi() {
+  const now = Date.now();
+  if (adsApiCache.config && now - adsApiCache.fetchedAt < ADS_API_CACHE_TTL_MS) {
+    return adsApiCache.config;
+  }
+  if (adsApiCache.inflight) return adsApiCache.inflight;
+
+  adsApiCache.inflight = (async () => {
+    try {
+      const env = (typeof process !== 'undefined' && process.env) ? process.env : {};
+      const supabaseUrl = String(env.SUPABASE_URL || env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      const supabaseKey = String(env.SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
+      if (!supabaseUrl || !supabaseKey || supabaseKey.startsWith('sb_secret_')) return null;
+      const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(3000)
+        : undefined;
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/system_config?key=eq.site_ads_config&select=value`,
+        {
+          headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
+          signal: timeoutSignal,
+        }
+      );
+      if (!res.ok) return null;
+      const rows = await res.json().catch(() => null);
+      const row = Array.isArray(rows) ? rows[0] : null;
+      if (!row || !row.value) return null;
+      const config = normalizeAdsConfig(row.value);
+      adsApiCache.config = config;
+      adsApiCache.fetchedAt = Date.now();
+      return config;
+    } catch {
+      return null;
+    } finally {
+      adsApiCache.inflight = null;
+    }
+  })();
+
+  return adsApiCache.inflight;
+}
+
+const API_AD_INTENT_TAGS = {
+  projects: ['proyek', 'project', 'portofolio'],
+  skills: ['skill', 'keahlian'],
+  contact: ['kontak', 'hire', 'jasa'],
+  education: ['kelas', 'kursus', 'belajar'],
+  web_tech: ['web', 'aplikasi'],
+  how_to: ['tutorial'],
+  about_ai: ['ai'],
+};
+
+export async function resolveApiAd(resObj, opts = {}) {
+  try {
+    if (!resObj) return null;
+    const intent = String(resObj.intent || '').trim().toLowerCase();
+    const emotionRaw = resObj.emotion?.primary?.emotion || resObj.emotion?.primary || resObj.emotion || '';
+    const ctx = {
+      intent,
+      tags: Array.from(new Set([intent, ...(API_AD_INTENT_TAGS[intent] || [])])).filter(Boolean),
+      sentiment: resObj.sentiment?.sentiment || '',
+      emotion: typeof emotionRaw === 'string' ? emotionRaw : '',
+    };
+    if (shouldSuppressAdContext(ctx)) return null;
+    const config = opts.config || await fetchAdsConfigForApi();
+    if (!config) return null;
+    const picked = pickAdForPlacement(config, 'chatbot-inline', Date.now(), [], ctx);
+    if (!picked) return null;
+    return {
+      id: picked.id,
+      title: picked.title,
+      description: picked.description || '',
+      imageUrl: picked.imageUrl || '',
+      targetUrl: picked.targetUrl || '',
+      ctaLabel: picked.ctaLabel || 'Selengkapnya',
+      accent: picked.accent || 'cyan',
+      label: config.label || 'Iklan',
+      placement: 'chatbot-inline',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildSseMetadataPayload(resObj, query, opts = {}) {
   return {
-    version: "8.0.0",
+    version: SAIPUL_VERSION,
+    requestId: opts.requestId || null,
+    sessionId: opts.sessionId || null,
     query,
     intent: resObj.intent,
     source: resObj.source || null,
@@ -639,14 +897,18 @@ function buildSseMetadataPayload(resObj, query) {
     sentiment: resObj.sentiment?.sentiment || 'neutral',
     emotion: resObj.emotion || 'neutral',
     language: resObj.language || detectLanguage(query),
-    math: resObj.math || null
+    math: resObj.math || null,
+    ...(opts.ad ? { ad: opts.ad } : {})
   };
 }
 
-function buildJsonResponsePayload(resObj, query) {
+function buildJsonResponsePayload(resObj, query, opts = {}) {
   return {
     success: true,
-    version: "8.0.0",
+    version: SAIPUL_VERSION,
+    requestId: opts.requestId || null,
+    ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
+    ...(opts.model ? { model: opts.model } : {}),
     query,
     reply: resObj.reply,
     intent: resObj.intent,
@@ -657,13 +919,15 @@ function buildJsonResponsePayload(resObj, query) {
     emotion: resObj.emotion || 'neutral',
     math: resObj.math || null,
     language: resObj.language || detectLanguage(query),
+    ...(opts.ad ? { ad: opts.ad } : {}),
     timestamp: new Date().toISOString()
   };
 }
 
-async function sendSseResponse(res, resObj, query, req) {
+async function sendSseResponse(res, resObj, query, req, extraHeaders = {}, opts = {}) {
   res.writeHead(200, {
-    ...SECURITY_HEADERS,
+    ...getSecurityHeaders(req?.headers || {}),
+    ...extraHeaders,
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     'Connection': 'keep-alive',
@@ -679,7 +943,7 @@ async function sendSseResponse(res, resObj, query, req) {
   }
 
   // Kirim event pembuka (metadata awal)
-  res.write(`event: metadata\ndata: ${JSON.stringify(buildSseMetadataPayload(resObj, query))}\n\n`);
+  res.write(`event: metadata\ndata: ${JSON.stringify(buildSseMetadataPayload(resObj, query, opts))}\n\n`);
 
   // Stream token kata demi kata
   const text = resObj.reply || '';
@@ -689,7 +953,7 @@ async function sendSseResponse(res, resObj, query, req) {
     if (clientDisconnected) break;
     const token = tokens[i];
     if (token) {
-      res.write(`event: token\ndata: ${JSON.stringify({ token, index: i })}\n\n`);
+      res.write(`event: token\ndata: ${JSON.stringify({ token, text: token, index: i })}\n\n`);
       // Ritme alami: jeda sejenak pada tanda baca
       let delay = 16;
       if (/[.!?]$/.test(token)) delay = 70;
@@ -712,12 +976,12 @@ async function sendSseResponse(res, resObj, query, req) {
 /**
  * Format respons SSE untuk runtime Serverless (Netlify Functions)
  */
-function formatNetlifySse(resObj, query, headers) {
-  let sseBody = `event: metadata\ndata: ${JSON.stringify(buildSseMetadataPayload(resObj, query))}\n\n`;
+function formatNetlifySse(resObj, query, headers, opts = {}) {
+  let sseBody = `event: metadata\ndata: ${JSON.stringify(buildSseMetadataPayload(resObj, query, opts))}\n\n`;
 
   const tokens = (resObj.reply || '').split(/(\s+)/);
   tokens.forEach((t, i) => {
-    if (t) sseBody += `event: token\ndata: ${JSON.stringify({ token: t, index: i })}\n\n`;
+    if (t) sseBody += `event: token\ndata: ${JSON.stringify({ token: t, text: t, index: i })}\n\n`;
   });
 
   sseBody += `event: done\ndata: ${JSON.stringify({
@@ -753,14 +1017,22 @@ export default async function handler(req, res) {
     return handleNetlifyEvent(req);
   }
 
-  // Setup CORS & OWASP Security headers
-  Object.entries(SECURITY_HEADERS).forEach(([k, v]) => res.setHeader(k, v));
+  const requestId = generateRequestId();
+  const sendJson = (status, payload) => {
+    res.statusCode = status;
+    if (typeof res.setHeader === 'function') res.setHeader('Content-Type', 'application/json');
+    return res.end(JSON.stringify(payload));
+  };
+
+  // Setup CORS & OWASP Security headers + request id
+  if (typeof res.setHeader === 'function') {
+    Object.entries(getSecurityHeaders(req?.headers || {})).forEach(([k, v]) => res.setHeader(k, v));
+    res.setHeader('X-Request-Id', requestId);
+  }
 
   // Pastikan hanya endpoint publik /api/saipul yang dapat diakses pihak ketiga
   if (!isAllowedPublicApiPath(req?.url)) {
-    res.statusCode = 404;
-    res.setHeader('Content-Type', 'application/json');
-    return res.end(NOT_FOUND_ERROR_PAYLOAD);
+    return sendJson(404, errorPayload(requestId, 'NOT_FOUND', "Endpoint tidak tersedia. Hanya /api/saipul yang terbuka untuk akses publik."));
   }
 
   if (req.method === 'OPTIONS') {
@@ -775,56 +1047,39 @@ export default async function handler(req, res) {
     : (Array.isArray(forwardedHeader) ? forwardedHeader[0].trim() : null);
   const rawIp = firstForwardedIp || req.socket?.remoteAddress || '127.0.0.1';
 
-  if (applyRateLimit(rawIp)) {
-    res.statusCode = 429;
-    res.setHeader('Content-Type', 'application/json');
-    return res.end(JSON.stringify({
-      success: false,
-      error: "Terlalu banyak permintaan (Rate limit exceeded). Mohon coba lagi beberapa saat."
-    }));
+  const rate = applyRateLimit(rawIp);
+  const rateHeaders = {
+    'X-RateLimit-Limit': String(rate.limit),
+    'X-RateLimit-Remaining': String(rate.remaining),
+    'X-Request-Id': requestId
+  };
+  if (typeof res.setHeader === 'function') {
+    res.setHeader('X-RateLimit-Limit', rateHeaders['X-RateLimit-Limit']);
+    res.setHeader('X-RateLimit-Remaining', rateHeaders['X-RateLimit-Remaining']);
   }
 
-  // GET Request (Healthcheck atau Quick Query)
+  if (rate.limited) {
+    return sendJson(429, errorPayload(requestId, 'RATE_LIMITED', "Terlalu banyak permintaan (Rate limit exceeded). Mohon coba lagi beberapa saat."));
+  }
+
+  // GET Request (Healthcheck, Stats, atau Quick Query)
   if (req.method === 'GET') {
-    const url = new URL(req.url, `http://${req.headers?.host || 'localhost'}`);
+    const url = new URL(req.url || '/api/saipul', `http://${req.headers?.host || 'localhost'}`);
     const query = url.searchParams.get('q') || url.searchParams.get('message');
+    const sessionId = normalizeSessionId(url.searchParams.get('sessionId'));
+    const model = normalizeModel(url.searchParams.get('model'));
+    const language = normalizeLanguage(url.searchParams.get('language'));
+
+    if (url.searchParams.get('stats') === '1' || url.searchParams.get('stats') === 'true' || url.searchParams.get('action') === 'stats') {
+      return sendJson(200, buildStatsPayload(requestId));
+    }
 
     if (!query) {
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({
-        status: "online",
-        service: "SaipulAI Unified Dual-Engine API",
-        version: "8.0.0",
-        architecture: "Harmonized Dual-Engine (Shared On-Device & REST API Intelligence)",
-        description: "Ekosistem terpadu SaipulAI v8.0.0: Inferensi On-Device Browser dan REST API Serverless ditenagai Universal Knowledge Base (getUnifiedKnowledgeBase), smartKBQuery, Deep Neural Pipeline, NLU, Math Engine, Analitik Data, dan Konteks Percakapan yang selaras 100%.",
-        capabilities: [
-          "Streaming Respons Server-Sent Events (SSE): Streaming token kata demi kata real-time",
-          "Pemahaman Semantik Kalimat & Deteksi Sarkasme / Inversi Valensi",
-          "Universal Knowledge Base: 22+ Proyek, Sertifikat, Keahlian, Hobi, Bahasa, Artikel Blog, Dokumen AIDoc, dan Akademik KKN",
-          "Mesin Pencari Cerdas: Pencarian multi-strategi (smartKBQuery) & penalaran semantik mendalam (processDeepNeuralQuery)",
-          "Kalkulator Matematika Lanjutan: Persamaan Linear, Kuadrat ABC, Integral & Turunan",
-          "Analitik Data Deterministik & Teori Probabilitas",
-          "Prediksi & Proyeksi Tren (Harga, Cuaca, Penjualan, Topik Bebas)",
-          "Memori Percakapan Multi-turn (History Payload Support)"
-        ],
-        endpoints: {
-          chat: { method: "POST", path: "/api/saipul", body: { message: "string", style: "friendly|formal", stream: true } },
-          stream: { method: "GET", path: "/api/saipul?q=YOUR_QUERY&stream=true" },
-          quick: { method: "GET", path: "/api/saipul?q=YOUR_QUERY" }
-        },
-        security: "Zero Sensitive Keys Required • PII Filter Active • In-Memory Rate Limiting • 64KB Payload Limit • OWASP Headers",
-        knowledgeStatistics: getDataStatistics(getKnowledgeBase())
-      }));
+      return sendJson(200, buildHealthPayload(requestId));
     }
 
     if (query.length > MAX_QUERY_LENGTH) {
-      res.statusCode = 400;
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({
-        success: false,
-        error: `Panjang karakter pertanyaan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`
-      }));
+      return sendJson(400, errorPayload(requestId, 'VALIDATION_ERROR', `Panjang karakter pertanyaan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`));
     }
 
     const isStream = url.searchParams.get('stream') === 'true' ||
@@ -832,15 +1087,15 @@ export default async function handler(req, res) {
       url.searchParams.get('sse') === 'true' ||
       req.headers?.accept?.includes('text/event-stream');
 
-    const resObj = generateResponse(query);
+    const resObj = generateResponse(query, { model, language, history: resolveRequestHistory(sessionId, []) });
+    if (sessionId) appendSessionTurns(sessionId, query, resObj.reply);
+    const payloadOpts = { requestId, sessionId, model, language, ad: await resolveApiAd(resObj) };
 
     if (isStream && typeof res.writeHead === 'function') {
-      return sendSseResponse(res, resObj, query, req);
+      return sendSseResponse(res, resObj, query, req, rateHeaders, payloadOpts);
     }
 
-    res.statusCode = 200;
-    res.setHeader('Content-Type', 'application/json');
-    return res.end(JSON.stringify(buildJsonResponsePayload(resObj, query)));
+    return sendJson(200, buildJsonResponsePayload(resObj, query, payloadOpts));
   }
 
   // POST Request
@@ -850,54 +1105,51 @@ export default async function handler(req, res) {
       parsed = await parseRequestBody(req);
     } catch (err) {
       if (err && err.message === 'PAYLOAD_TOO_LARGE') {
-        res.statusCode = 413;
-        res.setHeader('Content-Type', 'application/json');
-        return res.end(JSON.stringify({
-          success: false,
-          error: `Ukuran payload melebihi batas maksimum (${MAX_PAYLOAD_BYTES / 1024} KB).`
-        }));
+        return sendJson(413, errorPayload(requestId, 'PAYLOAD_TOO_LARGE', `Ukuran payload melebihi batas maksimum (${MAX_PAYLOAD_BYTES / 1024} KB).`));
       }
-      res.statusCode = 400;
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({
-        success: false,
-        error: "Format JSON tidak valid atau terjadi kesalahan parsing."
-      }));
+      return sendJson(400, errorPayload(requestId, 'VALIDATION_ERROR', "Format JSON tidak valid atau terjadi kesalahan parsing."));
     }
 
     try {
+      // Feedback action (single-path allowlist: no separate route needed)
+      if (parsed.action === 'feedback') {
+        const rating = parsed.rating;
+        if (rating !== 'up' && rating !== 'down') {
+          return sendJson(400, errorPayload(requestId, 'VALIDATION_ERROR', "Parameter 'rating' harus bernilai 'up' atau 'down'."));
+        }
+        feedbackStore.push({
+          rating,
+          message: typeof parsed.message === 'string' ? parsed.message.slice(0, MAX_QUERY_LENGTH) : undefined,
+          reply: typeof parsed.reply === 'string' ? parsed.reply.slice(0, MAX_QUERY_LENGTH) : undefined,
+          requestId,
+          timestamp: new Date().toISOString()
+        });
+        if (feedbackStore.length > MAX_FEEDBACK_STORED) {
+          feedbackStore.splice(0, feedbackStore.length - MAX_FEEDBACK_STORED);
+        }
+        return sendJson(202, { success: true, stored: true, storage: 'in-memory', requestId });
+      }
+
       const message = parsed.message || parsed.query || parsed.text;
       const style = parsed.style || 'friendly';
       const history = parsed.history || parsed.conversationHistory || [];
+      const model = normalizeModel(parsed.model);
+      const language = normalizeLanguage(parsed.language);
+      const sessionId = normalizeSessionId(parsed.sessionId);
 
       if (!message || typeof message !== 'string' || !message.trim()) {
-        res.statusCode = 400;
-        res.setHeader('Content-Type', 'application/json');
-        return res.end(JSON.stringify({
-          success: false,
-          error: "Parameter 'message' diperlukan dan tidak boleh kosong."
-        }));
+        return sendJson(400, errorPayload(requestId, 'VALIDATION_ERROR', "Parameter 'message' diperlukan dan tidak boleh kosong."));
       }
 
       if (message.length > MAX_QUERY_LENGTH) {
-        res.statusCode = 400;
-        res.setHeader('Content-Type', 'application/json');
-        return res.end(JSON.stringify({
-          success: false,
-          error: `Panjang karakter pesan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`
-        }));
+        return sendJson(400, errorPayload(requestId, 'VALIDATION_ERROR', `Panjang karakter pesan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`));
       }
 
       // PII Security Check — detektor bersama dengan jalur browser (piiDetector)
       // ditambah pola spesifik API (password=kredensial eksplisit).
       const hasPII = PII_PATTERNS.some(pat => pat.test(message)) || detectPII(message).length > 0;
       if (hasPII) {
-        res.statusCode = 400;
-        res.setHeader('Content-Type', 'application/json');
-        return res.end(JSON.stringify({
-          success: false,
-          error: "Pesan mengandung data sensitif (nomor kartu/NIK/password). Demi keamanan, permintaan ini ditolak."
-        }));
+        return sendJson(400, errorPayload(requestId, 'PII_BLOCKED', "Pesan mengandung data sensitif (nomor kartu/NIK/password). Demi keamanan, permintaan ini ditolak."));
       }
 
       const isStream = parsed.stream === true ||
@@ -905,42 +1157,42 @@ export default async function handler(req, res) {
         parsed.sse === true ||
         req.headers?.accept?.includes('text/event-stream');
 
-      const sanitizedHistory = sanitizeHistory(history);
-      const resObj = generateResponse(message, { style, history: sanitizedHistory });
+      const mergedHistory = resolveRequestHistory(sessionId, history);
+      const resObj = generateResponse(message, { style, history: mergedHistory, model, language });
+      if (sessionId) appendSessionTurns(sessionId, message, resObj.reply);
+      const payloadOpts = { requestId, sessionId, model, language, ad: await resolveApiAd(resObj) };
 
       if (isStream && typeof res.writeHead === 'function') {
-        return sendSseResponse(res, resObj, message, req);
+        return sendSseResponse(res, resObj, message, req, rateHeaders, payloadOpts);
       }
 
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify(buildJsonResponsePayload(resObj, message)));
+      return sendJson(200, buildJsonResponsePayload(resObj, message, payloadOpts));
     } catch {
-      res.statusCode = 500;
-      res.setHeader('Content-Type', 'application/json');
-      return res.end(JSON.stringify({
-        success: false,
-        error: "Terjadi kesalahan saat memproses permintaan JSON."
-      }));
+      return sendJson(500, errorPayload(requestId, 'INTERNAL_ERROR', "Terjadi kesalahan saat memproses permintaan JSON."));
     }
   }
 
-  res.statusCode = 405;
-  res.setHeader('Content-Type', 'application/json');
-  return res.end(JSON.stringify({ success: false, error: "Metode HTTP tidak didukung. Gunakan GET atau POST." }));
+  return sendJson(405, errorPayload(requestId, 'METHOD_NOT_ALLOWED', "Metode HTTP tidak didukung. Gunakan GET atau POST."));
 }
 
 /**
  * Handler Khusus saat berjalan di Netlify Functions / AWS Lambda
  */
 export async function handleNetlifyEvent(event) {
+  const requestId = generateRequestId();
   const headers = {
-    ...SECURITY_HEADERS,
+    ...getSecurityHeaders(event.headers || {}),
+    'X-Request-Id': requestId,
     'Content-Type': 'application/json'
   };
+  const jsonError = (statusCode, code, error) => ({
+    statusCode,
+    headers,
+    body: JSON.stringify(errorPayload(requestId, code, error))
+  });
 
   if (!isAllowedPublicApiPath(event.path || event.rawUrl)) {
-    return { statusCode: 404, headers, body: NOT_FOUND_ERROR_PAYLOAD };
+    return jsonError(404, 'NOT_FOUND', "Endpoint tidak tersedia. Hanya /api/saipul yang terbuka untuk akses publik.");
   }
 
   if (event.httpMethod === 'OPTIONS') {
@@ -954,138 +1206,127 @@ export async function handleNetlifyEvent(event) {
     event.requestContext?.identity?.sourceIp ||
     '127.0.0.1';
 
-  if (applyRateLimit(rawIp)) {
-    return {
-      statusCode: 429,
-      headers,
-      body: JSON.stringify({
-        success: false,
-        error: "Terlalu banyak permintaan (Rate limit exceeded). Mohon coba lagi beberapa saat."
-      })
-    };
+  const rate = applyRateLimit(rawIp);
+  headers['X-RateLimit-Limit'] = String(rate.limit);
+  headers['X-RateLimit-Remaining'] = String(rate.remaining);
+
+  if (rate.limited) {
+    return jsonError(429, 'RATE_LIMITED', "Terlalu banyak permintaan (Rate limit exceeded). Mohon coba lagi beberapa saat.");
   }
 
   if (event.httpMethod === 'GET') {
-    const query = event.queryStringParameters?.q || event.queryStringParameters?.message;
+    const params = event.queryStringParameters || {};
+    const query = params.q || params.message;
+    const sessionId = normalizeSessionId(params.sessionId);
+    const model = normalizeModel(params.model);
+    const language = normalizeLanguage(params.language);
+
+    if (params.stats === '1' || params.stats === 'true' || params.action === 'stats') {
+      return { statusCode: 200, headers, body: JSON.stringify(buildStatsPayload(requestId)) };
+    }
+
     if (!query) {
-      return {
-        statusCode: 200,
-        headers,
-        body: JSON.stringify({
-          status: "online",
-          service: "SaipulAI Unified Dual-Engine API",
-          version: "8.0.0",
-          architecture: "Harmonized Dual-Engine (Shared On-Device & REST API Intelligence)",
-          description: "Ekosistem terpadu SaipulAI v8.0.0: Inferensi On-Device Browser dan REST API Serverless ditenagai Universal Knowledge Base (getUnifiedKnowledgeBase), smartKBQuery, Deep Neural Pipeline, NLU, Math Engine, Analitik Data, dan Konteks Percakapan yang selaras 100%."
-        })
-      };
+      return { statusCode: 200, headers, body: JSON.stringify(buildHealthPayload(requestId)) };
     }
 
     if (query.length > MAX_QUERY_LENGTH) {
-      return {
-        statusCode: 400,
-        headers,
-        body: JSON.stringify({
-          success: false,
-          error: `Panjang karakter pertanyaan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`
-        })
-      };
+      return jsonError(400, 'VALIDATION_ERROR', `Panjang karakter pertanyaan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`);
     }
 
-    const resObj = generateResponse(query);
-    const isStream = event.queryStringParameters?.stream === 'true' ||
-      event.queryStringParameters?.stream === '1' ||
-      event.queryStringParameters?.sse === 'true' ||
+    const resObj = generateResponse(query, { model, language, history: resolveRequestHistory(sessionId, []) });
+    if (sessionId) appendSessionTurns(sessionId, query, resObj.reply);
+    const payloadOpts = { requestId, sessionId, model, language, ad: await resolveApiAd(resObj) };
+    const isStream = params.stream === 'true' ||
+      params.stream === '1' ||
+      params.sse === 'true' ||
       event.headers?.accept?.includes('text/event-stream');
 
     if (isStream) {
-      return formatNetlifySse(resObj, query, headers);
+      // Netlify/Lambda buffers the full SSE body (no incremental flush).
+      return formatNetlifySse(resObj, query, headers, payloadOpts);
     }
 
     return {
       statusCode: 200,
       headers,
-      body: JSON.stringify(buildJsonResponsePayload(resObj, query))
+      body: JSON.stringify(buildJsonResponsePayload(resObj, query, payloadOpts))
     };
   }
 
   if (event.httpMethod === 'POST') {
     if (typeof event.body === 'string' && Buffer.byteLength(event.body) > MAX_PAYLOAD_BYTES) {
-      return {
-        statusCode: 413,
-        headers,
-        body: JSON.stringify({
-          success: false,
-          error: `Ukuran payload melebihi batas maksimum (${MAX_PAYLOAD_BYTES / 1024} KB).`
-        })
-      };
+      return jsonError(413, 'PAYLOAD_TOO_LARGE', `Ukuran payload melebihi batas maksimum (${MAX_PAYLOAD_BYTES / 1024} KB).`);
     }
 
     let parsed = {};
     try {
       parsed = typeof event.body === 'string' ? JSON.parse(event.body || '{}') : (event.body || {});
     } catch {
+      return jsonError(400, 'VALIDATION_ERROR', "Format JSON tidak valid.");
+    }
+
+    if (parsed.action === 'feedback') {
+      const rating = parsed.rating;
+      if (rating !== 'up' && rating !== 'down') {
+        return jsonError(400, 'VALIDATION_ERROR', "Parameter 'rating' harus bernilai 'up' atau 'down'.");
+      }
+      feedbackStore.push({
+        rating,
+        message: typeof parsed.message === 'string' ? parsed.message.slice(0, MAX_QUERY_LENGTH) : undefined,
+        reply: typeof parsed.reply === 'string' ? parsed.reply.slice(0, MAX_QUERY_LENGTH) : undefined,
+        requestId,
+        timestamp: new Date().toISOString()
+      });
+      if (feedbackStore.length > MAX_FEEDBACK_STORED) {
+        feedbackStore.splice(0, feedbackStore.length - MAX_FEEDBACK_STORED);
+      }
       return {
-        statusCode: 400,
+        statusCode: 202,
         headers,
-        body: JSON.stringify({ success: false, error: "Format JSON tidak valid." })
+        body: JSON.stringify({ success: true, stored: true, storage: 'in-memory', requestId })
       };
     }
 
     const message = parsed.message || parsed.query || parsed.text;
     const style = parsed.style || 'friendly';
     const history = parsed.history || parsed.conversationHistory || [];
+    const model = normalizeModel(parsed.model);
+    const language = normalizeLanguage(parsed.language);
+    const sessionId = normalizeSessionId(parsed.sessionId);
 
     if (!message || typeof message !== 'string' || !message.trim()) {
-      return {
-        statusCode: 400,
-        headers,
-        body: JSON.stringify({ success: false, error: "Parameter 'message' diperlukan dan tidak boleh kosong." })
-      };
+      return jsonError(400, 'VALIDATION_ERROR', "Parameter 'message' diperlukan dan tidak boleh kosong.");
     }
 
     if (message.length > MAX_QUERY_LENGTH) {
-      return {
-        statusCode: 400,
-        headers,
-        body: JSON.stringify({
-          success: false,
-          error: `Panjang karakter pesan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`
-        })
-      };
+      return jsonError(400, 'VALIDATION_ERROR', `Panjang karakter pesan melebihi batas maksimum (${MAX_QUERY_LENGTH} karakter).`);
     }
 
     if (PII_PATTERNS.some(pat => pat.test(message)) || detectPII(message).length > 0) {
-      return {
-        statusCode: 400,
-        headers,
-        body: JSON.stringify({ success: false, error: "Pesan mengandung data sensitif (nomor kartu/NIK/password). Permintaan ditolak." })
-      };
+      return jsonError(400, 'PII_BLOCKED', "Pesan mengandung data sensitif (nomor kartu/NIK/password). Permintaan ditolak.");
     }
 
-    const sanitizedHistory = sanitizeHistory(history);
-    const resObj = generateResponse(message, { style, history: sanitizedHistory });
+    const mergedHistory = resolveRequestHistory(sessionId, history);
+    const resObj = generateResponse(message, { style, history: mergedHistory, model, language });
+    if (sessionId) appendSessionTurns(sessionId, message, resObj.reply);
+    const payloadOpts = { requestId, sessionId, model, language, ad: await resolveApiAd(resObj) };
     const isStream = parsed.stream === true ||
       parsed.stream === 'true' ||
       parsed.sse === true ||
       event.headers?.accept?.includes('text/event-stream');
 
     if (isStream) {
-      return formatNetlifySse(resObj, message, headers);
+      return formatNetlifySse(resObj, message, headers, payloadOpts);
     }
 
     return {
       statusCode: 200,
       headers,
-      body: JSON.stringify(buildJsonResponsePayload(resObj, message))
+      body: JSON.stringify(buildJsonResponsePayload(resObj, message, payloadOpts))
     };
   }
 
-  return {
-    statusCode: 405,
-    headers,
-    body: JSON.stringify({ success: false, error: "Metode HTTP tidak didukung." })
-  };
+  return jsonError(405, 'METHOD_NOT_ALLOWED', "Metode HTTP tidak didukung.");
 }
 
 // Ekspor Mesin Pengetahuan & Pencarian Cerdas Terpadu serta Streaming SSE

@@ -5,12 +5,14 @@ import {
   Music, Bookmark
 } from 'lucide-react';
 import useVideoPlayer from '../../hooks/useVideoPlayer';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 
 const ShortsPlayer = ({ short, onNext, onPrevious, onClose }) => {
   const videoRef = useRef(null);
   const [isLiked, setIsLiked] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
   const [showComments, setShowComments] = useState(false);
+  const isStreamingReadOnly = useReadOnlyControl('streamingDisabled');
   
   const {
     isPlaying,
@@ -61,6 +63,7 @@ const ShortsPlayer = ({ short, onNext, onPrevious, onClose }) => {
   }, []);
 
   const handleLike = () => {
+    if (isStreamingReadOnly) return;
     setIsLiked(!isLiked);
     // Save to liked shorts
   };
@@ -136,7 +139,9 @@ const ShortsPlayer = ({ short, onNext, onPrevious, onClose }) => {
         <div className="absolute right-4 bottom-20 flex flex-col items-center gap-6">
           <button 
             onClick={handleLike}
-            className="flex flex-col items-center"
+            disabled={isStreamingReadOnly}
+            title={isStreamingReadOnly ? 'Interaksi streaming dinonaktifkan sementara' : 'Suka'}
+            className="flex flex-col items-center disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <div className={`w-12 h-12 rounded-full flex items-center justify-center ${
               isLiked ? 'bg-red-500/20' : 'bg-white/10'

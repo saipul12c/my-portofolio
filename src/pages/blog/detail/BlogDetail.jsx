@@ -21,6 +21,7 @@ import {
 import { normalizeAuthorSlug } from "../services/authorProfileService";
 import { useMaintenance } from "../../../context/useMaintenance";
 import SEO from "../../../components/SEO";
+import AdSlot from "../../../components/ads/AdSlot";
 import {
   FiArrowLeft,
   FiCalendar,
@@ -958,6 +959,8 @@ export default function BlogDetail() {
                 </div>
               </section>
             )}
+
+            <AdSlot placement="blog-article" />
 
             {/* Profil Penulis */}
             {(post.author || post.authorAvatar || post.authorBio) && (

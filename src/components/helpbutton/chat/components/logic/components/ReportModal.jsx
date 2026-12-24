@@ -183,12 +183,41 @@ export default function ReportModal({ open, onClose, onSubmit, messageId, messag
       }
     }
 
+    // sinkronisasi jarak jauh (best-effort, tidak pernah throw):
+    // bila Supabase aktif laporan diteruskan; bila tidak/gagal, syncReport
+    // mengantrekannya ke localStorage untuk dikirim saat server terhubung.
+    let remoteStatus = 'queued_local';
+    try {
+      const { syncReport } = await import('../../../../../../services/saipulSyncService.js').catch(() => ({}));
+      if (typeof syncReport === 'function') {
+        const syncResult = await syncReport({
+          messageText: safePayload.messageSnippet,
+          messageSnippet: safePayload.messageSnippet,
+          reason: safePayload.reason,
+          category: safePayload.category,
+          severity: safePayload.severity,
+          containsPersonalData: safePayload.containsPersonalData,
+          contactInfo: safePayload.contactInfo,
+          details: safePayload.details,
+          attachments: (safePayload.attachments || []).map((a) => ({ name: a.name, size: a.size, type: a.type })),
+          messageId: safePayload.messageId,
+          conversationId: safePayload.conversationId,
+          messageTimestamp: safePayload.messageTimestamp,
+          timestamp: safePayload.timestamp,
+          version: safePayload.version || null,
+        });
+        remoteStatus = syncResult?.delivered ? 'delivered' : syncResult?.queued ? 'queued_local' : 'failed';
+      }
+    } catch {
+      remoteStatus = 'queued_local';
+    }
+
     // persist report locally (best-effort) so response generator can use it
     try {
       const keyReports = 'saipul_chat_reports';
       const existing = storageService.get(keyReports, []);
       const safeExisting = Array.isArray(existing) ? existing : [];
-      const toStore = { ...safePayload, storedAt: new Date().toISOString() };
+      const toStore = { ...safePayload, remoteStatus, storedAt: new Date().toISOString() };
       safeExisting.push(toStore);
       // keep only recent 200 reports to bound size
       const trimmed = safeExisting.slice(-200);
@@ -370,7 +399,7 @@ export default function ReportModal({ open, onClose, onSubmit, messageId, messag
         {submitted && (
           <div className="text-center">
             <div className="text-lg font-semibold mb-2">Terima kasih — Laporan diterima</div>
-            <div className="text-sm text-gray-300 mb-4">Tim kami akan meninjau laporan ini. Jika Anda memberi izin, kami mungkin menghubungi Anda untuk informasi tambahan.</div>
+            <div className="text-sm text-gray-300 mb-4">Laporan diterima dan disimpan. Jika sinkronisasi server aktif, laporan diteruskan ke tim peninjau; jika tidak, laporan tetap tersimpan aman di perangkat ini dan akan terkirim saat server terhubung. Jika Anda memberi izin kontak, kami dapat menghubungi Anda bila laporan berhasil diteruskan.</div>
             <div className="flex justify-center gap-2">
               <button onClick={() => { setSubmitted(false); setStep(1); setDetails([]); setCustomReason(''); setContactInfo(''); setAllowContact(false); setContainsPersonalData(false); }} className="px-3 py-1 rounded-md bg-gray-800 text-sm text-gray-300">Laporkan lagi</button>
               <button onClick={onClose} className="px-3 py-1 rounded-md bg-red-600 text-sm text-white">Tutup</button>

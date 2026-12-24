@@ -15,6 +15,33 @@ CREATE TABLE IF NOT EXISTS public.system_config (
 
 ALTER TABLE public.system_config ENABLE ROW LEVEL SECURITY;
 
+-- Helper admin bersama: role ADMIN/SUPER_ADMIN DAN (tanpa faktor MFA terverifikasi ATAU sesi sudah aal2)
+CREATE OR REPLACE FUNCTION public.is_maintenance_admin()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT (
+    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
+    OR EXISTS (
+      SELECT 1 FROM public.users me
+      WHERE me.id = (select auth.uid())
+        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
+    )
+  )
+  AND (
+    NOT EXISTS (
+      SELECT 1 FROM auth.mfa_factors f
+      WHERE f.user_id = (select auth.uid()) AND f.status = 'verified'
+    )
+    OR COALESCE((select auth.jwt()) ->> 'aal', 'aal1') = 'aal2'
+  );
+$$;
+
+GRANT EXECUTE ON FUNCTION public.is_maintenance_admin() TO anon, authenticated, service_role;
+
 -- Policy baca publik agar seluruh pengunjung dapat memeriksa status maintenance
 DROP POLICY IF EXISTS "Anyone can view config" ON public.system_config;
 CREATE POLICY "Anyone can view config"
@@ -29,20 +56,10 @@ CREATE POLICY "Admins can manage config"
   FOR ALL
   TO authenticated
   USING (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   )
   WITH CHECK (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   );
 
 -- Explicit GRANTs (Standar Supabase Data API)
@@ -156,12 +173,7 @@ CREATE POLICY "Admins can view maintenance logs"
   FOR SELECT
   TO authenticated
   USING (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   );
 
 DROP POLICY IF EXISTS "Admins can insert maintenance logs" ON public.maintenance_logs;
@@ -170,12 +182,7 @@ CREATE POLICY "Admins can insert maintenance logs"
   FOR INSERT
   TO authenticated
   WITH CHECK (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   );
 
 DROP POLICY IF EXISTS "Admins can delete maintenance logs" ON public.maintenance_logs;
@@ -184,12 +191,7 @@ CREATE POLICY "Admins can delete maintenance logs"
   FOR DELETE
   TO authenticated
   USING (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   );
 
 GRANT SELECT, INSERT, DELETE ON public.maintenance_logs TO authenticated;
@@ -211,25 +213,77 @@ CREATE POLICY "Admins can manage private maintenance config"
   FOR ALL
   TO authenticated
   USING (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   )
   WITH CHECK (
-    UPPER(COALESCE((select auth.jwt()) -> 'app_metadata' ->> 'role', '')) IN ('ADMIN', 'SUPER_ADMIN')
-    OR EXISTS (
-      SELECT 1 FROM public.users me
-      WHERE me.id = (select auth.uid())
-        AND UPPER(me.role) IN ('ADMIN', 'SUPER_ADMIN')
-    )
+    (select public.is_maintenance_admin())
   );
 
 REVOKE ALL ON public.maintenance_private_config FROM anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.maintenance_private_config TO authenticated;
 GRANT ALL ON public.maintenance_private_config TO service_role;
+
+-- 3b. Penghitung pemakaian Bypass Token (dipakai src/pages/admin/maintenance/components/AccessBypassTab.jsx)
+--     Disimpan di tabel terpisah agar update metrik tidak memicu realtime pada public.system_config.
+CREATE TABLE IF NOT EXISTS public.maintenance_bypass_token_usage (
+  token_id TEXT PRIMARY KEY,
+  usage_count BIGINT NOT NULL DEFAULT 0,
+  last_used_at TIMESTAMPTZ
+);
+
+ALTER TABLE public.maintenance_bypass_token_usage ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.increment_bypass_token_usage(token_id TEXT)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF token_id IS NULL OR length(trim(token_id)) = 0 THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.maintenance_bypass_token_usage (token_id, usage_count, last_used_at)
+  VALUES (trim(token_id), 1, now())
+  ON CONFLICT (token_id) DO UPDATE
+    SET usage_count = public.maintenance_bypass_token_usage.usage_count + 1,
+        last_used_at = now();
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_bypass_token_usage()
+RETURNS JSONB
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  -- Hanya admin maintenance yang boleh melihat agregat ini (sebelumnya semua
+  -- user terautentikasi, termasuk akun Live Discussion biasa, bisa meng-enumerasi).
+  IF NOT public.is_maintenance_admin() THEN
+    RETURN '{}'::jsonb;
+  END IF;
+
+  RETURN (
+    SELECT COALESCE(
+      jsonb_object_agg(
+        token_id,
+        jsonb_build_object('usageCount', usage_count, 'lastUsedAt', last_used_at)
+      ),
+      '{}'::jsonb
+    )
+    FROM public.maintenance_bypass_token_usage
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.increment_bypass_token_usage(TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.get_bypass_token_usage() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.increment_bypass_token_usage(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_bypass_token_usage() TO authenticated;
+GRANT ALL ON public.maintenance_bypass_token_usage TO service_role;
 
 -- 4. Aktifkan Supabase Realtime pada public.system_config
 --    Agar perubahan status di Dashboard Maintenance langsung sinkron otomatis ke semua halaman pengunjung!

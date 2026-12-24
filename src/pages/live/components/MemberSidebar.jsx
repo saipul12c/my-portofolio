@@ -1,177 +1,238 @@
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Users, Search, Circle, ShieldCheck, X, MessageSquare, History } from 'lucide-react';
+import { Users, Search, ShieldCheck, X, MessageCircle } from 'lucide-react';
 
-export const MemberSidebar = ({ 
-  isOpen, 
-  onClose, 
-  onlineUsers = [], 
-  allProfiles = [], 
-  messages = [], 
+export const MemberSidebar = ({
+  isOpen,
+  onClose,
+  onlineUsers = [],
+  allProfiles = [],
+  messages = [],
   currentUser,
   onSelectMember,
-  onSelectMessage
+  onSelectMessage,
+  onDirectMessage
 }) => {
   const [search, setSearch] = useState('');
-  const [searchMode, setSearchMode] = useState('members'); // 'members' or 'messages'
+  const [searchMode, setSearchMode] = useState('members');
 
   const filteredMembers = React.useMemo(() => {
     if (!isOpen) return [];
     const q = search.toLowerCase();
-    return allProfiles.filter(profile => 
-      profile.username?.toLowerCase().includes(q) ||
-      profile.nama?.toLowerCase().includes(q)
+    return allProfiles.filter(
+      (profile) =>
+        profile.username?.toLowerCase().includes(q) ||
+        profile.nama?.toLowerCase().includes(q)
     );
   }, [isOpen, allProfiles, search]);
 
   const filteredMessages = React.useMemo(() => {
     if (!isOpen) return [];
     const q = search.toLowerCase();
-    return messages.filter(msg => 
-      msg.content?.toLowerCase().includes(q) ||
-      msg.username?.toLowerCase().includes(q)
-    ).slice(0, 50);
+    return messages
+      .filter(
+        (msg) =>
+          msg.content?.toLowerCase().includes(q) ||
+          msg.username?.toLowerCase().includes(q)
+      )
+      .slice(0, 50);
   }, [isOpen, messages, search]);
 
   return (
     <AnimatePresence>
       {isOpen && (
-        <>
-          <motion.div 
+        <div
+          className="fixed inset-0 z-[90]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Daftar anggota dan pencarian pesan"
+        >
+          <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80]"
+            className="absolute inset-0 bg-[var(--theme-overlay)]"
           />
-          <motion.div
+          <motion.aside
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed top-0 right-0 h-full w-full sm:w-[380px] max-w-full bg-[var(--theme-surface)]/98 backdrop-blur-3xl border-l border-[var(--theme-border)] z-[90] flex flex-col shadow-2xl"
+            transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+            className="absolute top-0 right-0 h-full w-full sm:w-[360px] max-w-full bg-[var(--theme-surface)] border-l border-[var(--theme-border)] flex flex-col shadow-2xl"
           >
             {/* Header */}
-            <div className="p-5 sm:p-7 border-b border-[var(--theme-border)] flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className={`p-2.5 sm:p-3 rounded-2xl transition-all ${searchMode === 'members' ? 'bg-indigo-500/20 text-indigo-400' : 'bg-cyan-500/20 text-cyan-400'}`}>
-                  {searchMode === 'members' ? <Users className="w-5 h-5 sm:w-6 sm:h-6" /> : <MessageSquare className="w-5 h-5 sm:w-6 sm:h-6" />}
-                </div>
+            <div className="h-16 px-5 border-b border-[var(--theme-border)] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <Users className="w-5 h-5 text-[var(--theme-accent-text)]" aria-hidden="true" />
                 <div>
-                  <h3 className="font-black uppercase tracking-tight text-base sm:text-lg text-[var(--theme-text)]">Eksplorasi Sinyal</h3>
-                  <p className="text-[9px] sm:text-[10px] text-[var(--theme-text-muted)] font-bold uppercase tracking-wider">Daftar Anggota & Arsip Pesan</p>
+                  <h2 className="text-sm font-bold text-[var(--theme-text)] leading-tight">
+                    Komunitas
+                  </h2>
+                  <p className="text-xs text-[var(--theme-text-muted)] leading-tight">
+                    {onlineUsers.length} anggota online
+                  </p>
                 </div>
               </div>
-              <button 
-                onClick={onClose} 
-                className="p-2 sm:p-3 hover:bg-[var(--theme-surface-hover)] rounded-2xl transition-colors text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]"
-                title="Tutup"
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Tutup panel komunitas"
+                className="w-10 h-10 flex items-center justify-center rounded-xl text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
               >
-                <X className="w-5 h-5 sm:w-6 sm:h-6" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Mode Switcher */}
-            <div className="px-5 sm:px-7 pt-4 sm:pt-6 flex gap-2">
-               <button 
-                onClick={() => setSearchMode('members')}
-                className={`flex-1 py-2.5 sm:py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${searchMode === 'members' ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40' : 'bg-[var(--theme-surface-hover)] text-[var(--theme-text-muted)] border border-transparent hover:text-[var(--theme-text)]'}`}
-               >
-                 Anggota ({filteredMembers.length})
-               </button>
-               <button 
-                onClick={() => setSearchMode('messages')}
-                className={`flex-1 py-2.5 sm:py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${searchMode === 'messages' ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40' : 'bg-[var(--theme-surface-hover)] text-[var(--theme-text-muted)] border border-transparent hover:text-[var(--theme-text)]'}`}
-               >
-                 Pesan ({filteredMessages.length})
-               </button>
+            {/* Tabs */}
+            <div className="px-4 pt-4">
+              <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)]">
+                <button
+                  type="button"
+                  onClick={() => setSearchMode('members')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                    searchMode === 'members'
+                      ? 'bg-[var(--theme-surface)] text-[var(--theme-text)] border border-[var(--theme-border)]'
+                      : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                  }`}
+                >
+                  Anggota ({filteredMembers.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSearchMode('messages')}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                    searchMode === 'messages'
+                      ? 'bg-[var(--theme-surface)] text-[var(--theme-text)] border border-[var(--theme-border)]'
+                      : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                  }`}
+                >
+                  Pesan ({filteredMessages.length})
+                </button>
+              </div>
             </div>
 
-            {/* Search Input */}
-            <div className="p-5 sm:p-7">
-              <div className="relative group/search">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--theme-text-muted)] group-focus-within/search:text-cyan-400 transition-colors" />
-                <input 
-                  type="text" 
-                  placeholder={searchMode === 'members' ? "Cari nama anggota..." : "Cari teks sinyal..."}
+            {/* Search */}
+            <div className="p-4">
+              <div className="relative">
+                <Search
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--theme-text-muted)] pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  aria-label={searchMode === 'members' ? 'Cari anggota' : 'Cari pesan'}
+                  placeholder={searchMode === 'members' ? 'Cari nama anggota...' : 'Cari isi pesan...'}
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  className="w-full pl-11 pr-5 py-3 sm:py-3.5 bg-[var(--theme-surface-hover)] border border-[var(--theme-border)] rounded-2xl text-xs sm:text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)] focus:outline-none focus:ring-4 focus:ring-cyan-500/10 focus:border-cyan-500/30 transition-all font-bold"
+                  className="w-full min-h-[42px] pl-10 pr-4 bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] rounded-xl text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent)]/20 focus:border-[var(--theme-accent)] transition-colors"
                 />
               </div>
             </div>
 
-            {/* Content List */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar px-4 pb-6 space-y-2">
+            {/* List */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar px-3 pb-6 space-y-1.5">
               {searchMode === 'members' ? (
                 filteredMembers.length === 0 ? (
-                  <div className="text-center py-12 text-[var(--theme-text-muted)] text-xs">
-                    Tidak ada anggota yang cocok dengan pencarian
-                  </div>
+                  <p className="text-center py-12 text-sm text-[var(--theme-text-muted)]">
+                    Tidak ada anggota yang cocok.
+                  </p>
                 ) : (
                   filteredMembers.map((member) => {
-                    const isOnline = onlineUsers.some(u => u.id === member.id);
+                    const isOnline = onlineUsers.some((u) => u.id === member.id);
                     const isMe = currentUser?.id === member.id;
                     return (
-                      <motion.div
-                        key={member.id}
+                      <div key={member.id} className={`flex items-center gap-1 rounded-xl hover:bg-[var(--theme-surface-hover)] transition-colors ${isMe ? '' : ''}`}>
+                      <button
+                        type="button"
                         onClick={() => onSelectMember?.(member)}
-                        whileHover={{ x: 3, backgroundColor: 'rgba(255,255,255,0.03)' }}
-                        className="flex items-center gap-3.5 p-3 rounded-2xl bg-[var(--theme-surface-hover)]/40 hover:bg-[var(--theme-surface-hover)] border border-[var(--theme-border)] transition-all cursor-pointer group"
+                        className="flex-1 min-w-0 flex items-center gap-3 p-2.5 rounded-xl transition-colors text-left"
                       >
                         <div className="relative shrink-0">
-                          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-xs font-black text-white shadow-sm">
-                            {member.nama?.[0]?.toUpperCase()}
-                          </div>
-                          <div className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-[var(--theme-surface)] ${isOnline ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)]' : 'bg-gray-500/40'}`} />
+                          {member.avatar_url ? (
+                            <img src={member.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover" loading="lazy" />
+                          ) : (
+                            <div className="w-10 h-10 rounded-full bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] flex items-center justify-center text-sm font-bold">
+                              {member.nama?.[0]?.toUpperCase()}
+                            </div>
+                          )}
+                          <span
+                            className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[var(--theme-surface)] ${
+                              isOnline ? 'bg-emerald-500' : 'bg-slate-400/50'
+                            }`}
+                            aria-label={isOnline ? 'Online' : 'Offline'}
+                          />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className={`text-xs sm:text-sm font-black truncate ${isMe ? 'text-cyan-400' : 'text-[var(--theme-text)]'}`}>
+                            <span
+                              className={`text-sm font-semibold truncate ${
+                                isMe
+                                  ? 'text-[var(--theme-accent-text)]'
+                                  : 'text-[var(--theme-text)]'
+                              }`}
+                            >
                               {member.nama} {isMe && '(Anda)'}
                             </span>
-                            {['SUPER_ADMIN', 'ADMIN'].includes(member.role) && <ShieldCheck className="w-3.5 h-3.5 text-purple-400 shrink-0" />}
+                            {['SUPER_ADMIN', 'ADMIN'].includes(member.role) && (
+                              <ShieldCheck
+                                className="w-3.5 h-3.5 text-[var(--theme-accent-text)] shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
                           </div>
-                          <p className="text-[9px] font-bold text-[var(--theme-text-muted)] uppercase tracking-wider mt-0.5">{member.role}</p>
+                          <p className="text-xs text-[var(--theme-text-muted)]">
+                            {member.role} {isOnline ? '• Online' : ''}
+                          </p>
                         </div>
-                      </motion.div>
+                      </button>
+                      {!isMe && onDirectMessage && (
+                        <button
+                          type="button"
+                          onClick={() => onDirectMessage(member)}
+                          aria-label={`Kirim DM ke ${member.nama}`}
+                          title="Kirim pesan langsung"
+                          className="shrink-0 w-9 h-9 mr-1.5 rounded-lg flex items-center justify-center text-[var(--theme-text-muted)] hover:text-[var(--theme-accent-text)] hover:bg-[var(--theme-accent-soft)] transition-colors"
+                        >
+                          <MessageCircle className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      )}
+                      </div>
                     );
                   })
                 )
+              ) : filteredMessages.length === 0 ? (
+                <p className="text-center py-12 text-sm text-[var(--theme-text-muted)]">
+                  Tidak ada pesan yang cocok.
+                </p>
               ) : (
-                filteredMessages.length === 0 ? (
-                  <div className="text-center py-12 text-[var(--theme-text-muted)] text-xs">
-                    Tidak ada pesan yang cocok dengan pencarian
-                  </div>
-                ) : (
-                  filteredMessages.map((msg) => (
-                    <motion.div 
-                      key={msg.id}
-                      onClick={() => onSelectMessage?.(msg)}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="p-3.5 bg-[var(--theme-surface-hover)]/50 border border-[var(--theme-border)] rounded-2xl hover:border-cyan-500/30 transition-all cursor-pointer group"
-                    >
-                      <div className="flex justify-between items-start mb-1.5">
-                        <span className="text-[10px] font-black text-cyan-400 uppercase tracking-tight italic">@{msg.username}</span>
-                        <span className="text-[8px] font-bold text-[var(--theme-text-muted)] uppercase">{new Date(msg.created_at).toLocaleTimeString()}</span>
-                      </div>
-                      <p className="text-xs text-[var(--theme-text)] line-clamp-2 leading-relaxed">"{msg.content}"</p>
-                    </motion.div>
-                  ))
-                )
+                filteredMessages.map((msg) => (
+                  <button
+                    type="button"
+                    key={msg.id}
+                    onClick={() => onSelectMessage?.(msg)}
+                    className="w-full p-3 bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] rounded-xl hover:border-[var(--theme-border-strong)] transition-colors text-left"
+                  >
+                    <div className="flex justify-between items-center gap-2 mb-1">
+                      <span className="text-xs font-semibold text-[var(--theme-accent-text)] truncate">
+                        @{msg.username}
+                      </span>
+                      <span className="text-[11px] text-[var(--theme-text-muted)] shrink-0">
+                        {new Date(msg.created_at).toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--theme-text-muted)] line-clamp-2 leading-relaxed">
+                      {msg.content}
+                    </p>
+                  </button>
+                ))
               )}
             </div>
-            
-            {/* Footer */}
-            <div className="p-4 sm:p-5 bg-[var(--theme-surface-hover)]/30 border-t border-[var(--theme-border)]">
-                <div className="flex items-center gap-2 justify-center opacity-40 text-[var(--theme-text-muted)]">
-                  <History className="w-3.5 h-3.5" />
-                  <span className="text-[9px] font-black uppercase tracking-widest">Sinyal Live Community</span>
-                </div>
-            </div>
-          </motion.div>
-        </>
+          </motion.aside>
+        </div>
       )}
     </AnimatePresence>
   );

@@ -94,7 +94,9 @@ export default function WebhookSettingsCard({
             className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
           >
             <option value="discord">Discord Webhook (Embed)</option>
-            <option value="custom">Custom JSON Endpoint (Telegram Proxy / n8n / Slack)</option>
+            <option value="telegram">Telegram Bot API (Native)</option>
+            <option value="email">Email Alert (Resend / Custom API)</option>
+            <option value="custom">Custom JSON Endpoint (n8n / Slack)</option>
           </select>
         </div>
 
@@ -110,16 +112,78 @@ export default function WebhookSettingsCard({
         </div>
       </div>
 
-      <div>
-        <label className="block text-xs text-gray-300 mb-1">Webhook URL</label>
-        <input
-          type="url"
-          value={form.url}
-          onChange={(e) => setForm((p) => ({ ...p, url: e.target.value }))}
-          placeholder="https://discord.com/api/webhooks/..."
-          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white placeholder-gray-500"
-        />
-      </div>
+      {form.provider === 'telegram' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">Telegram Bot Token</label>
+            <input
+              type="password"
+              value={form.telegramBotToken || ''}
+              onChange={(e) => setForm((p) => ({ ...p, telegramBotToken: e.target.value }))}
+              placeholder="123456:ABC-DEF..."
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">Telegram Chat ID</label>
+            <input
+              type="text"
+              value={form.telegramChatId || ''}
+              onChange={(e) => setForm((p) => ({ ...p, telegramChatId: e.target.value }))}
+              placeholder="-1001234567890"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+            />
+          </div>
+        </div>
+      )}
+
+      {form.provider === 'email' && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">Email API Endpoint</label>
+            <input
+              type="url"
+              value={form.emailApiUrl || ''}
+              onChange={(e) => setForm((p) => ({ ...p, emailApiUrl: e.target.value }))}
+              placeholder="https://api.resend.com/emails"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">Email Tujuan</label>
+            <input
+              type="email"
+              value={form.emailTo || ''}
+              onChange={(e) => setForm((p) => ({ ...p, emailTo: e.target.value }))}
+              placeholder="admin@domain.com"
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-gray-300 mb-1">API Key (Opsional)</label>
+            <input
+              type="password"
+              value={form.emailApiKey || ''}
+              onChange={(e) => setForm((p) => ({ ...p, emailApiKey: e.target.value }))}
+              placeholder="re_..."
+              className="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+            />
+          </div>
+        </div>
+      )}
+
+      {(form.provider === 'discord' || form.provider === 'custom') && (
+        <div>
+          <label className="block text-xs text-gray-300 mb-1">Webhook URL</label>
+          <input
+            type="url"
+            value={form.url}
+            onChange={(e) => setForm((p) => ({ ...p, url: e.target.value }))}
+            placeholder="https://discord.com/api/webhooks/..."
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white placeholder-gray-500"
+          />
+        </div>
+      )}
 
       {form.provider === 'custom' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -181,7 +245,15 @@ export default function WebhookSettingsCard({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={testing || saving || !form.url.trim()}
+            disabled={
+              testing ||
+              saving ||
+              (form.provider === 'telegram'
+                ? !form.telegramBotToken?.trim() || !form.telegramChatId?.trim()
+                : form.provider === 'email'
+                  ? !form.emailApiUrl?.trim() || !form.emailTo?.trim()
+                  : !form.url.trim())
+            }
             onClick={handleTest}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-cyan-200 font-semibold cursor-pointer disabled:opacity-40"
           >

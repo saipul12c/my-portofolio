@@ -186,13 +186,16 @@ await runTest('fileProcessor compresses and decompresses uploaded data symmetric
   assert.ok(LZString.decompressFromUTF16(globalThis.localStorage.getItem(STORAGE_KEYS.UPLOADED_DATA).slice(3)) || true);
 });
 
-await runTest('Large-scale transformer pipeline falls back to native 256-D in Node', async () => {
-  const { processDeepNeuralQueryWithTransformer, ensureLargeScaleTransformerLoaded } = await import('../src/utils/ai/neural/deepNeuralPipeline.js');
-  // Di Node tanpa paket @xenova/transformers: inisialisasi harus gagal halus (false), bukan crash.
-  const ready = await ensureLargeScaleTransformerLoaded();
-  assert.strictEqual(ready, false, 'Transformer should report unavailable in Node test env');
-  const res = await processDeepNeuralQueryWithTransformer('jelaskan proyek React Syaiful', { projects: [] });
-  assert.ok(res && res.bestMatch !== undefined, 'Async pipeline must return a result via native fallback');
+await runTest('No external/pretrained models: neural pipeline is native self-built only', async () => {
+  const { existsSync } = await import('node:fs');
+  for (const f of ['localGenerative.js', 'imageUnderstanding.js', 'largeScaleTransformer.js']) {
+    assert.strictEqual(existsSync(new URL(`../src/utils/ai/neural/${f}`, import.meta.url)), false, `${f} must be deleted`);
+  }
+  const pipeline = await import('../src/utils/ai/neural/deepNeuralPipeline.js');
+  assert.strictEqual(pipeline.processDeepNeuralQueryWithTransformer, undefined);
+  assert.strictEqual(pipeline.ensureLargeScaleTransformerLoaded, undefined);
+  const res = pipeline.processDeepNeuralQuery('jelaskan proyek React Syaiful', { projects: [] });
+  assert.ok(res && res.bestMatch !== undefined, 'Native pipeline must return a result');
   assert.strictEqual(res.engine, 'native_self_attention_256d');
 });
 
@@ -313,13 +316,10 @@ await runTest('Weak-strategy scores are calibrated by content coverage', async (
   }
 });
 
-await runTest('Optional local generative and vision modules degrade gracefully without the runtime', async () => {
-  const gen = await import('../src/utils/ai/neural/localGenerative.js');
-  assert.strictEqual(await gen.ensureLocalGenerativeLoaded(), false);
-  assert.strictEqual(await gen.generateGroundedAnswer('halo?', ['konteks']), null);
-  const vision = await import('../src/utils/ai/neural/imageUnderstanding.js');
-  assert.strictEqual(await vision.ensureImageCaptionLoaded(), false);
-  assert.strictEqual(await vision.captionImage('data:image/png;base64,xx'), null);
+await runTest('Chatbot settings expose no external-model toggles', async () => {
+  const { DEFAULT_SETTINGS } = await import('../src/components/helpbutton/chat/config.js');
+  assert.strictEqual(DEFAULT_SETTINGS.enableLocalLLM, undefined);
+  assert.strictEqual(DEFAULT_SETTINGS.enableVision, undefined);
 });
 
 await runTest('Code runner validates dangerous code and reports unavailable outside the browser', async () => {

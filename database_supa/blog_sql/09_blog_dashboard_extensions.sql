@@ -106,8 +106,24 @@ BEGIN
 END;
 $$;
 
--- Opsional (aktifkan jika ekstensi pg_cron tersedia di project Supabase):
--- SELECT cron.schedule('auto-publish-blog-posts', '*/5 * * * *', $$SELECT public.publish_due_scheduled_posts();$$);
+-- Auto-publish artikel terjadwal lewat pg_cron (idempotent, aman jika pg_cron tidak tersedia).
+-- Tanpa ini, artikel 'scheduled' hanya terbit saat ada admin membuka dashboard blog.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN
+    PERFORM cron.unschedule(jobid)
+    FROM cron.job
+    WHERE jobname = 'auto-publish-blog-posts';
+
+    PERFORM cron.schedule(
+      'auto-publish-blog-posts',
+      '*/5 * * * *',
+      'SELECT public.publish_due_scheduled_posts();'
+    );
+  END IF;
+EXCEPTION
+  WHEN undefined_table OR undefined_object OR insufficient_privilege THEN NULL;
+END $$;
 
 -- 8. Storage Bucket 'blog-media'
 INSERT INTO storage.buckets (id, name, public)

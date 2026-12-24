@@ -60,6 +60,10 @@ export default function MediaLibraryTab({
   const [previewMedia, setPreviewMedia] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
 
+  // Pagination grid media
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(24);
+
   // Load all local data on mount
   useEffect(() => {
     setPhotographyList(getPhotographyMedia());
@@ -136,6 +140,17 @@ export default function MediaLibraryTab({
       item.description?.toLowerCase().includes(q)
     );
   }, [activeSource, photographyList, galleryImagesList, videosList, shortsList, unsplashPhotos, customUploads, searchTerm]);
+
+  // Pagination: reset halaman saat sumber/pencarian berubah
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeSource, searchTerm, pageSize]);
+
+  const totalPages = Math.ceil(currentList.length / pageSize) || 1;
+  const paginatedMedia = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return currentList.slice(start, start + pageSize);
+  }, [currentList, currentPage, pageSize]);
 
   return (
     <div className={`space-y-6 ${isPickerModal ? 'p-1' : ''}`}>
@@ -336,7 +351,7 @@ export default function MediaLibraryTab({
             Tidak ada media yang ditemukan pada kategori ini.
           </div>
         ) : (
-          currentList.map((item) => {
+          paginatedMedia.map((item) => {
             const isVideo = item.type === 'video' || item.type === 'short';
             const isCopied = copiedId === item.id;
 
@@ -435,6 +450,43 @@ export default function MediaLibraryTab({
           })
         )}
       </div>
+
+      {currentList.length > 0 && (
+        <div className="p-3 rounded-2xl bg-slate-900/80 border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-gray-400">
+          <span className="font-mono text-[11px]">
+            Menampilkan {paginatedMedia.length} dari {currentList.length} media
+          </span>
+          <div className="flex items-center gap-1.5">
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="px-2 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-white text-[11px] focus:outline-none"
+            >
+              <option value={12}>12 / hal</option>
+              <option value={24}>24 / hal</option>
+              <option value={48}>48 / hal</option>
+              <option value={9999}>Semua</option>
+            </select>
+            <button
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={currentPage === 1}
+              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              ‹ Sebelumnya
+            </button>
+            <span className="px-2.5 py-1.5 font-mono text-[11px] bg-slate-950 rounded-lg border border-white/10">
+              {currentPage} / {totalPages}
+            </span>
+            <button
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={currentPage === totalPages}
+              className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              Berikutnya ›
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 🔍 Modal Pratinjau Resolusi Penuh */}
       {previewMedia && (

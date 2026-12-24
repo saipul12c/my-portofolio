@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { 
   CheckCircle2, 
   AlertCircle, 
   Info, 
-  X 
+  X,
+  ShieldAlert,
+  LayoutDashboard
 } from 'lucide-react';
 
 import DashboardSidebar from './components/DashboardSidebar';
@@ -42,17 +44,43 @@ import {
   getOverallBlogStats,
   bulkDeletePosts,
   bulkUpdatePostStatus,
-  bulkUpdatePostCategory
+  bulkUpdatePostCategory,
+  bulkAddPostTags,
+  bulkUpdatePostAuthor,
+  getTrashedPosts,
+  restoreTrashedPost,
+  deleteTrashedPostPermanently,
+  emptyTrash,
+  runAutoBackupIfDue
 } from './services/blogAdminService';
 import { getAdminSession, logoutAdmin, hasPermission } from './services/blogAdminAuth';
+import { logAuditEvent } from './services/blogAuditService';
+import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import SEO from '../../../components/SEO';
+
+const DASHBOARD_TABS = ['overview', 'posts', 'calendar', 'media', 'comments', 'categories', 'authors', 'analytics', 'newsletter', 'data', 'settings'];
 
 export default function BlogAdminDashboard() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  // Navigation & session state
-  const [activeTab, setActiveTab] = useState('overview');
-  const [adminSession, setAdminSession] = useState(null);
+  // Navigation & session state - tab aktif disimpan di URL agar bisa di-refresh,
+  // dibagikan lewat tautan, dan mengikuti tombol back/forward browser.
+  const tabParam = searchParams.get('tab');
+  const activeTab = DASHBOARD_TABS.includes(tabParam) ? tabParam : 'overview';
+  const editParam = searchParams.get('edit');
+
+  const setActiveTab = useCallback((tab) => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev);
+      next.delete('edit');
+      if (tab && tab !== 'overview') next.set('tab', tab);
+      else next.delete('tab');
+      return next;
+    });
+  }, [setSearchParams]);
+
+  const [adminSession, setAdminSession] = useState(() => getAdminSession());
   const [isOpenMobile, setIsOpenMobile] = useState(false);
   const [lastUpdatedTime, setLastUpdatedTime] = useState(null);
 
@@ -60,6 +88,7 @@ export default function BlogAdminDashboard() {
   const [posts, setPosts] = useState([]);
   const [comments, setComments] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [trashedPosts, setTrashedPosts] = useState([]);
   const [stats, setStats] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -69,16 +98,21 @@ export default function BlogAdminDashboard() {
   // Editor Modal state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingPost, setEditingPost] = useState(null);
+  const editParamProcessedRef = useRef(null);
 
   // Toast notification
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
-  const showToast = (type, message) => {
-    setToast({ type, message });
-    setTimeout(() => {
-      setToast(null);
-    }, 4000);
-  };
+  const showToast = useCallback((type, message, action = null) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setToast({ type, message, action });
+    toastTimerRef.current = setTimeout(() => setToast(null), action ? 7000 : 4000);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
 
   // Muat data awal secara komprehensif
   const loadAllData = useCallback(async () => {
@@ -94,13 +128,15 @@ export default function BlogAdminDashboard() {
       setComments(fetchedComments);
       setCategories(fetchedCategories);
       setStats(fetchedStats);
+      setTrashedPosts(getTrashedPosts());
       setLastUpdatedTime(new Date().toLocaleTimeString('id-ID'));
     } catch (err) {
       console.warn('Error loading dashboard data:', err);
+      showToast('error', 'Sebagian data gagal dimuat. Periksa koneksi lalu coba segarkan.');
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
     const session = getAdminSession();
@@ -120,6 +156,7 @@ export default function BlogAdminDashboard() {
         // ignore
       }
       await loadAllData();
+      runAutoBackupIfDue().catch(() => {});
     };
 
     initDashboard();
@@ -137,10 +174,51 @@ export default function BlogAdminDashboard() {
     }, 60000);
 
     return () => clearInterval(schedulerTimer);
-  }, [navigate, loadAllData]);
+  }, [navigate, loadAllData, showToast]);
+
+  // Sinkronisasi realtime (Supabase): muat ulang data saat admin lain mengubah artikel/komentar
+  useEffect(() => {
+    if (!adminSession || adminSession.authMode !== 'supabase' || !isSupabaseConfigured || !supabase) return;
+
+    let debounceTimer = null;
+    const scheduleReload = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => loadAllData(), 800);
+    };
+
+    let channel = null;
+    try {
+      channel = supabase
+        .channel('blog-admin-realtime')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'blog_posts' }, scheduleReload)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'blog_comments' }, scheduleReload)
+        .subscribe();
+    } catch {
+      // realtime opsional: abaikan jika gagal berlangganan
+    }
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (channel) supabase.removeChannel(channel);
+    };
+  }, [adminSession, loadAllData]);
+
+  // Buka editor otomatis jika URL memuat ?edit=<id|slug> (deep link)
+  useEffect(() => {
+    if (!editParam || isLoading || isEditorOpen) return;
+    if (editParamProcessedRef.current === editParam) return;
+
+    editParamProcessedRef.current = editParam;
+    const found = posts.find(p => String(p.id) === editParam || p.slug === editParam);
+    if (found) {
+      setEditingPost(found);
+      setIsEditorOpen(true);
+    }
+  }, [editParam, posts, isLoading, isEditorOpen]);
 
   // Logout handler
   const handleLogout = () => {
+    logAuditEvent({ action: 'logout', targetType: 'session', label: 'Keluar sesi admin' });
     logoutAdmin();
     navigate('/blog-admin/login', { replace: true });
   };
@@ -155,11 +233,35 @@ export default function BlogAdminDashboard() {
   const handleOpenCreateModal = (preset = null) => {
     setEditingPost(preset ? { ...preset } : null);
     setIsEditorOpen(true);
+    setSearchParams(prev => {
+      if (!prev.has('edit')) return prev;
+      const next = new URLSearchParams(prev);
+      next.delete('edit');
+      return next;
+    }, { replace: true });
   };
 
   const handleOpenEditModal = (post) => {
     setEditingPost(post);
     setIsEditorOpen(true);
+    if (post?.id || post?.slug) {
+      setSearchParams(prev => {
+        const next = new URLSearchParams(prev);
+        next.set('edit', post.id || post.slug);
+        return next;
+      }, { replace: true });
+    }
+  };
+
+  const handleCloseEditor = () => {
+    setIsEditorOpen(false);
+    setEditingPost(null);
+    setSearchParams(prev => {
+      if (!prev.has('edit')) return prev;
+      const next = new URLSearchParams(prev);
+      next.delete('edit');
+      return next;
+    }, { replace: true });
   };
 
   const handleSavePost = async (postPayload, existingId) => {
@@ -171,6 +273,12 @@ export default function BlogAdminDashboard() {
         await createPost(postPayload);
         showToast('success', 'Artikel baru berhasil dibuat dan disimpan!');
       }
+      logAuditEvent({
+        action: existingId ? 'update_post' : 'create_post',
+        targetType: 'post',
+        targetId: existingId || postPayload.slug,
+        label: postPayload.title || 'Artikel'
+      });
       await loadAllData();
     } catch (err) {
       showToast('error', err.message || 'Gagal menyimpan artikel');
@@ -180,17 +288,72 @@ export default function BlogAdminDashboard() {
 
   const handleDeletePost = async (identifier) => {
     try {
+      const target = posts.find(p => p.id === identifier || p.slug === identifier);
       await deletePost(identifier);
-      showToast('success', 'Artikel berhasil dihapus!');
+      logAuditEvent({
+        action: 'trash_post',
+        targetType: 'post',
+        targetId: identifier,
+        label: target?.title || identifier,
+        details: 'Artikel dipindahkan ke sampah'
+      });
       await loadAllData();
+      showToast('success', 'Artikel dipindahkan ke sampah.', {
+        label: 'Urungkan',
+        onClick: () => handleRestorePost(identifier)
+      });
     } catch (err) {
       showToast('error', 'Gagal menghapus artikel: ' + err.message);
     }
   };
 
+  const handleRestorePost = async (identifier) => {
+    try {
+      const restored = await restoreTrashedPost(identifier);
+      logAuditEvent({
+        action: 'restore_post',
+        targetType: 'post',
+        targetId: restored.slug,
+        label: restored.title
+      });
+      await loadAllData();
+      showToast('success', `Artikel "${restored.title}" berhasil dipulihkan.`);
+    } catch (err) {
+      showToast('error', 'Gagal memulihkan artikel: ' + err.message);
+    }
+  };
+
+  const handleDeleteTrashPermanent = (identifier) => {
+    const target = trashedPosts.find(p => p.id === identifier || p.slug === identifier);
+    deleteTrashedPostPermanently(identifier);
+    setTrashedPosts(getTrashedPosts());
+    logAuditEvent({
+      action: 'delete_post_permanent',
+      targetType: 'post',
+      targetId: identifier,
+      label: target?.title || identifier
+    });
+    showToast('success', 'Artikel dihapus permanen dari sampah.');
+  };
+
+  const handleEmptyTrash = () => {
+    const count = trashedPosts.length;
+    emptyTrash();
+    setTrashedPosts([]);
+    logAuditEvent({ action: 'empty_trash', targetType: 'post', details: `${count} artikel dihapus permanen` });
+    showToast('success', `${count} artikel dihapus permanen dari sampah.`);
+  };
+
   const handleDuplicatePost = async (identifier) => {
     try {
+      const source = posts.find(p => p.id === identifier || p.slug === identifier);
       await duplicatePost(identifier);
+      logAuditEvent({
+        action: 'duplicate_post',
+        targetType: 'post',
+        targetId: identifier,
+        label: source?.title || identifier
+      });
       showToast('success', 'Artikel berhasil disalin sebagai draf baru!');
       await loadAllData();
     } catch (err) {
@@ -203,7 +366,15 @@ export default function BlogAdminDashboard() {
       const updated = await togglePostStatus(identifier);
       if (updated) {
         showToast('success', `Status artikel diubah menjadi: ${updated.status === 'published' ? 'Terbit' : 'Draf'}`);
-        await loadAllData();
+        setPosts(prev => prev.map(p => (p.id === updated.id || p.slug === updated.slug ? updated : p)));
+        logAuditEvent({
+          action: 'toggle_status',
+          targetType: 'post',
+          targetId: updated.slug,
+          label: updated.title,
+          details: updated.status
+        });
+        getOverallBlogStats().then(setStats).catch(() => {});
       }
     } catch {
       showToast('error', 'Gagal mengubah status artikel');
@@ -215,10 +386,48 @@ export default function BlogAdminDashboard() {
       const updated = await togglePostFeatured(identifier);
       if (updated) {
         showToast('success', updated.featured ? 'Artikel ditandai sebagai Unggulan!' : 'Tanda unggulan dihapus.');
-        await loadAllData();
+        setPosts(prev => prev.map(p => (p.id === updated.id || p.slug === updated.slug ? updated : p)));
+        logAuditEvent({
+          action: 'toggle_featured',
+          targetType: 'post',
+          targetId: updated.slug,
+          label: updated.title,
+          details: updated.featured ? 'Unggulan' : 'Bukan unggulan'
+        });
       }
     } catch {
       showToast('error', 'Gagal mengubah status unggulan');
+    }
+  };
+
+  const handleReschedulePost = async (post, newDateStr) => {
+    if (!post || !newDateStr) return;
+    try {
+      const timePart = post.status === 'scheduled' && post.scheduledAt
+        ? (post.scheduledAt.split('T')[1] || '09:00').slice(0, 5)
+        : '09:00';
+
+      if (post.status === 'published') {
+        await updatePost(post.id || post.slug, { date: newDateStr });
+        showToast('success', `Tanggal terbit "${post.title}" diubah ke ${newDateStr}.`);
+      } else {
+        await updatePost(post.id || post.slug, {
+          status: 'scheduled',
+          scheduledAt: `${newDateStr}T${timePart}`
+        });
+        showToast('success', `"${post.title}" dijadwalkan ulang ke ${newDateStr}.`);
+      }
+
+      logAuditEvent({
+        action: 'reschedule_post',
+        targetType: 'post',
+        targetId: post.slug,
+        label: post.title,
+        details: newDateStr
+      });
+      await loadAllData();
+    } catch (err) {
+      showToast('error', 'Gagal menjadwalkan ulang: ' + err.message);
     }
   };
 
@@ -226,8 +435,18 @@ export default function BlogAdminDashboard() {
   const handleBulkDelete = async (identifiers) => {
     try {
       const count = await bulkDeletePosts(identifiers);
-      showToast('success', `${count} artikel berhasil dihapus massal!`);
+      logAuditEvent({ action: 'bulk_trash', targetType: 'post', details: `${count} artikel` });
       await loadAllData();
+      showToast('success', `${count} artikel dipindahkan ke sampah!`, {
+        label: 'Urungkan',
+        onClick: async () => {
+          for (const id of identifiers) {
+            try { await restoreTrashedPost(id); } catch { /* skip */ }
+          }
+          await loadAllData();
+          showToast('success', 'Artikel massal berhasil dipulihkan.');
+        }
+      });
     } catch (err) {
       showToast('error', 'Gagal menghapus artikel: ' + err.message);
     }
@@ -236,6 +455,7 @@ export default function BlogAdminDashboard() {
   const handleBulkStatusChange = async (identifiers, newStatus) => {
     try {
       const count = await bulkUpdatePostStatus(identifiers, newStatus);
+      logAuditEvent({ action: 'bulk_status', targetType: 'post', details: `${count} artikel → ${newStatus}` });
       showToast('success', `Status ${count} artikel berhasil diubah ke: ${newStatus}!`);
       await loadAllData();
     } catch (err) {
@@ -246,6 +466,7 @@ export default function BlogAdminDashboard() {
   const handleBulkCategoryChange = async (identifiers, newCategory) => {
     try {
       const count = await bulkUpdatePostCategory(identifiers, newCategory);
+      logAuditEvent({ action: 'bulk_category', targetType: 'post', details: `${count} artikel → ${newCategory}` });
       showToast('success', `Kategori ${count} artikel berhasil diubah ke: ${newCategory}!`);
       await loadAllData();
     } catch (err) {
@@ -253,10 +474,33 @@ export default function BlogAdminDashboard() {
     }
   };
 
+  const handleBulkTagsAdd = async (identifiers, tags) => {
+    try {
+      const count = await bulkAddPostTags(identifiers, tags);
+      logAuditEvent({ action: 'bulk_tags', targetType: 'post', details: `${count} artikel ← tagar ${tags}` });
+      showToast('success', `Tagar ditambahkan ke ${count} artikel.`);
+      await loadAllData();
+    } catch (err) {
+      showToast('error', 'Gagal menambah tagar: ' + err.message);
+    }
+  };
+
+  const handleBulkAuthorChange = async (identifiers, author) => {
+    try {
+      const count = await bulkUpdatePostAuthor(identifiers, author);
+      logAuditEvent({ action: 'bulk_author', targetType: 'post', details: `${count} artikel → ${author}` });
+      showToast('success', `Penulis ${count} artikel diubah ke: ${author}.`);
+      await loadAllData();
+    } catch (err) {
+      showToast('error', 'Gagal mengubah penulis: ' + err.message);
+    }
+  };
+
   // Comment Actions
   const handleDeleteComment = async (commentId, postSlug) => {
     try {
       await deleteAdminComment(commentId, postSlug);
+      logAuditEvent({ action: 'delete_comment', targetType: 'comment', targetId: commentId });
       showToast('success', 'Komentar berhasil dihapus.');
       await loadAllData();
     } catch {
@@ -267,6 +511,7 @@ export default function BlogAdminDashboard() {
   const handleUpdateCommentStatus = async (commentId, postSlug, newStatus) => {
     try {
       await updateCommentStatus(commentId, postSlug, newStatus);
+      logAuditEvent({ action: 'update_comment_status', targetType: 'comment', targetId: commentId, details: newStatus });
       showToast('success', `Komentar diubah menjadi: ${newStatus}`);
       await loadAllData();
     } catch {
@@ -277,6 +522,7 @@ export default function BlogAdminDashboard() {
   const handleReplyComment = async (commentId, postSlug, replyText) => {
     try {
       await replyToComment(commentId, postSlug, replyText, adminSession);
+      logAuditEvent({ action: 'reply_comment', targetType: 'comment', targetId: commentId });
       showToast('success', 'Balasan admin berhasil dipublikasikan!');
       await loadAllData();
     } catch (err) {
@@ -287,6 +533,7 @@ export default function BlogAdminDashboard() {
   const handleScanSpam = async () => {
     try {
       const { flaggedCount } = await scanCommentsForSpam();
+      logAuditEvent({ action: 'scan_spam', targetType: 'comment', details: `${flaggedCount} terdeteksi` });
       showToast(
         'success',
         flaggedCount > 0
@@ -303,6 +550,7 @@ export default function BlogAdminDashboard() {
     try {
       const published = await runScheduledAutoPublish();
       if (published.length > 0) {
+        logAuditEvent({ action: 'auto_publish', targetType: 'post', details: `${published.length} artikel` });
         showToast('success', `${published.length} artikel terjadwal berhasil diterbitkan!`);
         await loadAllData();
       } else {
@@ -317,9 +565,27 @@ export default function BlogAdminDashboard() {
   const handleSaveCategories = (newCategories) => {
     saveAdminCategories(newCategories);
     setCategories(newCategories);
+    logAuditEvent({ action: 'update_categories', targetType: 'category', details: `${newCategories.length} kategori` });
     showToast('success', 'Daftar kategori berhasil diperbarui!');
     loadAllData();
   };
+
+  // Notifikasi ringkas untuk navbar (komentar pending, jadwal jatuh tempo, draf, spam)
+  const notifications = useMemo(() => {
+    const items = [];
+    const pendingComments = comments.filter(c => c.status === 'pending').length;
+    const spamComments = comments.filter(c => c.status === 'spam').length;
+    const dueScheduled = posts.filter(p => p.status === 'scheduled' && p.scheduledAt && new Date(p.scheduledAt) <= new Date()).length;
+    const draftCount = posts.filter(p => p.status === 'draft').length;
+
+    if (pendingComments > 0) items.push({ id: 'pending-comments', label: `${pendingComments} komentar menunggu moderasi`, tab: 'comments', severity: 'warning' });
+    if (dueScheduled > 0) items.push({ id: 'due-scheduled', label: `${dueScheduled} artikel terjadwal siap terbit`, tab: 'calendar', severity: 'info' });
+    if (spamComments > 0) items.push({ id: 'spam-comments', label: `${spamComments} komentar terdeteksi spam`, tab: 'comments', severity: 'danger' });
+    if (draftCount > 0) items.push({ id: 'drafts', label: `${draftCount} artikel masih berstatus draf`, tab: 'posts', severity: 'muted' });
+    return items;
+  }, [posts, comments]);
+
+  const canAccessActiveTab = activeTab === 'overview' || hasPermission(adminSession, activeTab);
 
   const getTabTitle = () => {
     switch (activeTab) {
@@ -366,6 +632,8 @@ export default function BlogAdminDashboard() {
           posts={posts}
           onEditPost={handleOpenEditModal}
           lastUpdatedTime={lastUpdatedTime}
+          notifications={notifications}
+          onNavigateTab={setActiveTab}
         />
 
         {/* Main Body per Tab */}
@@ -374,6 +642,21 @@ export default function BlogAdminDashboard() {
             <div className="py-24 flex flex-col items-center justify-center gap-3">
               <div className="w-10 h-10 border-4 border-cyan-500/30 border-t-cyan-400 rounded-full animate-spin"></div>
               <p className="text-xs font-mono text-gray-400">Sinkronisasi Data Blog Dashboard...</p>
+            </div>
+          ) : !canAccessActiveTab ? (
+            <div className="py-24 flex flex-col items-center justify-center gap-3 text-center">
+              <ShieldAlert className="w-10 h-10 text-red-400" />
+              <p className="text-sm font-semibold text-white">Akses Ditolak</p>
+              <p className="text-xs text-gray-400 max-w-sm">
+                Role akun Anda ({adminSession?.roleKey || adminSession?.role || 'tidak dikenal'}) tidak memiliki izin untuk membuka tab "{activeTab}".
+              </p>
+              <button
+                onClick={() => setActiveTab('overview')}
+                className="mt-2 py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 flex items-center gap-2 cursor-pointer"
+              >
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                Kembali ke Ringkasan
+              </button>
             </div>
           ) : (
             <AnimatePresence mode="wait">
@@ -408,7 +691,13 @@ export default function BlogAdminDashboard() {
                     onBulkDelete={handleBulkDelete}
                     onBulkStatusChange={handleBulkStatusChange}
                     onBulkCategoryChange={handleBulkCategoryChange}
+                    onBulkTagsAdd={handleBulkTagsAdd}
+                    onBulkAuthorChange={handleBulkAuthorChange}
                     filterPreset={postFilterPreset}
+                    trashedPosts={trashedPosts}
+                    onRestorePost={handleRestorePost}
+                    onDeleteTrashPermanent={handleDeleteTrashPermanent}
+                    onEmptyTrash={handleEmptyTrash}
                   />
                 )}
 
@@ -418,6 +707,7 @@ export default function BlogAdminDashboard() {
                     onEditPost={handleOpenEditModal}
                     openCreateModal={handleOpenCreateModal}
                     onRunAutoPublish={handleRunAutoPublish}
+                    onReschedulePost={handleReschedulePost}
                   />
                 )}
 
@@ -485,7 +775,7 @@ export default function BlogAdminDashboard() {
       {/* ✍️ Modal Editor Artikel Komprehensif */}
       <PostEditorModal 
         isOpen={isEditorOpen}
-        onClose={() => setIsEditorOpen(false)}
+        onClose={handleCloseEditor}
         onSave={handleSavePost}
         initialPost={editingPost}
         categories={categories}
@@ -510,6 +800,18 @@ export default function BlogAdminDashboard() {
               <CheckCircle2 className="w-5 h-5 text-cyan-400 shrink-0" />
             )}
             <span className="text-xs font-medium">{toast.message}</span>
+            {toast.action && (
+              <button
+                onClick={() => {
+                  const action = toast.action;
+                  setToast(null);
+                  action.onClick?.();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white shrink-0 cursor-pointer"
+              >
+                {toast.action.label}
+              </button>
+            )}
             <button
               onClick={() => setToast(null)}
               className="p-1 rounded-lg text-gray-400 hover:text-white transition-colors"

@@ -16,26 +16,103 @@ export function PrivacySettings({
   fileStats = {}, 
   formatFileSize = (bytes) => `${bytes} B`, 
   getFileIcon = () => '📁',
-  exportKnowledgeBase 
+  exportKnowledgeBase,
+  exportChat,
+  onExportChat,
+  onImportChat
 }) {
   const fileInputRef = useRef(null);
+  const importInputRef = useRef(null);
+
+  const handleExportChat = () => {
+    try {
+      const fn = typeof onExportChat === 'function' ? onExportChat : (typeof exportChat === 'function' ? exportChat : null);
+      if (fn) { fn(); return; }
+      const all = storageService.exportAll() || {};
+      const saipulData = Object.fromEntries(Object.entries(all).filter(([k]) => k.startsWith('saipul')));
+      const history = storageService.get('saipul_chat_history', []);
+      const payload = {
+        exportDate: new Date().toISOString(),
+        version: 1,
+        messages: Array.isArray(history) ? history : [],
+        storage: saipulData
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `saipulai-chat-${new Date().toISOString().split('T')[0]}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error("Error exporting chat:", e);
+      alert("Gagal mengekspor chat.");
+    }
+  };
+
+  const handleImportChatFile = async (e) => {
+    const file = e?.target?.files?.[0];
+    try { if (e?.target) e.target.value = ''; } catch { /* ignore */ }
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      if (typeof onImportChat === 'function') {
+        const count = onImportChat(data);
+        if (!count && count !== 0) { /* fall through to storage write below */ }
+        else { alert(`Impor chat berhasil (${count || 0} pesan).`); return; }
+      }
+      const saipulKeys = (data && typeof data === 'object' && !Array.isArray(data))
+        ? Object.keys(data).filter(k => k.startsWith('saipul'))
+        : [];
+      let count = 0;
+      if (saipulKeys.length > 0 && !Array.isArray(data.messages)) {
+        storageService.importData(Object.fromEntries(saipulKeys.map(k => [k, data[k]])), true);
+        const saved = storageService.get('saipul_chat_history', []);
+        count = Array.isArray(saved) ? saved.length : 0;
+      } else if (data && typeof data === 'object' && data.storage && typeof data.storage === 'object') {
+        const storageKeys = Object.keys(data.storage);
+        if (storageKeys.length) storageService.importData(data.storage, true);
+        const msgs = Array.isArray(data.messages) ? data.messages : [];
+        if (msgs.length) { storageService.set('saipul_chat_history', msgs); count = msgs.length; }
+      } else {
+        const msgs = Array.isArray(data) ? data : (Array.isArray(data?.messages) ? data.messages : []);
+        if (!msgs.length) throw new Error('Format file tidak dikenali');
+        storageService.set('saipul_chat_history', msgs);
+        storageService.set('saipul_chat_version', '8.0.0');
+        count = msgs.length;
+      }
+      window.dispatchEvent(new CustomEvent('saipul_chat_imported', { detail: { count } }));
+      alert(`Impor chat berhasil (${count} pesan).`);
+    } catch (err) {
+      console.error("Error importing chat:", err);
+      alert("Gagal mengimpor chat. Pastikan file JSON ekspor yang valid.");
+    }
+  };
 
   const handleClearChatHistory = () => {
     if (typeof window !== "undefined" && window.confirm("Hapus SEMUA data AI lokal (riwayat chat, profil yang diingat AI, telemetri analitik, contoh pelatihan, laporan, dan memori sesi)? Dokumen unggahan tidak ikut terhapus (ada tombol tersendiri). Tindakan ini tidak dapat dibatalkan.")) {
       try {
-        [
-          "saipul_chat_history",
-          "saipul_profile",
-          "saipul_analytics_events",
-          "saipul_response_metrics",
-          "saipul_input_training_v1",
-          "saipul_feedback_store",
-          "saipul_benchmark_insights_v1",
-          "saipul_benchmark_last_run",
-          "saipul_moderation_flags",
-          "saipul_rate",
-          "saipul_regression_candidates"
-        ].forEach(key => storageService.remove(key));
+        const knownKeys = [
+          "saipul_settings", "saipul_chat_history", "saipul_chat_version", "saipul_chat_sessions",
+          "saipul_chat_backup", "saipul_chat_archive", "saipul_profile", "saipul_feedback_store",
+          "saipul_question_stats", "saipul_question_counter", "saipul_chat_anomalies", "saipul_chat_reports",
+          "saipul_response_evaluations", "saipul_response_metrics", "saipul_analytics_events",
+          "saipul_moderation_flags", "saipul_rate", "saipul_uploaded_data", "saipul_file_metadata",
+          "saipul_input_training_v1", "saipul_benchmark_insights_v1", "saipul_benchmark_last_run",
+          "saipul_regression_candidates", "saipul_last_report", "ai_search_history", "aiQueries"
+        ];
+        knownKeys.forEach(key => { try { storageService.remove(key); } catch { /* ignore */ } });
+        // Prefix scan in both storages (covers keys not in the known list)
+        [typeof localStorage !== 'undefined' ? localStorage : null, typeof sessionStorage !== 'undefined' ? sessionStorage : null]
+          .filter(Boolean)
+          .forEach(store => {
+            try {
+              Object.keys(store)
+                .filter(key => key.startsWith('saipul') || knownKeys.includes(key))
+                .forEach(key => store.removeItem(key));
+            } catch { /* ignore */ }
+          });
         try { clearSessionMemory(); } catch { /* session storage opsional */ }
         window.dispatchEvent(new Event("storage"));
         window.dispatchEvent(new CustomEvent("saipul_chat_cleared"));
@@ -207,10 +284,22 @@ export function PrivacySettings({
               <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Simpan Otomatis (Auto-Save)</span>
               <p className="text-xs text-[var(--saipul-text-secondary)]">Simpan pesan secara otomatis agar tidak hilang saat reload</p>
             </div>
-            <ToggleSwitch 
+            <ToggleSwitch
               checked={settings?.autoSave}
               onChange={(value) => handleSave("autoSave", value)}
               id="autoSave"
+            />
+          </div>
+
+          <div className="flex items-center justify-between p-3 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
+            <div>
+              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Simpan Semua Percakapan</span>
+              <p className="text-xs text-[var(--saipul-text-secondary)]">Arsipkan setiap snapshot percakapan (nonaktif bila Mode Privasi aktif)</p>
+            </div>
+            <ToggleSwitch
+              checked={settings?.storeAllConversations}
+              onChange={(value) => handleSave("storeAllConversations", value)}
+              id="storeAllConversations"
             />
           </div>
 
@@ -237,6 +326,35 @@ export function PrivacySettings({
         <p className="text-xs text-[var(--saipul-text-muted)]">
           Seluruh data percakapan dan dokumen disimpan secara aman di perangkat lokal Anda.
         </p>
+
+        <input
+          type="file"
+          ref={importInputRef}
+          accept=".json,application/json"
+          onChange={handleImportChatFile}
+          className="hidden"
+          aria-label="Impor chat (.json)"
+        />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+          <button
+            type="button"
+            onClick={handleExportChat}
+            className="px-3 py-2.5 rounded-lg border flex items-center justify-center gap-2 text-xs font-medium transition-all hover:brightness-110 active:scale-95"
+            style={{ borderColor: 'var(--saipul-border)', background: 'var(--saipul-bg-card)', color: 'var(--saipul-accent)' }}
+          >
+            <Download size={14} />
+            Ekspor Chat (.json)
+          </button>
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="px-3 py-2.5 rounded-lg border flex items-center justify-center gap-2 text-xs font-medium transition-all hover:brightness-110 active:scale-95"
+            style={{ borderColor: 'var(--saipul-border)', background: 'var(--saipul-bg-card)', color: 'var(--saipul-accent)' }}
+          >
+            <UploadCloud size={14} />
+            Impor Chat (.json)
+          </button>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
           {typeof exportKnowledgeBase === 'function' && (

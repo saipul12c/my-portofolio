@@ -16,9 +16,14 @@ const BAD_WORDS = [
  * @param {string} text 
  * @returns {boolean}
  */
-export const containsProfanity = (text) => {
+export const sanitizeCustomWords = (words) => (Array.isArray(words) ? words : [])
+  .map((w) => String(w || '').toLowerCase().trim())
+  .filter((w) => /^[a-z0-9]+$/.test(w));
+
+export const containsProfanity = (text, customWords = []) => {
   if (!text) return false;
-  return BAD_WORDS.some(word => {
+  const words = [...BAD_WORDS, ...sanitizeCustomWords(customWords)];
+  return words.some(word => {
     // Gunakan word boundary regex agar tidak salah mendeteksi substring dalam kata legal (misal "asuransi" memuat "asu")
     const regex = new RegExp(`\\b${word}\\b`, 'i');
     return regex.test(text);

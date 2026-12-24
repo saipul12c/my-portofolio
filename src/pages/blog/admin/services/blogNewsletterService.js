@@ -177,20 +177,76 @@ export const getCampaigns = async () => {
   return localList;
 };
 
-export const sendNewsletterCampaign = async ({ subject, previewText = '', content }) => {
+const EMAILJS_SERVICE_ID = import.meta.env?.VITE_EMAILJS_SERVICE_ID;
+const EMAILJS_TEMPLATE_ID = import.meta.env?.VITE_EMAILJS_NEWSLETTER_TEMPLATE_ID || import.meta.env?.VITE_EMAILJS_TEMPLATE_ID;
+const EMAILJS_PUBLIC_KEY = import.meta.env?.VITE_EMAILJS_PUBLIC_KEY;
+
+/**
+ * True jika integrasi EmailJS untuk newsletter tersedia di environment.
+ */
+export const isNewsletterEmailConfigured = () =>
+  Boolean(EMAILJS_SERVICE_ID && EMAILJS_TEMPLATE_ID && EMAILJS_PUBLIC_KEY);
+
+/**
+ * Kirim kampanye newsletter.
+ * - Jika `sendToSubscribers` true DAN EmailJS dikonfigurasi: email benar-benar dikirim
+ *   satu per satu ke subscriber aktif, lalu status kampanye dicatat sesuai hasilnya.
+ * - Jika tidak: kampanye hanya dicatat sebagai `queued` (belum terkirim) agar tidak
+ *   menyesatkan admin dengan label "terkirim".
+ */
+export const sendNewsletterCampaign = async ({ subject, previewText = '', content, sendToSubscribers = false }) => {
   if (!String(subject || '').trim() || !String(content || '').trim()) {
     throw new Error('Subjek dan konten newsletter wajib diisi.');
   }
   const subscribers = await getSubscribers();
-  const activeCount = subscribers.filter(s => s.status === 'active').length;
+  const activeSubs = subscribers.filter(s => s.status === 'active');
+
+  let status = 'queued';
+  let deliveredCount = 0;
+  let failedCount = 0;
+  const failures = [];
+  const useEmailProvider = Boolean(sendToSubscribers && isNewsletterEmailConfigured() && activeSubs.length > 0);
+
+  if (useEmailProvider) {
+    const emailjsModule = await import('emailjs-com');
+    const emailjs = emailjsModule.default || emailjsModule;
+
+    for (const sub of activeSubs) {
+      try {
+        await emailjs.send(
+          EMAILJS_SERVICE_ID,
+          EMAILJS_TEMPLATE_ID,
+          {
+            to_email: sub.email,
+            to_name: sub.name || sub.email,
+            subject: subject.trim(),
+            preview_text: previewText.trim(),
+            message: content.trim(),
+            timestamp: new Date().toISOString()
+          },
+          EMAILJS_PUBLIC_KEY
+        );
+        deliveredCount++;
+      } catch (err) {
+        failedCount++;
+        failures.push({ email: sub.email, error: err?.text || err?.message || 'Gagal mengirim' });
+      }
+    }
+
+    status = failedCount === 0 ? 'sent' : (deliveredCount > 0 ? 'partial' : 'failed');
+  }
 
   const campaign = {
     id: `camp_${Date.now()}`,
     subject: subject.trim(),
     previewText: previewText.trim(),
     content: content.trim(),
-    recipientCount: activeCount,
-    status: 'sent',
+    recipientCount: activeSubs.length,
+    deliveredCount,
+    failedCount,
+    failures: failures.slice(0, 10),
+    status,
+    provider: useEmailProvider ? 'emailjs' : 'none',
     sentAt: new Date().toISOString()
   };
 

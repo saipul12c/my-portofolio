@@ -9,7 +9,7 @@
     {
       "date": "2026-11-15",
       "version": "8.0.0",
-      "description": "Major Update v8.0.0 — Restrukturisasi Besar & Kurasi Arsitektur Pengaturan SaipulAI: Penyederhanaan sistem live chat dari 8 tab menjadi 4 tab fungsional 100% (Tampilan & Suara, Gaya & Karakter AI, Privasi & Data, Pintasan Keyboard). Mengeliminasi seluruh opsi semu/dummy (Hardware Acceleration, Battery Saver, Cache 250MB, maxTokens, advancedMath toggle, dataAnalysis toggle, dan fake JSON import). Mitigasi risiko kritis QuotaExceededError di localStorage dengan pembersihan uploader file berukuran besar tanpa backend. Mengintegrasikan kontrol Web Speech API (TTS) ke tab Tampilan dan penyempurnaan backward-compatible routing URL settings."
+      "description": "Major Update v8.0.0 — Restrukturisasi Besar & Kurasi Arsitektur Pengaturan SaipulAI: Penyederhanaan sistem live chat dari 8 tab menjadi 4 tab fungsional 100% (Tampilan & Suara, Gaya & Karakter AI, Privasi & Data, Pintasan Keyboard). Sebagian opsi konfigurasi lama yang tidak terpakai dihapus dari DEFAULT_SETTINGS; yang terpakai tetap dipertahankan. Mitigasi risiko kritis QuotaExceededError di localStorage dengan pembersihan uploader file berukuran besar tanpa backend. Mengintegrasikan kontrol Web Speech API (TTS) ke tab Tampilan dan penyempurnaan backward-compatible routing URL settings."
     },
     {
       "date": "2025-01-05",
@@ -35,8 +35,8 @@
   "statistik_versi_saat_ini": {
     "total_fitur": "58+",
     "knowledge_base_files": "7 file",
-    "ukuran_bundle": "~350KB (137KB gzip)",
-    "waktu_respons": "<250ms",
+    "ukuran_bundle": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "waktu_respons": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
     "total_versi_dokumentasi": "88 versi",
     "rentang_waktu": "2024-05-15 hingga 2025-01-05",
     "rata_rata_release": "5.1 hari per versi",
@@ -44,7 +44,7 @@
       "Indonesia",
       "English"
     ],
-    "akurasi_deteksi_bahasa": "95%+",
+    "akurasi_deteksi_bahasa": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
     "metrik_evaluasi_respon": "6 kategori"
   },
   "informasi_sebelumnya": {
@@ -68,7 +68,7 @@
     "📚 Knowledge Base dinamis — sumber utama berasal dari file JSON di src/data/helpbutton/chat/; file yang diunggah juga dapat diindeks secara lokal",
     "🎭 Sentiment Analysis — Deteksi sentimen positif/negatif/netral dari input pengguna",
     "📊 Response Quality Evaluation — Sistem evaluasi 6 metrik (relevance, informativeness, coherence, appropriateness, engagement, safety)",
-    "🔤 Advanced Language Detection — Linguistic analysis, character frequency analysis, weighted word scoring dengan confidence 95%+",
+    "🔤 Advanced Language Detection — Linguistic analysis, character frequency analysis, weighted word scoring dengan skor confidence internal (akurasi belum diukur otomatis; lihat test/BENCHMARK_REPORT.md)",
     "🔄 Translation Engine — Mesin terjemahan Indonesian-to-English dengan dictionary dan pattern matching",
     "🧮 Kalkulator matematika (mathjs) — dukungan turunan simbolik dan integrasi numerik yang lebih aman",
     "🔁 Konversi & utilitas — suhu, mata uang dasar, dan analisis statistik sederhana",
@@ -197,19 +197,19 @@
     "corpus_sentences": "150+ (bilingual)",
     "total_new_code_lines": 3850,
     "dependencies": "mathjs",
-    "memory_footprint": "~350KB bundle (~137KB gzip)",
+    "memory_footprint": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
     "bahasa_didukung": 2,
     "intents_didukung": 14,
     "entities_didukung": 8
   },
   "ai_nlp_performa": {
-    "quick_nlu": "~60ms",
-    "comprehensive_nlu": "~250–350ms",
-    "knowledge_lookup": "~10–30ms",
-    "language_detection": "~20ms",
-    "translation_processing": "~30ms",
-    "response_evaluation": "~40ms",
-    "end_to_end_response": "~600–900ms (dengan enrichment, KB semantik, dan bilingual processing)"
+    "quick_nlu": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "comprehensive_nlu": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "knowledge_lookup": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "language_detection": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "translation_processing": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "response_evaluation": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+    "end_to_end_response": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md"
   },
   "ai_nlp_supported": {
     "nlu_dataset_intents": [
@@ -295,7 +295,7 @@
       "context_aware": "Pertimbangan panjang kata rata-rata dan pola karakteristik",
       "confidence_scoring": "Sistem confidence dengan multiple factors",
       "detailed_metadata": "Informasi lengkap metode deteksi dan statistik",
-      "akurasi": "95%+ untuk teks dengan minimal 3 kata"
+      "akurasi": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md"
     },
     "bilingual_response_system": {
       "automatic_language_switching": "Respon otomatis dalam bahasa yang sesuai input",

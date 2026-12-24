@@ -1,4 +1,73 @@
 // Utilities untuk Role Features di Live Discussion
+// Nilai di bawah adalah fallback bila key system_config 'role_permissions'
+// belum ada/diisi admin. Sumber kebenaran operasional adalah system_config
+// (dapat diubah Super Admin dari dashboard), fungsi getRolePermissions
+// menggabungkan keduanya.
+
+export const ROLE_PERMISSION_DEFAULTS = {
+  USER: {
+    slowmodeSeconds: 10,
+    maxTags: 3,
+    canCreatePoll: false,
+    canInitiateDm: false,
+    voiceMaxSeconds: 60,
+    maxUploadMB: { image: 15, video: 10, doc: 5 },
+  },
+  VERIFIED: {
+    slowmodeSeconds: 5,
+    maxTags: 5,
+    canCreatePoll: true,
+    canInitiateDm: true,
+    voiceMaxSeconds: 60,
+    maxUploadMB: { image: 15, video: 25, doc: 10 },
+  },
+  PREMIUM: {
+    slowmodeSeconds: 2,
+    maxTags: 10,
+    canCreatePoll: true,
+    canInitiateDm: true,
+    voiceMaxSeconds: 120,
+    maxUploadMB: { image: 25, video: 50, doc: 25 },
+  },
+  MODERATOR: {
+    slowmodeSeconds: 0,
+    maxTags: 25,
+    canCreatePoll: true,
+    canInitiateDm: true,
+    voiceMaxSeconds: 120,
+    maxUploadMB: { image: 25, video: 50, doc: 25 },
+  },
+  ADMIN: {
+    slowmodeSeconds: 0,
+    maxTags: 50,
+    canCreatePoll: true,
+    canInitiateDm: true,
+    voiceMaxSeconds: 120,
+    maxUploadMB: { image: 25, video: 50, doc: 25 },
+  },
+  SUPER_ADMIN: {
+    slowmodeSeconds: 0,
+    maxTags: 999,
+    canCreatePoll: true,
+    canInitiateDm: true,
+    voiceMaxSeconds: 120,
+    maxUploadMB: { image: 25, video: 50, doc: 25 },
+  },
+};
+
+export const getRolePermissions = (rolePermissionsConfig, role) => {
+  const normalizedRole = String(role || 'USER').toUpperCase();
+  const defaults = ROLE_PERMISSION_DEFAULTS[normalizedRole] || ROLE_PERMISSION_DEFAULTS.USER;
+  const override = rolePermissionsConfig && typeof rolePermissionsConfig === 'object'
+    ? rolePermissionsConfig[normalizedRole]
+    : null;
+  if (!override || typeof override !== 'object') return defaults;
+  return {
+    ...defaults,
+    ...override,
+    maxUploadMB: { ...defaults.maxUploadMB, ...(override.maxUploadMB || {}) },
+  };
+};
 
 export const ROLE_FEATURES = {
   SUPER_ADMIN: {
@@ -39,25 +108,36 @@ export const ROLE_FEATURES = {
   }
 };
 
-// Fungsi untuk check fitur apa saja yang bisa di-akses user
+export const NAME_STYLE_PRESETS = [
+  { id: '', label: 'Normal' },
+  { id: 'gold', label: 'Emas' },
+  { id: 'fire', label: 'Api' },
+  { id: 'ocean', label: 'Samudra' },
+  { id: 'violet', label: 'Violet' },
+];
+
+export const NAME_STYLE_CSS = {
+  gold: { backgroundImage: 'linear-gradient(90deg,#f59e0b,#fde68a,#d97706)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' },
+  fire: { backgroundImage: 'linear-gradient(90deg,#ef4444,#f97316,#facc15)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' },
+  ocean: { backgroundImage: 'linear-gradient(90deg,#06b6d4,#3b82f6,#8b5cf6)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' },
+  violet: { backgroundImage: 'linear-gradient(90deg,#8b5cf6,#ec4899,#f43f5e)', WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' },
+};
+
 export const getAvailableFeatures = (userRole) => {
   const roleConfig = ROLE_FEATURES[userRole] || ROLE_FEATURES.USER;
   return roleConfig.features;
 };
 
-// Fungsi untuk check permission
 export const hasPermission = (userRole, permission) => {
   const roleConfig = ROLE_FEATURES[userRole] || ROLE_FEATURES.USER;
   return roleConfig.permissions.includes(permission);
 };
 
-// Fungsi untuk mendapatkan message limit
 export const getMessageLimit = (userRole) => {
   const roleConfig = ROLE_FEATURES[userRole] || ROLE_FEATURES.USER;
   return roleConfig.messageLimit;
 };
 
-// Fungsi untuk format role name dengan badge
 export const getRoleDisplay = (role) => {
   const roleData = {
     SUPER_ADMIN: { name: 'Super Admin', badge: '👑', color: '#6b21a8' },
@@ -67,30 +147,23 @@ export const getRoleDisplay = (role) => {
     VERIFIED: { name: 'Verified', badge: '✅', color: '#ca8a04' },
     USER: { name: 'User', badge: '👤', color: '#4b5563' }
   };
-  
   return roleData[role] || roleData.USER;
 };
 
-// Fungsi untuk check apakah user bisa edit profile tertentu
 export const canEditProfile = (currentUserRole, currentUserEmail, targetUserEmail) => {
-  // Hanya user sendiri atau admin/super admin yang bisa edit
   if (currentUserEmail === targetUserEmail) return true;
   if (currentUserRole === 'SUPER_ADMIN' || currentUserRole === 'ADMIN') return true;
   return false;
 };
 
-// Fungsi untuk check apakah user bisa lihat profile tertentu
 export const canViewProfile = () => {
-  // Semua bisa lihat profile orang lain
   return true;
 };
 
-// Fungsi untuk calculate experience/level
 export const calculateLevel = (messageCount) => {
   return Math.floor(messageCount / 10) || 1;
 };
 
-// Fungsi untuk calculate experience points menuju level berikutnya
 export const getNextLevelProgress = (messageCount) => {
   const currentLevel = calculateLevel(messageCount);
   const currentExp = messageCount - (currentLevel * 10);

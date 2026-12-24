@@ -27,6 +27,7 @@ import {
 } from '../../../../config/maintenanceRoutes';
 import {
   fetchBypassPrivilegeUsers,
+  fetchBypassTokenUsageMap,
   generateBypassTokenEntry,
   readBypassTokenUsageMap,
 } from '../../../../services/maintenanceService';
@@ -56,6 +57,7 @@ export default function AccessBypassTab({
 }) {
   const [tokenLabel, setTokenLabel] = useState('');
   const [expiresHours, setExpiresHours] = useState(24);
+  const [maxUses, setMaxUses] = useState(0);
   const [targetRoute, setTargetRoute] = useState('/');
   const [scopeOnlyTargetRoute, setScopeOnlyTargetRoute] = useState(false);
   const [createdRawToken, setCreatedRawToken] = useState('');
@@ -83,7 +85,10 @@ export default function AccessBypassTab({
         : ['ADMIN', 'SUPER_ADMIN'],
     [draftConfig.bypassRoles]
   );
-  const bypassTokens = Array.isArray(draftConfig.bypassTokens) ? draftConfig.bypassTokens : [];
+  const bypassTokens = useMemo(
+    () => (Array.isArray(draftConfig.bypassTokens) ? draftConfig.bypassTokens : []),
+    [draftConfig.bypassTokens]
+  );
   const bypassPaths = Array.isArray(draftConfig.bypassPaths) ? draftConfig.bypassPaths : [];
   const launchCfg = draftConfig.launchGuardConfig || {
     enabled: false,
@@ -91,7 +96,38 @@ export default function AccessBypassTab({
     allowBypassForAdmin: true,
   };
 
-  const tokenUsageMap = useMemo(() => readBypassTokenUsageMap(), [bypassTokens]);
+  const [localUsageMap, setLocalUsageMap] = useState(() => readBypassTokenUsageMap());
+  const [serverUsageMap, setServerUsageMap] = useState({});
+
+  // Gabungkan pemakaian token lokal (per-browser) dengan agregat server (lintas perangkat).
+  useEffect(() => {
+    let alive = true;
+    setLocalUsageMap(readBypassTokenUsageMap());
+    fetchBypassTokenUsageMap().then((map) => {
+      if (alive) setServerUsageMap(map || {});
+    });
+    return () => {
+      alive = false;
+    };
+  }, [bypassTokens]);
+
+  const tokenUsageMap = useMemo(() => {
+    const merged = { ...localUsageMap };
+    Object.entries(serverUsageMap || {}).forEach(([id, entry]) => {
+      const localEntry = merged[id] || {};
+      const localLast = localEntry.lastUsedAt ? new Date(localEntry.lastUsedAt).getTime() : 0;
+      const serverLast = entry?.lastUsedAt ? new Date(entry.lastUsedAt).getTime() : 0;
+      merged[id] = {
+        usageCount: Math.max(
+          Number(localEntry.usageCount) || 0,
+          Number(entry?.usageCount) || 0
+        ),
+        lastUsedAt:
+          serverLast >= localLast ? entry?.lastUsedAt || '' : localEntry.lastUsedAt || '',
+      };
+    });
+    return merged;
+  }, [localUsageMap, serverUsageMap]);
 
   const routeOptions = useMemo(() => {
     const custom = (draftConfig.customPaths || []).map((p) => ({
@@ -168,9 +204,14 @@ export default function AccessBypassTab({
       allowedRoutes: scopeOnlyTargetRoute && targetRoute ? [targetRoute] : [],
     });
 
+    const nextEntry = {
+      ...entry,
+      maxUses: Number(maxUses) > 0 ? Number(maxUses) : null,
+    };
+
     const nextConfig = {
       ...draftConfig,
-      bypassTokens: [entry, ...bypassTokens],
+      bypassTokens: [nextEntry, ...bypassTokens],
     };
 
     const ok = await onCommitConfig(
@@ -311,7 +352,7 @@ export default function AccessBypassTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {AVAILABLE_BYPASS_ROLES.map((item) => {
             const active = bypassRoles.includes(item.role);
             return (
@@ -320,7 +361,7 @@ export default function AccessBypassTab({
                 type="button"
                 disabled={saving || item.locked}
                 onClick={() => handleToggleRole(item.role)}
-                className={`p-3.5 rounded-2xl border text-left transition-all ${
+                className={`p-4 rounded-2xl border text-left transition-colors ${
                   active
                     ? 'bg-cyan-500/15 border-cyan-400/40 text-cyan-100'
                     : 'bg-slate-950/70 border-white/10 text-gray-400 hover:border-white/20'
@@ -396,7 +437,7 @@ export default function AccessBypassTab({
             <Plus className="w-4 h-4" />
             <span>Buat Link & QR Bypass</span>
           </button>
-          <label className="md:col-span-4 flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
+          <label className="md:col-span-2 flex items-center gap-2 text-xs text-gray-300 cursor-pointer">
             <input
               type="checkbox"
               checked={scopeOnlyTargetRoute}
@@ -406,6 +447,18 @@ export default function AccessBypassTab({
             <span>
               Batasi token hanya untuk rute target (<code className="text-teal-300">{targetRoute}</code>)
             </span>
+          </label>
+          <label className="md:col-span-2 flex items-center gap-2 text-xs text-gray-300">
+            <span className="shrink-0">Batas Kuota Pakai (0 = tanpa batas):</span>
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              value={maxUses}
+              onChange={(e) => setMaxUses(Number(e.target.value) || 0)}
+              aria-label="Batas maksimum pemakaian token"
+              className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs text-white"
+            />
           </label>
         </form>
 
@@ -506,7 +559,10 @@ export default function AccessBypassTab({
                       {tok.expiresAt
                         ? ` • Exp: ${new Date(tok.expiresAt).toLocaleString('id-ID')}`
                         : ' • Tanpa batas waktu'}
-                      {` • Dipakai: ${Math.max(Number(tok.usageCount) || 0, Number(tokenUsageMap[tok.id]?.usageCount) || 0)}x`}
+                      {` • Dipakai: ${Math.max(Number(tok.usageCount) || 0, Number(tokenUsageMap[tok.id]?.usageCount) || 0)}${tok.maxUses ? `/${tok.maxUses}` : ''}x`}
+                      {tok.maxUses &&
+                        Math.max(Number(tok.usageCount) || 0, Number(tokenUsageMap[tok.id]?.usageCount) || 0) >= tok.maxUses &&
+                        ' (Kuota Penuh)'}
                       {(tokenUsageMap[tok.id]?.lastUsedAt || tok.lastUsedAt)
                         ? ` (terakhir ${new Date(tokenUsageMap[tok.id]?.lastUsedAt || tok.lastUsedAt).toLocaleString('id-ID')})`
                         : ''}

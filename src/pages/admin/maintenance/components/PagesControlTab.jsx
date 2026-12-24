@@ -351,7 +351,7 @@ export default function PagesControlTab({
       </div>
 
       {/* Daftar Halaman */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
         {filteredEntries.map((item) => {
           const isManualMaint = Boolean(manualOverrides[item.key]);
           const isEffectiveMaint = Boolean(effectiveOverrides[item.key]);
@@ -364,10 +364,10 @@ export default function PagesControlTab({
           return (
             <div
               key={item.key}
-              className={`p-5 rounded-2xl border transition-all flex flex-col justify-between ${
+              className={`p-5 sm:p-6 rounded-2xl border transition-colors flex flex-col justify-between gap-4 ${
                 isEffectiveMaint
                   ? 'bg-amber-500/[0.06] border-amber-400/35'
-                  : 'bg-slate-900/80 border-white/10 hover:border-white/20'
+                  : 'bg-slate-900 border-white/10 hover:border-white/20'
               }`}
             >
               <div className="flex items-start justify-between gap-3">

@@ -25,7 +25,10 @@ import {
   Square,
   Link,
   Check,
-  X
+  X,
+  RotateCcw,
+  Tags,
+  UserRound
 } from 'lucide-react';
 
 export default function PostsTab({ 
@@ -40,11 +43,17 @@ export default function PostsTab({
   onBulkDelete,
   onBulkStatusChange,
   onBulkCategoryChange,
-  filterPreset
+  onBulkTagsAdd,
+  onBulkAuthorChange,
+  filterPreset,
+  trashedPosts = [],
+  onRestorePost,
+  onDeleteTrashPermanent,
+  onEmptyTrash
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
-  const [selectedStatus, setSelectedStatus] = useState('all'); // 'all' | 'published' | 'scheduled' | 'draft' | 'featured'
+  const [selectedStatus, setSelectedStatus] = useState('all'); // 'all' | 'published' | 'scheduled' | 'draft' | 'featured' | 'trash'
   const [sortBy, setSortBy] = useState('date-desc'); // 'date-desc' | 'date-asc' | 'title-asc' | 'title-desc' | 'views-desc' | 'likes-desc' | 'rating-desc'
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
 
@@ -57,7 +66,14 @@ export default function PostsTab({
   const [bulkCategoryTarget, setBulkCategoryTarget] = useState('');
   const [showBulkCategoryModal, setShowBulkCategoryModal] = useState(false);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const [showBulkTagModal, setShowBulkTagModal] = useState(false);
+  const [bulkTagInput, setBulkTagInput] = useState('');
+  const [showBulkAuthorModal, setShowBulkAuthorModal] = useState(false);
+  const [bulkAuthorTarget, setBulkAuthorTarget] = useState('');
+  const [trashDeleteConfirmId, setTrashDeleteConfirmId] = useState(null);
   const [copiedSlug, setCopiedSlug] = useState(null);
+
+  const isTrashView = selectedStatus === 'trash';
 
   // Apply filterPreset if passed from OverviewTab
   useEffect(() => {
@@ -190,6 +206,30 @@ export default function PostsTab({
     }
   };
 
+  const handleApplyBulkTags = async () => {
+    const tags = bulkTagInput.split(',').map(t => t.trim()).filter(Boolean);
+    if (onBulkTagsAdd && tags.length > 0) {
+      await onBulkTagsAdd(selectedIds, tags);
+      setShowBulkTagModal(false);
+      setBulkTagInput('');
+      setSelectedIds([]);
+    }
+  };
+
+  const handleApplyBulkAuthor = async () => {
+    if (onBulkAuthorChange && bulkAuthorTarget.trim()) {
+      await onBulkAuthorChange(selectedIds, bulkAuthorTarget.trim());
+      setShowBulkAuthorModal(false);
+      setBulkAuthorTarget('');
+      setSelectedIds([]);
+    }
+  };
+
+  const uniqueAuthors = useMemo(() => {
+    const set = new Set(posts.map(p => p.author).filter(Boolean));
+    return Array.from(set);
+  }, [posts]);
+
   const handleExportSelected = () => {
     const selectedPosts = posts.filter(p => selectedIds.includes(p.id) || selectedIds.includes(p.slug));
     const blob = new Blob([JSON.stringify(selectedPosts, null, 2)], { type: 'application/json' });
@@ -223,7 +263,8 @@ export default function PostsTab({
           { id: 'published', label: 'Terbit (Published)', count: counts.published, color: 'text-emerald-400' },
           { id: 'scheduled', label: 'Terjadwal', count: counts.scheduled, color: 'text-blue-400' },
           { id: 'draft', label: 'Draf (Draft)', count: counts.draft, color: 'text-amber-400' },
-          { id: 'featured', label: 'Unggulan (Featured)', count: counts.featured, color: 'text-yellow-400' }
+          { id: 'featured', label: 'Unggulan (Featured)', count: counts.featured, color: 'text-yellow-400' },
+          { id: 'trash', label: 'Sampah', count: trashedPosts.length, color: 'text-red-400' }
         ].map(pill => {
           const isActive = selectedStatus === pill.id;
           return (
@@ -244,6 +285,97 @@ export default function PostsTab({
           );
         })}
       </div>
+
+      {isTrashView ? (
+        <div className="rounded-3xl bg-slate-900/80 border border-white/10 overflow-hidden shadow-xl">
+          <div className="p-4 border-b border-white/10 bg-slate-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-400" />
+                Sampah Artikel ({trashedPosts.length})
+              </h3>
+              <p className="text-[11px] text-gray-400 mt-0.5">
+                Artikel yang dihapus bisa dipulihkan dari sini atau dihapus permanen.
+              </p>
+            </div>
+            {trashedPosts.length > 0 && (
+              <button
+                onClick={onEmptyTrash}
+                className="py-1.5 px-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 text-xs font-semibold flex items-center gap-1.5 cursor-pointer self-start"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Kosongkan Sampah
+              </button>
+            )}
+          </div>
+
+          {trashedPosts.length === 0 ? (
+            <div className="py-12 text-center text-gray-400 text-xs">
+              Sampah kosong. Artikel yang dihapus akan muncul di sini.
+            </div>
+          ) : (
+            <div className="divide-y divide-white/5">
+              {trashedPosts.map(post => {
+                const postId = post.id || post.slug;
+                return (
+                  <div key={postId} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={post.thumbnail || "https://images.unsplash.com/photo-1499750310107-5fef28a66643?w=150&auto=format&fit=crop&q=80"}
+                        alt={post.title}
+                        className="w-10 h-10 rounded-lg object-cover shrink-0 border border-white/10 opacity-70"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">{post.title}</p>
+                        <p className="text-[11px] text-gray-500 font-mono">
+                          /blog/{post.slug} • Dihapus: {post.deletedAt ? new Date(post.deletedAt).toLocaleString('id-ID') : '-'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        onClick={() => onRestorePost(postId)}
+                        className="py-1.5 px-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        Pulihkan
+                      </button>
+
+                      {trashDeleteConfirmId === postId ? (
+                        <>
+                          <span className="text-[11px] text-red-400 font-semibold">Hapus permanen?</span>
+                          <button
+                            onClick={() => { onDeleteTrashPermanent(postId); setTrashDeleteConfirmId(null); }}
+                            className="px-2 py-1 rounded bg-red-500 text-white text-[11px] font-bold hover:bg-red-600 cursor-pointer"
+                          >
+                            Ya
+                          </button>
+                          <button
+                            onClick={() => setTrashDeleteConfirmId(null)}
+                            className="px-2 py-1 rounded bg-white/10 text-gray-300 text-[11px] hover:bg-white/20 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => setTrashDeleteConfirmId(postId)}
+                          className="py-1.5 px-3 rounded-xl bg-white/5 hover:bg-red-500/15 border border-white/10 hover:border-red-500/30 text-gray-300 hover:text-red-300 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Hapus Permanen
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
 
       {/* 🔍 Top Bar Kontrol: Filter, Pencarian, & Tambah Artikel */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-900/80 border border-white/10">
@@ -363,6 +495,22 @@ export default function PostsTab({
             >
               <FolderTree className="w-3.5 h-3.5" />
               <span>Ubah Kategori</span>
+            </button>
+
+            <button
+              onClick={() => setShowBulkTagModal(true)}
+              className="py-1.5 px-3 rounded-xl bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <Tags className="w-3.5 h-3.5" />
+              <span>Tambah Tagar</span>
+            </button>
+
+            <button
+              onClick={() => setShowBulkAuthorModal(true)}
+              className="py-1.5 px-3 rounded-xl bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <UserRound className="w-3.5 h-3.5" />
+              <span>Ubah Penulis</span>
             </button>
 
             <button
@@ -660,6 +808,9 @@ export default function PostsTab({
         </div>
       </div>
 
+      </>
+      )}
+
       {/* Modal Konfirmasi Ubah Kategori Massal */}
       {showBulkCategoryModal && (
         <div 
@@ -716,6 +867,116 @@ export default function PostsTab({
         </div>
       )}
 
+      {/* Modal Tambah Tagar Massal */}
+      {showBulkTagModal && (
+        <div 
+          onClick={() => setShowBulkTagModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-slate-900 border border-white/10 rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Tags className="w-4 h-4 text-teal-400" />
+                Tambah Tagar Massal
+              </h3>
+              <button onClick={() => setShowBulkTagModal(false)} className="text-gray-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-400">
+              Tagar akan ditambahkan ke <strong>{selectedIds.length}</strong> artikel terpilih tanpa menghapus tagar lama.
+            </p>
+
+            <input
+              type="text"
+              value={bulkTagInput}
+              onChange={(e) => setBulkTagInput(e.target.value)}
+              placeholder="react, tutorial, ai (pisahkan dengan koma)"
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
+            />
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowBulkTagModal(false)}
+                className="px-3 py-1.5 rounded-xl bg-white/5 text-gray-300 text-xs hover:bg-white/10"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyBulkTags}
+                disabled={!bulkTagInput.trim()}
+                className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Tambahkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Ubah Penulis Massal */}
+      {showBulkAuthorModal && (
+        <div 
+          onClick={() => setShowBulkAuthorModal(false)}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-slate-900 border border-white/10 rounded-2xl p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <UserRound className="w-4 h-4 text-indigo-400" />
+                Ubah Penulis Massal
+              </h3>
+              <button onClick={() => setShowBulkAuthorModal(false)} className="text-gray-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-gray-400">
+              Penulis untuk <strong>{selectedIds.length}</strong> artikel terpilih:
+            </p>
+
+            <input
+              type="text"
+              list="bulk-author-options"
+              value={bulkAuthorTarget}
+              onChange={(e) => setBulkAuthorTarget(e.target.value)}
+              placeholder="Nama penulis..."
+              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-white text-xs focus:outline-none focus:border-cyan-400"
+            />
+            <datalist id="bulk-author-options">
+              {uniqueAuthors.map(a => <option key={a} value={a} />)}
+            </datalist>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowBulkAuthorModal(false)}
+                className="px-3 py-1.5 rounded-xl bg-white/5 text-gray-300 text-xs hover:bg-white/10"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyBulkAuthor}
+                disabled={!bulkAuthorTarget.trim()}
+                className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                Terapkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Modal Konfirmasi Hapus Massal */}
       {showBulkDeleteConfirm && (
         <div 
@@ -732,7 +993,7 @@ export default function PostsTab({
             </div>
 
             <p className="text-xs text-gray-400 leading-relaxed">
-              Tindakan ini akan menghapus artikel terpilih secara permanen. Pastikan Anda telah mencadangkan data jika diperlukan.
+              Artikel terpilih akan dipindahkan ke Sampah. Anda masih bisa memulihkannya nanti sebelum sampah dikosongkan.
             </p>
 
             <div className="flex justify-end gap-2 pt-2">

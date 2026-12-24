@@ -17,6 +17,7 @@ import { useNavigate, useParams, Link } from "react-router-dom";
 import data from "../../data/projects.json";
 import { APPS_DATA } from "../daftarlistApp/data/appsData";
 import ProjectPopup from "./ProjectPopup";
+import AdSlot from "../../components/ads/AdSlot";
 import ProjectAI from "./pencarian/AI/ProjectAI";
 import SEO from "../../components/SEO";
 
@@ -693,6 +694,8 @@ export default function Projects() {
           </nav>
         )}
       </section>
+
+      <AdSlot placement="projects-inline" className="w-full max-w-7xl mt-12" />
 
       {/* Quick Preview Modal */}
       <ProjectPopup

@@ -49,13 +49,15 @@ export const MentionNotifications = ({ mentions = [], onDismiss }) => {
 export const NotificationCenter = ({ unreadCount = 0, onOpen }) => {
   return (
     <button
+      type="button"
       onClick={onOpen}
-      className="relative p-1.5 sm:p-2 text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] rounded-xl transition-colors"
-      title="Pusat Notifikasi"
+      aria-label={unreadCount > 0 ? `Notifikasi, ${unreadCount} belum dibaca` : 'Pusat notifikasi'}
+      className="relative w-10 h-10 inline-flex items-center justify-center rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+      title="Notifikasi"
     >
-      <Bell className="w-4 h-4 sm:w-5 sm:h-5" />
+      <Bell className="w-4 h-4" aria-hidden="true" />
       {unreadCount > 0 && (
-        <span className="absolute -top-1 -right-1 w-4 h-4 sm:w-5 sm:h-5 bg-gradient-to-r from-red-500 to-rose-600 text-white text-[9px] sm:text-xs rounded-full flex items-center justify-center font-black shadow-md shadow-red-500/30 animate-pulse">
+        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] rounded-full flex items-center justify-center font-bold leading-none">
           {unreadCount > 9 ? '9+' : unreadCount}
         </span>
       )}
@@ -67,23 +69,23 @@ export const PersonalTagsManager = ({ tags = [], onAddTag, onRemoveTag }) => {
   const [showForm, setShowForm] = useState(false);
   const [newTag, setNewTag] = useState('');
 
-  const handleAddTag = () => {
-    if (newTag.trim()) {
-      onAddTag?.(newTag);
-      setNewTag('');
-      setShowForm(false);
-    }
+  const handleAddTag = async () => {
+    if (!newTag.trim()) return;
+    const result = await onAddTag?.(newTag.trim());
+    if (result === false) return; // gagal/duplikat: pertahankan form agar bisa diperbaiki
+    setNewTag('');
+    setShowForm(false);
   };
 
   return (
-    <div className="bg-purple-50 rounded-lg p-4 border border-purple-200">
-      <h4 className="font-bold text-purple-900 mb-3">Personal Tags</h4>
+    <div className="bg-[var(--theme-surface-elevated)] rounded-2xl p-4 border border-[var(--theme-border)]">
+      <h4 className="font-bold text-[var(--theme-text)] mb-3">Personal Tags</h4>
 
       <div className="space-y-2 mb-4">
         {tags.map((tag, idx) => (
-          <div key={idx} className="flex items-center justify-between bg-white p-2 rounded border border-purple-200">
-            <span className="text-sm text-purple-900">
-              <span className="font-medium">#{tag.name}</span> - {tag.userName}
+          <div key={tag.id || idx} className="flex items-center justify-between bg-[var(--theme-surface)] p-2 rounded-lg border border-[var(--theme-border)]">
+            <span className="text-sm text-[var(--theme-text)]">
+              <span className="font-medium">#{tag.tag_name || tag.name}</span>{tag.userName ? <> - {tag.userName}</> : null}
             </span>
             <button
               onClick={() => onRemoveTag?.(idx)}
@@ -98,7 +100,7 @@ export const PersonalTagsManager = ({ tags = [], onAddTag, onRemoveTag }) => {
       {!showForm ? (
         <button
           onClick={() => setShowForm(true)}
-          className="w-full px-3 py-2 text-sm border border-purple-300 text-purple-700 rounded hover:bg-purple-100 transition-colors"
+          className="w-full px-3 py-2 text-sm border border-[var(--theme-border)] text-[var(--theme-text)] rounded-lg hover:bg-[var(--theme-surface-hover)] transition-colors"
         >
           + Tambah Tag Personal
         </button>
@@ -109,13 +111,13 @@ export const PersonalTagsManager = ({ tags = [], onAddTag, onRemoveTag }) => {
             value={newTag}
             onChange={(e) => setNewTag(e.target.value)}
             placeholder="e.g., #bestfriend"
-            className="w-full px-3 py-2 text-sm border border-purple-300 rounded focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+            className="w-full px-3 py-2 text-sm bg-[var(--theme-surface)] text-[var(--theme-text)] border border-[var(--theme-border)] rounded-lg focus:ring-2 focus:ring-cyan-500/40 focus:border-transparent"
           />
           <div className="flex gap-2">
             <button
               onClick={handleAddTag}
               disabled={!newTag.trim()}
-              className="flex-1 px-3 py-2 text-sm bg-purple-600 text-white rounded hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="flex-1 px-3 py-2 text-sm bg-cyan-600 text-white rounded-lg hover:bg-cyan-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               Simpan
             </button>
@@ -124,7 +126,7 @@ export const PersonalTagsManager = ({ tags = [], onAddTag, onRemoveTag }) => {
                 setShowForm(false);
                 setNewTag('');
               }}
-              className="flex-1 px-3 py-2 text-sm border border-purple-300 text-purple-700 rounded hover:bg-purple-50 transition-colors"
+              className="flex-1 px-3 py-2 text-sm border border-[var(--theme-border)] text-[var(--theme-text)] rounded-lg hover:bg-[var(--theme-surface-hover)] transition-colors"
             >
               Batal
             </button>

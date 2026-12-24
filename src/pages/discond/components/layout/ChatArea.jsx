@@ -7,6 +7,7 @@ import { MessageReactions, ThreadView } from '../features';
 import api from '../../lib/api';
 import { useChat } from '../../contexts/useChat';
 import { useAuth } from '../../contexts/useAuth';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 import { Sun } from 'lucide-react';
 
 const ChatArea = ({ onOpenServers, onOpenChannels, onOpenMembers }) => {
@@ -25,6 +26,7 @@ const ChatArea = ({ onOpenServers, onOpenChannels, onOpenMembers }) => {
   const { user } = useAuth();
   const { members, sendTyping } = useChat();
   const [openThreadId, setOpenThreadId] = useState(null);
+  const isCommunityReadOnly = useReadOnlyControl('communityDisabled');
 
   const typingUsers = (members || []).filter(m => m.typing && String(m.id) !== String(user?.id));
 
@@ -76,6 +78,7 @@ const ChatArea = ({ onOpenServers, onOpenChannels, onOpenMembers }) => {
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (isCommunityReadOnly) return;
     if (message.trim()) {
       sendMessage(message);
       try { sendTyping(false); } catch { /* ignore */ }
@@ -290,6 +293,11 @@ const ChatArea = ({ onOpenServers, onOpenChannels, onOpenMembers }) => {
 
       {/* Message Input */}
       <div className="p-4">
+        {isCommunityReadOnly && (
+          <p className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            Interaksi komunitas sedang dinonaktifkan sementara oleh admin.
+          </p>
+        )}
         <form onSubmit={handleSubmit} className="bg-[#202225]/60 rounded-lg px-4 py-2 focus-within:ring-2 focus-within:ring-[#5865f2]/10">
           <div className="flex items-center">
             <button type="button" className="p-2 text-gray-400 hover:text-gray-300">
@@ -299,8 +307,13 @@ const ChatArea = ({ onOpenServers, onOpenChannels, onOpenMembers }) => {
             <textarea
               value={message}
               onChange={(e) => onInputChange(e.target.value)}
-              placeholder={`Message #${selectedChannel.name}`}
+              placeholder={
+                isCommunityReadOnly
+                  ? 'Interaksi dinonaktifkan sementara'
+                  : `Message #${selectedChannel.name}`
+              }
               rows={1}
+              disabled={isCommunityReadOnly}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
@@ -308,7 +321,7 @@ const ChatArea = ({ onOpenServers, onOpenChannels, onOpenMembers }) => {
                 }
               }}
               onBlur={() => { try { sendTyping(false); } catch { /* ignore */ } }}
-              className="flex-1 resize-none bg-transparent text-white py-2 px-2 focus:outline-none placeholder-gray-400"
+              className="flex-1 resize-none bg-transparent text-white py-2 px-2 focus:outline-none placeholder-gray-400 disabled:opacity-60 disabled:cursor-not-allowed"
             />
             
             <div className="flex items-center space-x-1">

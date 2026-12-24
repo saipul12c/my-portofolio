@@ -1,12 +1,25 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, Mail, Lock, User, AlertCircle, CheckCircle, ArrowLeft } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  Mail,
+  Lock,
+  User,
+  AlertCircle,
+  CheckCircle2,
+  ArrowLeft,
+  MessageSquare,
+  Check,
+  ShieldCheck
+} from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import SEO from '../../../components/SEO';
 
 const Daftar = () => {
   const navigate = useNavigate();
+  const [theme] = useState(() => localStorage.getItem('saipul_theme') || 'default');
   const [formData, setFormData] = useState({
     nama: '',
     email: '',
@@ -40,8 +53,8 @@ const Daftar = () => {
     const newErrors = {};
 
     if (!formData.nama.trim()) {
-      newErrors.nama = 'Nama wajib diisi';
-    } else if (formData.nama.length < 3) {
+      newErrors.nama = 'Nama lengkap wajib diisi';
+    } else if (formData.nama.trim().length < 3) {
       newErrors.nama = 'Nama minimal 3 karakter';
     }
 
@@ -58,11 +71,11 @@ const Daftar = () => {
     } else if (formData.password.length < 8) {
       newErrors.password = 'Password minimal 8 karakter';
     } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(formData.password)) {
-      newErrors.password = 'Password harus mengandung huruf besar, kecil, dan angka';
+      newErrors.password = 'Gunakan kombinasi huruf besar, huruf kecil, dan angka';
     }
 
     if (formData.password !== formData.konfirmasiPassword) {
-      newErrors.konfirmasiPassword = 'Password tidak cocok';
+      newErrors.konfirmasiPassword = 'Konfirmasi password tidak cocok';
     }
 
     setErrors(newErrors);
@@ -71,12 +84,12 @@ const Daftar = () => {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
       [name]: value
     }));
     if (errors[name]) {
-      setErrors(prev => ({ ...prev, [name]: '' }));
+      setErrors((prev) => ({ ...prev, [name]: '' }));
     }
   };
 
@@ -94,7 +107,7 @@ const Daftar = () => {
       if (!isSupabaseConfigured || !supabase) {
         throw new Error('Koneksi Supabase belum dikonfigurasi.');
       }
-      // Tambahkan .trim() untuk mencegah spasi tersembunyi yang menyebabkan "invalid email"
+
       const cleanEmail = formData.email.trim().toLowerCase();
       const cleanNama = formData.nama.trim();
 
@@ -110,10 +123,11 @@ const Daftar = () => {
 
       if (error) {
         console.error('Supabase Auth Error:', error);
-        
-        // Deteksi error domain invalid (Status 400)
+
         if (error.status === 400 || error.message.toLowerCase().includes('invalid')) {
-          throw new Error('Email tidak diterima. Gunakan email lain (seperti @gmail.com) atau matikan "Confirm Email" di dashboard Supabase jika Anda sedang testing.');
+          throw new Error(
+            'Email tidak diterima. Gunakan alamat email yang valid (misalnya @gmail.com).'
+          );
         }
 
         if (error.message.includes('User already registered')) {
@@ -123,7 +137,6 @@ const Daftar = () => {
       }
 
       if (data.user) {
-        // Cek jika user sudah terdaftar (pada Supabase email confirm on, identities kosong jika akun sudah ada)
         if (data.user.identities && data.user.identities.length === 0) {
           throw new Error('Email ini sudah terdaftar. Silakan langsung masuk di halaman Login.');
         }
@@ -133,8 +146,8 @@ const Daftar = () => {
         setMessage({
           type: 'success',
           text: isEmailConfirmationRequired
-            ? 'Pendaftaran berhasil! Jika aktivasi email aktif di Supabase, silakan konfirmasi email Anda terlebih dahulu sebelum login.'
-            : 'Pendaftaran berhasil! Mengalihkan ke halaman login...'
+            ? 'Pendaftaran berhasil! Periksa email Anda untuk verifikasi sebelum masuk.'
+            : 'Pendaftaran berhasil! Mengalihkan ke halaman masuk...'
         });
 
         localStorage.setItem('rememberedEmail', cleanEmail);
@@ -146,7 +159,6 @@ const Daftar = () => {
           konfirmasiPassword: ''
         });
 
-        // Beri jeda waktu agar pesan sukses terbaca oleh pengguna
         setTimeout(() => {
           navigate('/Live-Discussion/login');
         }, isEmailConfirmationRequired ? 2600 : 1800);
@@ -164,200 +176,336 @@ const Daftar = () => {
     }
   };
 
+  const passwordChecks = [
+    { label: 'Minimal 8 karakter', met: formData.password.length >= 8 },
+    { label: 'Huruf kecil (a-z)', met: /[a-z]/.test(formData.password) },
+    { label: 'Huruf besar (A-Z)', met: /[A-Z]/.test(formData.password) },
+    { label: 'Angka (0-9)', met: /\d/.test(formData.password) }
+  ];
+
   return (
-    <div className="min-h-screen bg-[var(--color-gray-900)] flex items-center justify-center p-4 sm:p-8 relative overflow-y-auto">
+    <div
+      className={`live-shell theme-${theme} min-h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] flex flex-col`}
+    >
       <SEO title="Daftar Live Discussion" noindex={true} />
-      {/* Immersive Background Orbs - Hardware Accelerated */}
-      <div 
-        className="absolute top-[-10%] left-[-10%] w-[500px] h-[500px] bg-cyan-500/10 rounded-full mix-blend-screen filter blur-[120px] pointer-events-none animate-pulse will-change-transform"
-        style={{ animationDuration: '8s' }}
-      />
-      <div 
-        className="absolute bottom-[-10%] right-[-10%] w-[600px] h-[600px] bg-purple-600/10 rounded-full mix-blend-screen filter blur-[120px] pointer-events-none animate-pulse will-change-transform"
-        style={{ animationDuration: '10s', animationDelay: '2s' }}
-      />
 
-      <motion.div 
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.8, ease: "easeOut" }}
-        className="w-full max-w-md relative z-10 my-4"
-      >
-        {/* Tombol Navigasi Kembali ke Live Discussion */}
-        <div className="mb-4">
-          <Link
-            to="/Live-Discussion"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.03] border border-white/5 text-[10px] font-black uppercase tracking-widest text-white/40 hover:text-cyan-400 hover:border-cyan-500/20 hover:bg-white/[0.05] transition-all"
+      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 pt-5 pb-2 flex items-center justify-between">
+        <Link
+          to="/Live-Discussion"
+          className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface)] text-sm font-medium text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:border-[var(--theme-border-strong)] transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          <span>Kembali ke Diskusi</span>
+        </Link>
+
+        <Link
+          to="/Live-Discussion/login"
+          className="text-sm font-semibold text-[var(--theme-accent-text)] hover:underline underline-offset-4 px-2 py-2"
+        >
+          Masuk
+        </Link>
+      </header>
+
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 flex items-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          {/* Desktop context column */}
+          <section className="hidden lg:block lg:col-span-6 space-y-8 pr-4">
+            <div className="space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-[var(--theme-accent)] text-white flex items-center justify-center">
+                <MessageSquare className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <h2 className="text-3xl font-bold tracking-tight text-[var(--theme-text)] leading-tight">
+                Buat akun gratis dan mulai bergabung dalam percakapan.
+              </h2>
+              <p className="text-base text-[var(--theme-text-muted)] leading-relaxed">
+                Satu akun untuk mengakses semua channel diskusi, mengirim gambar atau potongan kode, serta mengikuti polling komunitas.
+              </p>
+            </div>
+
+            <div className="pt-4 border-t border-[var(--theme-border)] flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--theme-success-soft)] text-[var(--theme-success)] flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--theme-text)]">Privasi email terjaga</p>
+                <p className="text-sm text-[var(--theme-text-muted)]">
+                  Hanya nama panggilan yang ditampilkan kepada anggota lain di ruang diskusi.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Form column */}
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+            className="lg:col-span-6 w-full max-w-md mx-auto lg:max-w-none"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Kembali ke Diskusi
-          </Link>
-        </div>
-
-        <div className="group bg-white/[0.01] backdrop-blur-3xl rounded-[2.5rem] shadow-[0_20px_60px_rgba(0,0,0,0.6)] p-6 sm:p-8 border border-white/5 transition-all duration-500 hover:border-cyan-500/20">
-          <div className="text-center mb-6">
-            <h1 className="text-2xl sm:text-3xl font-black text-white mb-2 tracking-tight italic uppercase">BUAT IDENTITAS</h1>
-            <p className="text-[10px] font-black uppercase tracking-[0.25em] text-white/30">Mulai Sinkronisasi Sinyal</p>
-          </div>
-
-          <AnimatePresence mode="wait">
-            {message.text && (
-              <motion.div 
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-                className={`mb-4 p-3 rounded-xl flex items-center gap-2 backdrop-blur-md ${message.type === 'success'
-                  ? 'bg-green-500/10 text-green-300 border border-green-500/20'
-                  : 'bg-red-500/20 text-red-200 border border-red-500/20'
-                }`}
-              >
-                {message.type === 'success' ? (
-                  <CheckCircle className="w-4 h-4 text-green-400 flex-shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-red-400 flex-shrink-0" />
-                )}
-                <span className="text-[11px] font-bold tracking-tight">{message.text}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <form onSubmit={handleSubmit} className="space-y-3.5">
-            <div className="space-y-1">
-              <label className="text-[9px] font-black tracking-widest text-white/30 uppercase ml-1">Full Name</label>
-              <div className="relative group/input">
-                <User className="absolute left-4 top-1/2 transform -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within/input:text-cyan-400 transition-colors" />
-                <input
-                  type="text"
-                  name="nama"
-                  value={formData.nama}
-                  onChange={handleChange}
-                  className={`w-full pl-12 pr-4 py-2.5 bg-white/[0.03] border rounded-2xl focus:ring-4 focus:ring-cyan-500/10 focus:border-cyan-500/40 outline-none text-white text-sm placeholder-white/10 transition-all duration-300 backdrop-blur-md ${errors.nama ? 'border-red-400/50 bg-red-400/5' : 'border-white/5 hover:border-white/10'}`}
-                  placeholder="Nama Lengkap"
-                />
+            <div className="bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl p-6 sm:p-8 shadow-sm">
+              <div className="mb-6">
+                <h1 className="text-2xl font-bold tracking-tight text-[var(--theme-text)]">
+                  Daftar Akun Baru
+                </h1>
+                <p className="text-sm text-[var(--theme-text-muted)] mt-1.5">
+                  Lengkapi data berikut untuk mulai berdiskusi.
+                </p>
               </div>
-            </div>
 
-            <div className="space-y-1">
-              <label className="text-[9px] font-black tracking-widest text-white/30 uppercase ml-1">Network Email</label>
-              <div className="relative group/input">
-                <Mail className="absolute left-4 top-1/2 transform -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within/input:text-cyan-400 transition-colors" />
-                <input
-                  type="email"
-                  name="email"
-                  value={formData.email}
-                  onChange={handleChange}
-                  className={`w-full pl-12 pr-4 py-2.5 bg-white/[0.03] border rounded-2xl focus:ring-4 focus:ring-cyan-500/10 focus:border-cyan-500/40 outline-none text-white text-sm placeholder-white/10 transition-all duration-300 backdrop-blur-md ${errors.email ? 'border-red-400/50 bg-red-400/5' : 'border-white/5 hover:border-white/10'}`}
-                  placeholder="name@example.com"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[9px] font-black tracking-widest text-white/30 uppercase ml-1">Cipher Key</label>
-              <div className="relative group/input">
-                <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within/input:text-cyan-400 transition-colors" />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  name="password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  onFocus={() => setShowPasswordReqs(true)}
-                  className={`w-full pl-12 pr-12 py-2.5 bg-white/[0.03] border rounded-2xl focus:ring-4 focus:ring-cyan-500/10 focus:border-cyan-500/40 outline-none text-white text-sm placeholder-white/10 transition-all duration-300 backdrop-blur-md ${errors.password ? 'border-red-400/50 bg-red-400/5' : 'border-white/5 hover:border-white/10'}`}
-                  placeholder="Password"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-4 top-1/2 transform -translate-y-1/2 text-white/20 hover:text-cyan-400 transition-colors"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <AnimatePresence>
-                {showPasswordReqs && (
-                  <motion.div 
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    className="mt-2 bg-white/[0.02] rounded-xl p-2.5 border border-white/5 grid grid-cols-2 gap-x-4 gap-y-1"
+              <AnimatePresence mode="wait">
+                {message.text && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -6 }}
+                    role="alert"
+                    className={`mb-5 px-4 py-3 rounded-xl flex items-start gap-2.5 text-sm border ${
+                      message.type === 'success'
+                        ? 'bg-[var(--theme-success-soft)] text-[var(--theme-success)] border-emerald-500/25'
+                        : 'bg-[var(--theme-danger-soft)] text-[var(--theme-danger)] border-red-500/25'
+                    }`}
                   >
-                    {[
-                      { label: '8+ Char', met: formData.password.length >= 8 },
-                      { label: 'Lowercase', met: /[a-z]/.test(formData.password) },
-                      { label: 'Uppercase', met: /[A-Z]/.test(formData.password) },
-                      { label: 'Numbers', met: /\d/.test(formData.password) }
-                    ].map((req, i) => (
-                      <div key={i} className="flex items-center gap-1.5 leading-none">
-                        <div className={`w-1 h-1 rounded-full ${req.met ? 'bg-cyan-400' : 'bg-white/10'}`} />
-                        <span className={`text-[9px] font-bold uppercase tracking-widest ${req.met ? 'text-cyan-300' : 'text-white/20'}`}>{req.label}</span>
-                      </div>
-                    ))}
+                    {message.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    )}
+                    <span className="font-medium leading-snug">{message.text}</span>
                   </motion.div>
                 )}
               </AnimatePresence>
-            </div>
 
-            <div className="space-y-1 pb-2">
-              <label className="text-[9px] font-black tracking-widest text-white/30 uppercase ml-1">Confirm Cipher</label>
-              <div className="relative group/input">
-                <Lock className="absolute left-4 top-1/2 transform -translate-y-1/2 w-4 h-4 text-white/20 group-focus-within/input:text-cyan-400 transition-colors" />
-                <input
-                  type={showConfirmPassword ? "text" : "password"}
-                  name="konfirmasiPassword"
-                  value={formData.konfirmasiPassword}
-                  onChange={handleChange}
-                  className={`w-full pl-12 pr-12 py-2.5 bg-white/[0.03] border rounded-2xl focus:ring-4 focus:ring-cyan-500/10 focus:border-cyan-500/40 outline-none text-white text-sm placeholder-white/10 transition-all duration-300 backdrop-blur-md ${errors.konfirmasiPassword ? 'border-red-400/50 bg-red-400/5' : 'border-white/5 hover:border-white/10'}`}
-                  placeholder="Repeat Password"
-                />
+              <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="nama"
+                    className="block text-sm font-medium text-[var(--theme-text)]"
+                  >
+                    Nama lengkap
+                  </label>
+                  <div className="relative">
+                    <User
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--theme-text-muted)] pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="nama"
+                      type="text"
+                      name="nama"
+                      autoComplete="name"
+                      value={formData.nama}
+                      onChange={handleChange}
+                      placeholder="Nama yang akan ditampilkan"
+                      className={`w-full min-h-[46px] pl-10 pr-4 py-2.5 bg-[var(--theme-surface-elevated)] border rounded-xl text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)]/60 focus:outline-none focus:border-[var(--theme-accent)] focus:ring-2 focus:ring-[var(--theme-accent)]/20 transition-colors ${
+                        errors.nama
+                          ? 'border-red-500/60'
+                          : 'border-[var(--theme-border)] hover:border-[var(--theme-border-strong)]'
+                      }`}
+                    />
+                  </div>
+                  {errors.nama && (
+                    <p className="text-xs font-medium text-[var(--theme-danger)]">{errors.nama}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="email"
+                    className="block text-sm font-medium text-[var(--theme-text)]"
+                  >
+                    Email
+                  </label>
+                  <div className="relative">
+                    <Mail
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--theme-text-muted)] pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="email"
+                      type="email"
+                      name="email"
+                      autoComplete="email"
+                      value={formData.email}
+                      onChange={handleChange}
+                      placeholder="nama@email.com"
+                      className={`w-full min-h-[46px] pl-10 pr-4 py-2.5 bg-[var(--theme-surface-elevated)] border rounded-xl text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)]/60 focus:outline-none focus:border-[var(--theme-accent)] focus:ring-2 focus:ring-[var(--theme-accent)]/20 transition-colors ${
+                        errors.email
+                          ? 'border-red-500/60'
+                          : 'border-[var(--theme-border)] hover:border-[var(--theme-border-strong)]'
+                      }`}
+                    />
+                  </div>
+                  {errors.email && (
+                    <p className="text-xs font-medium text-[var(--theme-danger)]">{errors.email}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="password"
+                    className="block text-sm font-medium text-[var(--theme-text)]"
+                  >
+                    Password
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--theme-text-muted)] pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete="new-password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      onFocus={() => setShowPasswordReqs(true)}
+                      placeholder="Minimal 8 karakter"
+                      className={`w-full min-h-[46px] pl-10 pr-12 py-2.5 bg-[var(--theme-surface-elevated)] border rounded-xl text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)]/60 focus:outline-none focus:border-[var(--theme-accent)] focus:ring-2 focus:ring-[var(--theme-accent)]/20 transition-colors ${
+                        errors.password
+                          ? 'border-red-500/60'
+                          : 'border-[var(--theme-border)] hover:border-[var(--theme-border-strong)]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Sembunyikan password' : 'Lihat password'}
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  {errors.password && (
+                    <p className="text-xs font-medium text-[var(--theme-danger)]">
+                      {errors.password}
+                    </p>
+                  )}
+
+                  <AnimatePresence>
+                    {(showPasswordReqs || formData.password.length > 0) && (
+                      <motion.div
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-2 p-3 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {passwordChecks.map((req) => (
+                            <div
+                              key={req.label}
+                              className={`flex items-center gap-2 text-xs ${
+                                req.met
+                                  ? 'text-[var(--theme-success)] font-medium'
+                                  : 'text-[var(--theme-text-muted)]'
+                              }`}
+                            >
+                              <span
+                                className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 border ${
+                                  req.met
+                                    ? 'bg-emerald-500/15 border-emerald-500/40'
+                                    : 'border-[var(--theme-border-strong)]'
+                                }`}
+                              >
+                                {req.met && <Check className="w-2.5 h-2.5" aria-hidden="true" />}
+                              </span>
+                              <span>{req.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="konfirmasiPassword"
+                    className="block text-sm font-medium text-[var(--theme-text)]"
+                  >
+                    Konfirmasi password
+                  </label>
+                  <div className="relative">
+                    <Lock
+                      className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--theme-text-muted)] pointer-events-none"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="konfirmasiPassword"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      name="konfirmasiPassword"
+                      autoComplete="new-password"
+                      value={formData.konfirmasiPassword}
+                      onChange={handleChange}
+                      placeholder="Ulangi password Anda"
+                      className={`w-full min-h-[46px] pl-10 pr-12 py-2.5 bg-[var(--theme-surface-elevated)] border rounded-xl text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)]/60 focus:outline-none focus:border-[var(--theme-accent)] focus:ring-2 focus:ring-[var(--theme-accent)]/20 transition-colors ${
+                        errors.konfirmasiPassword
+                          ? 'border-red-500/60'
+                          : 'border-[var(--theme-border)] hover:border-[var(--theme-border-strong)]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={
+                        showConfirmPassword ? 'Sembunyikan konfirmasi password' : 'Lihat konfirmasi password'
+                      }
+                      onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center rounded-lg text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                  {errors.konfirmasiPassword && (
+                    <p className="text-xs font-medium text-[var(--theme-danger)]">
+                      {errors.konfirmasiPassword}
+                    </p>
+                  )}
+                </div>
+
                 <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-4 top-1/2 transform -translate-y-1/2 text-white/20 hover:text-cyan-400 transition-colors"
+                  type="submit"
+                  disabled={loading}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[var(--theme-accent)] hover:bg-[var(--theme-accent-hover)] text-white font-semibold text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60 mt-2"
                 >
-                  {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  {loading ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>Mendaftarkan akun...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      <span>Daftar Akun</span>
+                    </>
+                  )}
                 </button>
-              </div>
-            </div>
+              </form>
 
-            <motion.button
-              whileHover={{ scale: 1.02, boxShadow: '0 0 20px rgba(6, 182, 212, 0.3)' }}
-              whileTap={{ scale: 0.98 }}
-              type="submit"
-              disabled={loading}
-              className={`w-full py-4 px-4 rounded-2xl font-black text-[10px] uppercase tracking-[0.2em] text-white transition-all border border-cyan-400/20 overflow-hidden relative group ${loading ? 'bg-cyan-600/50 cursor-not-allowed' : 'bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-700 shadow-xl shadow-cyan-500/10'}`}
-            >
-              <div className="absolute inset-0 bg-white/10 transform -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-in-out" />
-              {loading ? (
-                <span className="flex items-center justify-center gap-3">
-                  <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                  Registering...
-                </span>
-              ) : (
-                <span className="flex items-center justify-center gap-3 relative z-10 italic">
-                  Generate Signal
-                  <CheckCircle className="w-4 h-4" />
-                </span>
-              )}
-            </motion.button>
-
-            <div className="text-center pt-6 border-t border-white/5 mt-2">
-              <p className="text-[10px] font-bold text-white/20 uppercase tracking-widest">
-                Encoded?{' '}
+              <p className="text-center text-sm text-[var(--theme-text-muted)] mt-6 pt-5 border-t border-[var(--theme-border)]">
+                Sudah punya akun?{' '}
                 <Link
                   to="/Live-Discussion/login"
-                  className="text-cyan-400 hover:text-white font-black transition-colors ml-1"
+                  className="font-semibold text-[var(--theme-accent-text)] hover:underline underline-offset-4"
                 >
-                  Access Module
+                  Masuk di sini
                 </Link>
               </p>
             </div>
-          </form>
-
-          <footer className="mt-8 text-[8px] font-black text-white/10 text-center uppercase tracking-[0.3em] space-y-1">
-            <p>By generating identity, you accept protocol terms</p>
-            <p>© {new Date().getFullYear()} Live Discussion • End-to-End Encrypted Tunnel</p>
-          </footer>
+          </motion.section>
         </div>
-      </motion.div>
+      </main>
+
+      <footer className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-5 text-center text-xs text-[var(--theme-text-muted)]">
+        © {new Date().getFullYear()} Live Discussion
+      </footer>
     </div>
   );
 };

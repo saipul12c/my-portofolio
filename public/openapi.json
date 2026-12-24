@@ -1,0 +1,278 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "SaipulAI Public API",
+    "version": "8.0.0",
+    "description": "Public REST API for the SaipulAI unified dual-engine assistant. Single allowlisted path /api/saipul: GET health/quick-query/stats, POST chat (with optional SSE streaming), POST feedback. Optional server-side sessions via sessionId (in-memory per instance)."
+  },
+  "servers": [
+    { "url": "/" }
+  ],
+  "paths": {
+    "/api/saipul": {
+      "get": {
+        "summary": "Health check, quick query, stats, or SSE stream",
+        "description": "Without parameters returns the health payload. ?q= performs a quick query (add &stream=true for SSE). ?stats=1 (or ?action=stats) returns coarse aggregate statistics.",
+        "parameters": [
+          { "name": "q", "in": "query", "required": false, "schema": { "type": "string", "maxLength": 2500 }, "description": "Quick-query message (alias: message)" },
+          { "name": "message", "in": "query", "required": false, "schema": { "type": "string", "maxLength": 2500 } },
+          { "name": "stats", "in": "query", "required": false, "schema": { "type": "string", "enum": ["1", "true"] }, "description": "When set, returns aggregate stats instead of health/query" },
+          { "name": "action", "in": "query", "required": false, "schema": { "type": "string", "enum": ["stats"] } },
+          { "name": "stream", "in": "query", "required": false, "schema": { "type": "string", "enum": ["true", "1"] }, "description": "Return Server-Sent Events instead of JSON" },
+          { "name": "model", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/Model" } },
+          { "name": "language", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/Language" } },
+          { "name": "sessionId", "in": "query", "required": false, "schema": { "$ref": "#/components/schemas/SessionId" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Health payload, stats payload, chat JSON reply, or SSE stream",
+            "headers": {
+              "X-Request-Id": { "schema": { "type": "string" } },
+              "X-RateLimit-Limit": { "schema": { "type": "integer" } },
+              "X-RateLimit-Remaining": { "schema": { "type": "integer" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    { "$ref": "#/components/schemas/HealthResponse" },
+                    { "$ref": "#/components/schemas/StatsResponse" },
+                    { "$ref": "#/components/schemas/ChatResponse" }
+                  ]
+                }
+              },
+              "text/event-stream": {
+                "schema": { "type": "string" },
+                "example": "event: metadata\ndata: {\"version\":\"8.0.0\"}\n\nevent: token\ndata: {\"token\":\"halo\",\"text\":\"halo\",\"index\":0}\n\nevent: done\ndata: {\"done\":true,\"fullText\":\"halo\"}\n\n"
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "429": { "$ref": "#/components/responses/RateLimited" }
+        }
+      },
+      "post": {
+        "summary": "Chat, or feedback when action=feedback",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  { "$ref": "#/components/schemas/ChatRequest" },
+                  { "$ref": "#/components/schemas/FeedbackRequest" }
+                ]
+              },
+              "examples": {
+                "chat": {
+                  "summary": "Chat message",
+                  "value": { "message": "halo, apa kabar?", "style": "friendly", "model": "expert", "language": "id", "sessionId": "demo-session-1", "history": [{ "role": "user", "content": "halo" }] }
+                },
+                "feedback": {
+                  "summary": "Feedback on a reply",
+                  "value": { "action": "feedback", "rating": "up", "reply": "Jawaban yang membantu" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Chat reply as JSON, or SSE stream when stream=true / Accept: text/event-stream",
+            "headers": {
+              "X-Request-Id": { "schema": { "type": "string" } },
+              "X-RateLimit-Limit": { "schema": { "type": "integer" } },
+              "X-RateLimit-Remaining": { "schema": { "type": "integer" } }
+            },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ChatResponse" } },
+              "text/event-stream": { "schema": { "type": "string" } }
+            }
+          },
+          "202": {
+            "description": "Feedback stored (in-memory)",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/FeedbackResponse" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "options": {
+        "summary": "CORS preflight",
+        "responses": {
+          "204": { "description": "No content" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HistoryItem": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": { "type": "string", "example": "user" },
+          "content": { "type": "string", "maxLength": 2500 }
+        }
+      },
+      "Model": {
+        "type": "string",
+        "enum": ["expert", "enhanced", "fast", "creative"],
+        "default": "expert",
+        "description": "Invalid values fall back to expert"
+      },
+      "Language": {
+        "type": "string",
+        "enum": ["id", "en", "auto"],
+        "default": "auto",
+        "description": "Only id/en are honoured; anything else is treated as auto"
+      },
+      "SessionId": {
+        "type": "string",
+        "maxLength": 128,
+        "description": "Server-side in-memory session (per instance, 1h TTL, last 20 turns)"
+      },
+      "ChatRequest": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": { "type": "string", "maxLength": 2500 },
+          "query": { "type": "string", "maxLength": 2500, "description": "Alias for message" },
+          "text": { "type": "string", "maxLength": 2500, "description": "Alias for message" },
+          "style": { "type": "string", "default": "friendly", "example": "friendly" },
+          "model": { "$ref": "#/components/schemas/Model" },
+          "language": { "$ref": "#/components/schemas/Language" },
+          "sessionId": { "$ref": "#/components/schemas/SessionId" },
+          "history": { "type": "array", "maxItems": 10, "items": { "$ref": "#/components/schemas/HistoryItem" } },
+          "conversationHistory": { "type": "array", "items": { "$ref": "#/components/schemas/HistoryItem" } },
+          "stream": { "type": "boolean", "default": false, "description": "Stream the reply as Server-Sent Events" }
+        }
+      },
+      "FeedbackRequest": {
+        "type": "object",
+        "required": ["action", "rating"],
+        "properties": {
+          "action": { "type": "string", "enum": ["feedback"] },
+          "rating": { "type": "string", "enum": ["up", "down"] },
+          "message": { "type": "string", "maxLength": 2500 },
+          "reply": { "type": "string", "maxLength": 2500 },
+          "sessionId": { "$ref": "#/components/schemas/SessionId" }
+        }
+      },
+      "ChatResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": true },
+          "version": { "type": "string", "example": "8.0.0" },
+          "requestId": { "type": "string", "nullable": true },
+          "sessionId": { "type": "string" },
+          "model": { "type": "string" },
+          "query": { "type": "string" },
+          "reply": { "type": "string" },
+          "intent": { "type": "string" },
+          "source": { "type": ["object", "null"] },
+          "confidence": { "type": ["number", "null"] },
+          "sentiment": { "type": "string" },
+          "sentimentDetail": { "type": ["object", "null"] },
+          "emotion": { "type": "string" },
+          "math": { "type": ["object", "null"] },
+          "language": { "type": "string", "enum": ["id", "en"] },
+          "timestamp": { "type": "string", "format": "date-time" }
+        }
+      },
+      "FeedbackResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": true },
+          "stored": { "type": "boolean", "example": true },
+          "storage": { "type": "string", "enum": ["in-memory"] },
+          "requestId": { "type": "string", "nullable": true }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "example": "online" },
+          "service": { "type": "string" },
+          "version": { "type": "string", "example": "8.0.0" },
+          "requestId": { "type": "string", "nullable": true },
+          "architecture": { "type": "string" },
+          "description": { "type": "string" },
+          "capabilities": { "type": "array", "items": { "type": "string" } },
+          "endpoints": { "type": "object", "additionalProperties": true },
+          "security": { "type": "string" },
+          "knowledgeStatistics": { "type": "object", "additionalProperties": true }
+        }
+      },
+      "StatsResponse": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean", "example": true },
+          "version": { "type": "string", "example": "8.0.0" },
+          "requestId": { "type": "string", "nullable": true },
+          "sessions": { "type": "integer" },
+          "feedbackStored": { "type": "integer" },
+          "knowledgeStatistics": { "type": "object", "additionalProperties": true },
+          "rateLimitBuckets": { "type": "integer" },
+          "uptimeSec": { "type": "integer" }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["success", "error", "code"],
+        "properties": {
+          "success": { "type": "boolean", "example": false },
+          "error": { "type": "string" },
+          "code": {
+            "type": "string",
+            "enum": ["VALIDATION_ERROR", "RATE_LIMITED", "PAYLOAD_TOO_LARGE", "NOT_FOUND", "METHOD_NOT_ALLOWED", "INTERNAL_ERROR", "PII_BLOCKED"]
+          },
+          "requestId": { "type": "string", "nullable": true }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Validation error, invalid JSON, or PII blocked (code distinguishes PII_BLOCKED)",
+        "headers": {
+          "X-Request-Id": { "schema": { "type": "string" } },
+          "X-RateLimit-Limit": { "schema": { "type": "integer" } },
+          "X-RateLimit-Remaining": { "schema": { "type": "integer" } }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "NotFound": {
+        "description": "Only /api/saipul is public",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "MethodNotAllowed": {
+        "description": "Only GET/POST/OPTIONS are supported",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "PayloadTooLarge": {
+        "description": "Body exceeds 64 KB",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "RateLimited": {
+        "description": "Rate limit exceeded (30 requests/minute/IP)",
+        "headers": {
+          "X-RateLimit-Limit": { "schema": { "type": "integer" } },
+          "X-RateLimit-Remaining": { "schema": { "type": "integer" } }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      },
+      "InternalError": {
+        "description": "Internal processing error",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ErrorResponse" } } }
+      }
+    }
+  }
+}

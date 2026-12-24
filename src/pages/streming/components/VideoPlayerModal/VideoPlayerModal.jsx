@@ -10,10 +10,12 @@ import CommentSection from '../CommentSection/CommentSection';
 import api from '../../lib/api';
 import { likedVideos } from '../../utils/storage';
 import useVideoPlayer from '../../hooks/useVideoPlayer';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 
 const VideoPlayerModal = ({ video, isOpen, onClose, onLike }) => {
   const videoRef = useRef(null);
   const containerRef = useRef(null);
+  const isStreamingReadOnly = useReadOnlyControl('streamingDisabled');
   const [showSettings, setShowSettings] = useState(false);
   const [liked, setLiked] = useState(false);
   const [disliked, setDisliked] = useState(false);
@@ -105,6 +107,7 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onLike }) => {
   if (!isOpen) return null;
 
   const handleLike = () => {
+    if (isStreamingReadOnly) return;
     const next = !liked;
     setLiked(next);
     if (disliked && next) setDisliked(false);
@@ -398,7 +401,9 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onLike }) => {
                   <div className="flex items-center bg-gray-800 rounded-full overflow-hidden">
                     <button 
                       onClick={handleLike}
-                      className={`px-4 py-2 flex items-center gap-2 transition-colors ${liked ? 'text-blue-400 bg-blue-400/10' : 'hover:bg-gray-700'}`}
+                      disabled={isStreamingReadOnly}
+                      title={isStreamingReadOnly ? 'Interaksi streaming dinonaktifkan sementara' : 'Suka'}
+                      className={`px-4 py-2 flex items-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${liked ? 'text-blue-400 bg-blue-400/10' : 'hover:bg-gray-700'}`}
                     >
                       <ThumbsUp size={20} />
                       <span>{Number(likesCount || 0).toLocaleString()}</span>

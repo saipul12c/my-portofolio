@@ -17,7 +17,8 @@ import {
   ChevronUp,
   Cpu,
   ShieldCheck,
-  Globe
+  Globe,
+  Pencil
 } from "lucide-react";
 import ReportModal from "./ReportModal";
 import { useState, useEffect, useCallback } from "react";
@@ -187,7 +188,48 @@ function getTransparencyInfo(message, isEnglish = false) {
   };
 }
 
-export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
+function extractNodeText(node) {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(extractNodeText).join('');
+  if (typeof node === 'object' && node.props) return extractNodeText(node.props.children);
+  return '';
+}
+
+// Code block with language label + copy button (extracted from the child <code>).
+function CodeBlock({ children }) {
+  const [copiedCode, setCopiedCode] = useState(false);
+  const childArr = Array.isArray(children) ? children : [children];
+  const codeEl = childArr.find(c => c && typeof c === 'object' && c.props) || null;
+  const className = codeEl?.props?.className || '';
+  const langMatch = /language-([^\s]+)/.exec(className);
+  const lang = langMatch ? langMatch[1] : '';
+  const codeText = codeEl ? extractNodeText(codeEl.props.children) : extractNodeText(children);
+  const handleCopyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(codeText);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1600);
+    } catch { /* ignore */ }
+  };
+  return (
+    <div className="relative my-2 rounded-lg bg-black/30 overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/10">
+        <span className="text-[10px] font-mono uppercase tracking-wide text-cyan-300">{lang || 'code'}</span>
+        <button type="button" onClick={handleCopyCode} aria-label="Salin kode" title="Salin kode"
+          className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-gray-200 transition-all active:scale-95">
+          {copiedCode ? <Check size={11} /> : <Copy size={11} />}
+          <span>{copiedCode ? 'Tersalin' : 'Salin'}</span>
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 text-[12px] leading-relaxed">
+        <code className={className}>{codeEl ? codeEl.props.children : children}</code>
+      </pre>
+    </div>
+  );
+}
+
+export function ChatMessage({ message, handleQuickAction, isAgentOnline, onEditResend }) {
   const isUser = message?.from === "user";
   const [showAnalysis, setShowAnalysis] = useState(false);
   const [showAlt, setShowAlt] = useState(false);
@@ -378,6 +420,35 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
 
   const [copied, setCopied] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editText, setEditText] = useState('');
+
+  // Citation / source links produced by various engines (defensive normalization).
+  const citationLinks = (() => {
+    const out = [];
+    const seen = new Set();
+    const push = (url, title) => {
+      const u = typeof url === 'string' ? url.trim() : '';
+      if (!u || seen.has(u)) return;
+      seen.add(u);
+      out.push({ url: u, title: (typeof title === 'string' && title.trim()) ? title.trim() : u });
+    };
+    const pushItem = (item) => {
+      if (!item) return;
+      if (typeof item === 'string') { push(item.startsWith('http') || item.startsWith('/') ? item : null, item); return; }
+      if (typeof item === 'object') {
+        push(item.url || item.href || item.detailUrl || item.sourceUrl || item.link || item.path,
+          item.title || item.label || item.name || item.source || item.id);
+      }
+    };
+    if (Array.isArray(message?.citations)) message.citations.forEach(pushItem);
+    if (Array.isArray(message?.sources)) message.sources.forEach(pushItem);
+    if (Array.isArray(message?._meta?.source?.sources)) message._meta.source.sources.forEach(pushItem);
+    push(message?.detailUrl || message?._meta?.detailUrl, message?.detailTitle || message?._meta?.detailTitle);
+    push(message?.sourceUrl || message?._meta?.sourceUrl, message?.sourceTitle);
+    push(message?.url, message?.title);
+    return out.slice(0, 5);
+  })();
   const handleCopy = async () => {
     try {
       const text = displayedText || message?.text || "";
@@ -637,8 +708,10 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
                           </a>
                         );
                       },
-                      pre: ({ children }) => <pre className="overflow-x-auto bg-black/30 rounded-lg p-3 my-2 text-[12px] leading-relaxed">{children}</pre>,
-                      code: ({ children }) => <code className="bg-black/30 rounded px-1 py-0.5 text-[12px]">{children}</code>,
+                      pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+                      code: ({ children, className }) => /language-/.test(String(className || ''))
+                        ? <code className={className}>{children}</code>
+                        : <code className="bg-black/30 rounded px-1 py-0.5 text-[12px]">{children}</code>,
                       table: ({ children }) => <div className="overflow-x-auto my-2"><table className="border-collapse text-[12px]">{children}</table></div>,
                       th: ({ children }) => <th className="border border-white/20 px-2 py-1 text-left">{children}</th>,
                       td: ({ children }) => <td className="border border-white/15 px-2 py-1">{children}</td>,
@@ -653,10 +726,55 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
                 </div>
               )}
               {message?.isStreaming && (
-                <span 
-                  aria-hidden="true" 
-                  className="inline-block w-1.5 h-3.5 ml-1 bg-cyan-400 animate-pulse rounded-xs align-middle shadow-[0_0_8px_rgba(34,211,238,0.8)]" 
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-1.5 h-3.5 ml-1 bg-cyan-400 animate-pulse rounded-xs align-middle shadow-[0_0_8px_rgba(34,211,238,0.8)]"
                 />
+              )}
+              {/* Inline edit for user messages */}
+              {isUser && isEditing && (
+                <div className="mt-2">
+                  <textarea
+                    value={editText}
+                    onChange={(e) => setEditText(e.target.value)}
+                    rows={3}
+                    autoFocus
+                    aria-label={isEnglish ? "Edit message" : "Ubah pesan"}
+                    className="w-full p-2 rounded-lg text-sm resize-y focus:outline-none"
+                    style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-text)', border: '1px solid var(--saipul-border)' }}
+                  />
+                  <div className="flex gap-2 mt-1.5 justify-end">
+                    <button type="button" onClick={() => setIsEditing(false)}
+                      className="px-2.5 py-1 rounded-lg text-xs border transition-all active:scale-95 hover:brightness-110"
+                      style={{ borderColor: 'var(--saipul-border)', color: 'var(--saipul-text)' }}>
+                      {isEnglish ? 'Cancel' : 'Batal'}
+                    </button>
+                    <button type="button" disabled={!editText.trim()}
+                      onClick={() => { if (editText.trim() && typeof onEditResend === 'function') { onEditResend(message, editText.trim()); setIsEditing(false); } }}
+                      className="px-2.5 py-1 rounded-lg text-xs font-medium transition-all active:scale-95 disabled:opacity-50"
+                      style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-accent)', border: '1px solid var(--saipul-border)' }}>
+                      {isEnglish ? 'Save & Resend' : 'Simpan & Kirim Ulang'}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {/* Citation / source link chips */}
+              {!isUser && citationLinks.length > 0 && (
+                <div className="mt-2 pt-2 border-t border-white/10 flex flex-wrap gap-1.5">
+                  {citationLinks.map((c, idx) => {
+                    const isInternal = c.url.startsWith('/');
+                    return (
+                      <a key={idx} href={c.url}
+                        {...(isInternal
+                          ? { onClick: (e) => { e.preventDefault(); try { window.dispatchEvent(new CustomEvent('saipul_navigate', { detail: { path: c.url } })); } catch { /* ignore */ } } }
+                          : { target: '_blank', rel: 'noreferrer noopener' })}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[11px] font-medium transition-all active:scale-95 max-w-full">
+                        <ExternalLink size={11} className="shrink-0" />
+                        <span className="truncate">{c.title}</span>
+                      </a>
+                    );
+                  })}
+                </div>
               )}
             </>
           ))
@@ -727,6 +845,17 @@ export function ChatMessage({ message, handleQuickAction, isAgentOnline }) {
         {/* Quick Actions */}
         {!message?.isStreaming && (
         <div className="flex gap-2 mt-2">
+          {/* Edit & resend (user messages only, when parent provides the handler) */}
+          {isUser && typeof onEditResend === 'function' && (
+            <button
+              onClick={() => { setEditText(message?.text || ''); setIsEditing(true); }}
+              className="saipul-action-btn p-1 rounded-full"
+              title={activeLangNow === 'en' ? "Edit message" : "Ubah pesan"}
+              aria-label={activeLangNow === 'en' ? "Edit message" : "Ubah pesan"}
+            >
+              <Pencil size={16} />
+            </button>
+          )}
           {/* Delete available for both user and bot messages */}
           <button
             onClick={() => handleQuickAction("delete", message.id)}

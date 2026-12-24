@@ -10,6 +10,8 @@ import ProtectedErrorPage from "./components/ProtectedErrorPage";
 import { ErrorProvider } from "./context/ErrorContext";
 import UpdateNotification from "./components/UpdateNotification";
 import MaintenanceNotification from "./components/MaintenanceNotification";
+import { AdsProvider } from "./context/AdsContext";
+import AdSlot from "./components/ads/AdSlot";
 
 
 // 🎬 Loader animasi
@@ -74,6 +76,7 @@ const Streming = lazy(() => import("./pages/streming/Tubs"));
 const Live = lazy(() => import("./pages/live/Live"));
 const LiveDaftar = lazy(() => import("./pages/live/auth/Daftar"));
 const LiveLogin = lazy(() => import("./pages/live/auth/Login"));
+const LiveResetPassword = lazy(() => import("./pages/live/auth/ResetPassword"));
 const DashboardLive = lazy(() => import("./pages/live/dash/dashboard"));
 const ProfileLive = lazy(() => import("./pages/live/users/Profile"));
 
@@ -210,7 +213,20 @@ const DefaultLayout = ({ children }) => {
   return (
     <div className={`flex flex-col ${isLiveChatRoom ? 'h-[100dvh] max-h-[100dvh] overflow-hidden' : 'min-h-screen'}`}>
       {!shouldHide && <Navbar />}
+      {!shouldHide && (
+        <AdSlot
+          placement="global-top"
+          containerClassName="w-full max-w-7xl mx-auto px-4 sm:px-6 pt-4"
+        />
+      )}
       <main className={`flex-grow overflow-x-clip ${isLiveChatRoom ? 'h-full overflow-hidden' : ''}`}>{children}</main>
+      {!shouldHide && (
+        <AdSlot
+          placement="global-bottom"
+          className="my-8 sm:my-10"
+          containerClassName="w-full max-w-7xl mx-auto px-4 sm:px-6"
+        />
+      )}
       {!shouldHide && <Footer />}
       {!shouldHide && <HelpButton />}
     </div>
@@ -300,7 +316,8 @@ export default function App() {
       <ErrorProvider>
         <AppAuthProvider>
           <MaintenanceProvider>
-            <RecaptchaProvider>
+            <AdsProvider>
+              <RecaptchaProvider>
               <CommunityProvider>
                 <div className="flex flex-col min-h-screen bg-[var(--color-gray-900)] text-white selection:bg-cyan-400/30 selection:text-cyan-200">
                   {/* Animasi Loader (Overlay non-blocking) */}
@@ -360,6 +377,12 @@ export default function App() {
                           />
                           <Route
                             path="/internal/ctrl-m9x"
+                            element={<Navigate to={MAINTENANCE_ADMIN_DASHBOARD_PATH} replace />}
+                          />
+                          {/* Sub-path admin yang tidak dikenal kembali ke dashboard,
+                              bukan jatuh ke halaman 404 publik. */}
+                          <Route
+                            path="/internal/ctrl-m9x/*"
                             element={<Navigate to={MAINTENANCE_ADMIN_DASHBOARD_PATH} replace />}
                           />
 
@@ -493,6 +516,7 @@ export default function App() {
                                     {/* Live rooms feature */}
                                     <Route path="/Live-Discussion" element={<Live />} />
                                     <Route path="/Live-Discussion/login" element={<LiveLogin />} />
+                                    <Route path="/Live-Discussion/reset-password" element={<LiveResetPassword />} />
                                     <Route path="/Live-Discussion/daftar" element={<LiveDaftar />} />
                                     <Route path="/Live-Discussion/profile" element={<ProfileLive />} />
                                     <Route path="/Live-Discussion/profile/:email" element={<ProfileLive />} />
@@ -573,6 +597,7 @@ export default function App() {
                 </div>
               </CommunityProvider>
             </RecaptchaProvider>
+            </AdsProvider>
           </MaintenanceProvider>
         </AppAuthProvider>
       </ErrorProvider>

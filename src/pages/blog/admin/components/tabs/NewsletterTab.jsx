@@ -22,6 +22,7 @@ import {
   exportSubscribersCSV,
   getCampaigns,
   sendNewsletterCampaign,
+  isNewsletterEmailConfigured,
   generateBlogRssXml,
   generateBlogSitemapXml
 } from '../../services/blogNewsletterService';
@@ -40,6 +41,8 @@ export default function NewsletterTab({ posts = [], setToast }) {
   const [subject, setSubject] = useState('');
   const [previewText, setPreviewText] = useState('');
   const [content, setContent] = useState('');
+  const [sendEmail, setSendEmail] = useState(isNewsletterEmailConfigured());
+  const emailConfigured = isNewsletterEmailConfigured();
 
   // Feed copy state
   const [copiedFeed, setCopiedFeed] = useState(null);
@@ -98,12 +101,19 @@ export default function NewsletterTab({ posts = [], setToast }) {
   const handleSendCampaign = async (e) => {
     e.preventDefault();
     try {
-      const camp = await sendNewsletterCampaign({ subject, previewText, content });
+      const camp = await sendNewsletterCampaign({ subject, previewText, content, sendToSubscribers: sendEmail });
       setSubject('');
       setPreviewText('');
       setContent('');
       await loadData();
-      setToast?.({ type: 'success', message: `Newsletter tercatat terkirim ke ${camp.recipientCount} subscriber aktif!` });
+
+      if (camp.status === 'sent') {
+        setToast?.({ type: 'success', message: `Newsletter berhasil dikirim ke ${camp.deliveredCount}/${camp.recipientCount} subscriber.` });
+      } else if (camp.status === 'partial' || camp.status === 'failed') {
+        setToast?.({ type: 'error', message: `Pengiriman tidak tuntas: ${camp.deliveredCount} terkirim, ${camp.failedCount} gagal.` });
+      } else {
+        setToast?.({ type: 'success', message: `Kampanye disimpan sebagai antrean (${camp.recipientCount} penerima). Email belum dikirim karena EmailJS belum dikonfigurasi.` });
+      }
     } catch (err) {
       setToast?.({ type: 'error', message: err.message });
     }
@@ -316,12 +326,30 @@ export default function NewsletterTab({ posts = [], setToast }) {
                 className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/10 text-xs text-white focus:border-cyan-500 outline-none"
               />
             </div>
+            <label className={`flex items-start gap-2 text-[11px] rounded-xl border px-3 py-2 cursor-pointer ${
+              emailConfigured
+                ? 'bg-slate-950 border-white/10 text-gray-300'
+                : 'bg-amber-500/5 border-amber-500/20 text-amber-300/80 cursor-not-allowed'
+            }`}>
+              <input
+                type="checkbox"
+                checked={sendEmail && emailConfigured}
+                disabled={!emailConfigured}
+                onChange={e => setSendEmail(e.target.checked)}
+                className="mt-0.5 rounded bg-slate-950 border-white/20 text-cyan-500 focus:ring-0"
+              />
+              <span>
+                Kirim email sungguhan ke {activeCount} subscriber aktif via EmailJS.
+                {!emailConfigured && ' Belum aktif: lengkapi VITE_EMAILJS_SERVICE_ID, VITE_EMAILJS_NEWSLETTER_TEMPLATE_ID, dan VITE_EMAILJS_PUBLIC_KEY.'}
+              </span>
+            </label>
+
             <button
               type="submit"
               className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-xs font-semibold text-white flex items-center justify-center gap-2 cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              Kirim Broadcast ({activeCount} Penerima)
+              {sendEmail && emailConfigured ? `Kirim Broadcast (${activeCount} Penerima)` : `Simpan Kampanye ke Antrean (${activeCount} Penerima)`}
             </button>
           </form>
 
@@ -334,8 +362,17 @@ export default function NewsletterTab({ posts = [], setToast }) {
                 <div key={c.id} className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-white">{c.subject}</p>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-cyan-500/15 text-cyan-300">
-                      {c.recipientCount} penerima
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] border ${
+                      c.status === 'sent'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/20'
+                        : c.status === 'partial'
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/20'
+                          : c.status === 'failed'
+                            ? 'bg-red-500/15 text-red-300 border-red-500/20'
+                            : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/20'
+                    }`}>
+                      {c.status === 'sent' ? 'Terkirim' : c.status === 'partial' ? 'Sebagian' : c.status === 'failed' ? 'Gagal' : 'Antrean'}
+                      {' • '}{c.deliveredCount ?? 0}/{c.recipientCount} terkirim
                     </span>
                   </div>
                   <p className="text-[11px] text-gray-400 line-clamp-2">{c.content}</p>

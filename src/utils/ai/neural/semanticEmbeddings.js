@@ -6,6 +6,8 @@
  * 100% Native JavaScript, 0 dependencies, 0ms startup time.
  */
 
+import { STOP_WORDS } from '../nlpCore.js';
+
 // Dimensi ruang vektor embedding (Skala Tinggi: 256-D)
 export const EMBEDDING_DIM = 256;
 
@@ -147,14 +149,15 @@ function projectTokenToVector(token, tokenIdx) {
     vec[hBi] += 0.35 / (i + 1);
   }
 
-  // 2. Alignment dengan 16 Kluster Semantik (Strict boundary & word length matching)
+  // 2. Alignment dengan 16 Kluster Semantik (Strict token / multi-word boundary matching)
   const clusterKeys = Object.keys(SEMANTIC_CLUSTERS);
   clusterKeys.forEach((key, cIdx) => {
     const keywords = SEMANTIC_CLUSTERS[key];
     const matches = keywords.some(kw => {
       if (normalized === kw) return true;
-      if (normalized.length >= 4 && kw.length >= 4) {
-        return normalized.includes(kw) || kw.includes(normalized);
+      if (kw.includes(' ')) {
+        const kwParts = kw.split(/\s+/).filter(Boolean);
+        return kwParts.includes(normalized) && normalized.length >= 5;
       }
       return false;
     });
@@ -374,7 +377,7 @@ export function calculateCosineSimilarity(vecA, vecB) {
  */
 export function semanticSearch(query, documents = [], topK = 3) {
   const queryVec = generateEmbedding(query);
-  const qTokens = query.toLowerCase().split(/[\s,.\-_!?:;()[\]"'/]+/).filter(t => t.length > 2);
+  const qTokens = query.toLowerCase().split(/[\s,.\-_!?:;()[\]"'/]+/).filter(t => t.length > 2 && !STOP_WORDS.has(t));
 
   const scored = documents.map(doc => {
     const docText = typeof doc === 'string' ? doc : (doc.text || doc.title || doc.description || doc.content || '');

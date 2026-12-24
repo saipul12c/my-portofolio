@@ -1,52 +1,77 @@
 import React from 'react';
-import { motion } from 'framer-motion';
-import { Hash, Code, Sparkles, Coffee } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { LIVE_CHANNELS } from './channels';
 
-const CHANNELS = [
-  { id: 'umum', name: 'Umum', icon: Hash, desc: 'Diskusi & sinyal umum', color: 'from-cyan-500 to-blue-500' },
-  { id: 'tanya-coding', name: 'Tanya-Coding', icon: Code, desc: 'Q&A solusi bug & coding', color: 'from-emerald-500 to-teal-500' },
-  { id: 'projek-showcase', name: 'Showcase', icon: Sparkles, desc: 'Pamer karya & portofolio', color: 'from-purple-500 to-pink-500' },
-  { id: 'santai', name: 'Santai', icon: Coffee, desc: 'Lounge obrolan santai', color: 'from-amber-500 to-orange-500' }
-];
+export const ChannelBar = ({
+  activeChannel,
+  onSelectChannel,
+  channelCounts = {},
+  channels = LIVE_CHANNELS,
+  canCreateChannel = false,
+  onCreateChannel,
+}) => {
+  const handleCreate = async () => {
+    const name = window.prompt('Nama channel baru:');
+    if (!name?.trim()) return;
+    const visibilityInput = window.prompt('Visibilitas channel: public / premium / staff (default public):', 'public');
+    const visibility = ['premium', 'staff'].includes(String(visibilityInput || '').toLowerCase().trim())
+      ? String(visibilityInput).toLowerCase().trim()
+      : 'public';
+    await onCreateChannel?.(name.trim(), visibility);
+  };
 
-export const ChannelBar = ({ activeChannel, onSelectChannel, channelCounts = {} }) => {
   return (
-    <div className="w-full max-w-6xl mx-auto px-2 sm:px-4 lg:px-8 mb-1 sm:mb-2">
-      <div className="flex items-center gap-1 sm:gap-1.5 lg:gap-2 overflow-x-auto pb-1 sm:pb-1.5 scrollbar-none [touch-action:pan-x]">
-        <span className="text-[8px] sm:text-[10px] font-black uppercase tracking-wider text-[var(--theme-text-muted)] mr-0.5 sm:mr-1 shrink-0 flex items-center gap-1">
-          Channel:
-        </span>
-        {CHANNELS.map((ch) => {
+    <nav
+      aria-label="Channel diskusi"
+      className="lg:hidden w-full border-b border-[var(--theme-border)] bg-[var(--theme-surface)] px-3 py-2 shrink-0"
+    >
+      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none [touch-action:pan-x]">
+        {channels.map((ch) => {
           const Icon = ch.icon;
           const isActive = activeChannel === ch.id;
           const count = channelCounts[ch.id] || 0;
 
           return (
-            <motion.button
+            <button
               key={ch.id}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.96 }}
+              type="button"
               onClick={() => onSelectChannel(ch.id)}
-              className={`shrink-0 flex items-center gap-1 sm:gap-1.5 lg:gap-2 px-2.5 sm:px-3 lg:px-3.5 py-1.5 rounded-xl sm:rounded-full text-[11px] sm:text-xs font-bold transition-all border min-h-[32px] cursor-pointer ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`shrink-0 inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold transition-colors border ${
                 isActive
-                  ? `bg-gradient-to-r ${ch.color} text-white border-transparent shadow-md shadow-cyan-500/20 font-black`
-                  : 'bg-[var(--theme-surface)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] border-[var(--theme-border)] hover:border-cyan-500/30'
+                  ? 'bg-[var(--theme-accent)] text-white border-transparent'
+                  : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-text-muted)] border-[var(--theme-border)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)]'
               }`}
               title={ch.desc}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>#{ch.name}</span>
+              <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{ch.name}</span>
               {count > 0 && (
-                <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${
-                  isActive ? 'bg-black/30 text-white' : 'bg-cyan-500/10 text-cyan-400'
-                }`}>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none ${
+                    isActive
+                      ? 'bg-white/20 text-white'
+                      : 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)]'
+                  }`}
+                >
                   {count}
                 </span>
               )}
-            </motion.button>
+            </button>
           );
         })}
+        {canCreateChannel && (
+          <button
+            type="button"
+            onClick={handleCreate}
+            aria-label="Buat channel baru"
+            title="Buat channel baru"
+            className="shrink-0 inline-flex items-center justify-center w-[38px] h-[38px] rounded-xl border border-dashed border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+          >
+            <Plus className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
-    </div>
+    </nav>
   );
 };

@@ -117,14 +117,10 @@ export default defineConfig({
     compress(),
     compress({ algorithm: 'brotliCompress', ext: '.br' })
   ],
-  optimizeDeps: {
-    exclude: ['@xenova/transformers']
-  },
   build: {
     outDir: path.resolve(process.cwd(), 'dist'),
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
-      external: ['@xenova/transformers'],
       output: {
         manualChunks: {
           'vendor': ['react', 'react-dom', 'react-router-dom'],

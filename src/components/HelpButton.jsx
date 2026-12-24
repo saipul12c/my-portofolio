@@ -28,13 +28,12 @@ const loadKnowledgeBaseAsync = () => {
     .then(({ getUnifiedKnowledgeBase, getKnowledgeStats }) => {
       cachedKB = getUnifiedKnowledgeBase();
       cachedStats = getKnowledgeStats();
-      // Aktifkan jalur transformer 384-D + panaskan indeks embedding 256-D
-      // di latar belakang (non-blocking), agar query pertama tidak membeku.
+      // Panaskan indeks embedding 256-D di latar belakang (non-blocking),
+      // agar query pertama tidak membeku.
       if (typeof window !== 'undefined') {
         import("../utils/ai/neural/deepNeuralPipeline")
           .then((pipeline) => {
             pipeline.warmUpNeuralIndex(cachedKB);
-            return pipeline.ensureLargeScaleTransformerLoaded();
           })
           .catch(() => { /* jalur native tetap aktif */ });
       }

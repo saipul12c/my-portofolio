@@ -19,6 +19,10 @@ import {
   recordAdminGateLogin,
   verifyMaintenanceAdminAccess,
 } from '../../../services/maintenanceService';
+import {
+  checkServerLoginRateLimit,
+  recordServerLoginAttempt,
+} from '../../../services/maintenanceEnterpriseService';
 import { MAINTENANCE_ADMIN_DASHBOARD_PATH } from '../../../config/maintenanceRoutes';
 
 const ATTEMPTS_KEY = 'saipul_m_gate_attempts';
@@ -82,6 +86,8 @@ export default function MaintenanceAdminLogin() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [rateLimit, setRateLimit] = useState(readRateLimit);
+  const [mfaFactorId, setMfaFactorId] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -110,6 +116,14 @@ export default function MaintenanceAdminLogin() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const serverLimit = await checkServerLoginRateLimit(normalizedEmail);
+    if (serverLimit?.isLocked) {
+      setRateLimit(serverLimit);
+      setError(`Terlalu banyak percobaan gagal (server). Tunggu ${serverLimit.remainingSeconds} detik lagi.`);
+      return;
+    }
 
     const limitState = readRateLimit();
     setRateLimit(limitState);
@@ -144,17 +158,41 @@ export default function MaintenanceAdminLogin() {
       }
 
       const access = await verifyMaintenanceAdminAccess();
-      if (!access.authorized) {
+      if (!access.authorized && !access.mfaRequired) {
         await supabase.auth.signOut().catch(() => {});
         throw new Error(
           access.reason || 'Akun ini tidak memiliki role ADMIN atau SUPER_ADMIN.'
         );
       }
+      // access.mfaRequired: sesi aal1 valid — lanjut ke challenge OTP di bawah,
+      // jangan signOut (akan memutus sesi yang dibutuhkan untuk verifikasi).
 
+      if (supabase.auth.mfa) {
+        try {
+          const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+          if (aal?.nextLevel === 'aal2' && aal?.currentLevel !== 'aal2') {
+            const { data: factors } = await supabase.auth.mfa.listFactors();
+            const totp = (factors?.totp || []).find((f) => f.status === 'verified');
+            if (totp?.id) {
+              setMfaFactorId(totp.id);
+              setSubmitting(false);
+              return;
+            }
+          }
+        } catch {
+          // Abaikan jika MFA tidak diaktifkan pada project
+        }
+      }
+
+      if (access.mfaRequired) {
+        throw new Error('Verifikasi 2FA wajib diselesaikan sebelum masuk dashboard.');
+      }
       clearFailedAttempts();
+      await recordServerLoginAttempt(email.trim().toLowerCase(), true).catch(() => {});
       await recordAdminGateLogin(access.user).catch(() => {});
       navigate(from, { replace: true });
     } catch (err) {
+      await recordServerLoginAttempt(email.trim().toLowerCase(), false).catch(() => {});
       const updatedLimit = recordFailedAttempt();
       setRateLimit(updatedLimit);
       const remaining = Math.max(0, MAX_FAILED_ATTEMPTS - updatedLimit.count);
@@ -164,6 +202,34 @@ export default function MaintenanceAdminLogin() {
           ? `Akses dikunci sementara (${updatedLimit.remainingSeconds}s) karena ${MAX_FAILED_ATTEMPTS}x percobaan gagal.`
           : `${baseMsg} (Sisa percobaan: ${remaining}x)`
       );
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyMfaLogin = async (e) => {
+    e.preventDefault();
+    if (!mfaFactorId || !mfaCode.trim()) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const { data: ch, error: chErr } = await supabase.auth.mfa.challenge({
+        factorId: mfaFactorId,
+      });
+      if (chErr) throw chErr;
+      const { error: verErr } = await supabase.auth.mfa.verify({
+        factorId: mfaFactorId,
+        challengeId: ch.id,
+        code: mfaCode.trim(),
+      });
+      if (verErr) throw verErr;
+      const access = await verifyMaintenanceAdminAccess();
+      if (!access.authorized) throw new Error('Otorisasi admin gagal setelah verifikasi 2FA.');
+      clearFailedAttempts();
+      await recordServerLoginAttempt(email.trim().toLowerCase(), true).catch(() => {});
+      await recordAdminGateLogin(access.user).catch(() => {});
+      navigate(from, { replace: true });
+    } catch (err) {
+      setError(err?.message || 'Kode 2FA tidak valid.');
       setSubmitting(false);
     }
   };
@@ -234,6 +300,44 @@ export default function MaintenanceAdminLogin() {
             </div>
           )}
 
+          {mfaFactorId ? (
+            <form onSubmit={handleVerifyMfaLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-gray-300 mb-1.5">
+                  Kode Autentikasi Dua Faktor (6 Digit OTP)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  autoFocus
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="000000"
+                  required
+                  className="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-white text-center text-lg tracking-widest placeholder-gray-500 focus:outline-none focus:border-teal-400"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting || mfaCode.trim().length < 6}
+                className="w-full py-3 px-4 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                <span>Verifikasi & Masuk</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMfaFactorId('');
+                  setMfaCode('');
+                }}
+                className="w-full py-2 text-xs text-gray-400 hover:text-white cursor-pointer"
+              >
+                Kembali ke form login
+              </button>
+            </form>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-gray-300 mb-1.5">
@@ -301,6 +405,7 @@ export default function MaintenanceAdminLogin() {
               )}
             </button>
           </form>
+          )}
 
           <div className="mt-6 pt-5 border-t border-white/10 text-[11px] text-gray-400 space-y-1.5">
             <p>• Verifikasi server Supabase Auth + RLS role wajib terpenuhi.</p>

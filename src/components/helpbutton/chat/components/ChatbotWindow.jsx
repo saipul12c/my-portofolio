@@ -8,8 +8,11 @@ import { ChatInput } from "./logic/components/ChatInput";
 import { QuickActions } from "./logic/components/QuickActions";
 import { Suggestions } from "./logic/components/Suggestions";
 import ReportModal from "./logic/components/ReportModal";
+import { ArrowDown, Pencil } from "lucide-react";
 import { analyzeSentiment } from "./logic/utils/nluProcessing";
 import { storageService } from "./logic/utils/storageService";
+import AdSlot from "../../../ads/AdSlot";
+import { shouldSuppressAdContext } from "../../../../services/adsService";
 
 export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, knowledgeStats = {} }) {
   const {
@@ -29,6 +32,10 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
     clearChat,
     getAccentGradient,
     generateBotReply,
+    isStreaming,
+    stopGeneration,
+    editAndResend,
+    exportChat,
     settings,
     isAgentOnline } = useChatbot(knowledgeBase, knowledgeStats);
 
@@ -127,6 +134,35 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
 
   const [toast, setToast] = useState({ show: false, text: "" });
   const [showHistory, setShowHistory] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const messagesScrollRef = useRef(null);
+
+  const handleMessagesScroll = () => {
+    const el = messagesScrollRef.current;
+    if (!el) return;
+    const notAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight > 80;
+    setShowScrollDown(notAtBottom && messages.length > 5);
+  };
+
+  const scrollMessagesToBottom = () => {
+    const el = messagesScrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    try { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); } catch (_e) { void _e; }
+    setShowScrollDown(false);
+  };
+
+  // Escape closes the history modal (and asks any settings modal to close).
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key !== 'Escape') return;
+      if (showHistory) { setShowHistory(false); return; }
+      try { window.dispatchEvent(new CustomEvent('saipul_close_settings')); } catch (_e) { void _e; }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [showHistory]);
   const [sessions, setSessions] = useState(() => {
     const raw = storageService.get('saipul_chat_sessions', []);
     return Array.isArray(raw) ? raw : [];
@@ -239,8 +275,32 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
     } catch (e) { console.error('deleteSession', e); }
   };
 
+  const renameSession = (id) => {
+    try {
+      const rawAll = storageService.get('saipul_chat_sessions', []);
+      const all = Array.isArray(rawAll) ? rawAll : [];
+      const s = all.find(x => x && x.id === id);
+      if (!s) return;
+      const nextName = window.prompt('Nama baru sesi:', s.title || '');
+      if (nextName === null) return;
+      const trimmed = nextName.trim();
+      if (!trimmed) return;
+      const next = all.map(x => (x && x.id === id ? { ...x, title: trimmed } : x));
+      storageService.set('saipul_chat_sessions', next);
+      setSessions(next);
+      try { window.dispatchEvent(new CustomEvent('saipul_sessions_updated', { detail: { count: next.length } })); } catch (_e) { void _e; }
+    } catch (e) { console.error('renameSession', e); }
+  };
+
+  const filteredSessions = sessions.filter(s => {
+    const q = historyQuery.trim().toLowerCase();
+    if (!q) return true;
+    const firstUser = Array.isArray(s?.messages) ? (s.messages.find(m => m && m.from === 'user' && m.text)?.text || '') : '';
+    return String(s?.title || s?.name || '').toLowerCase().includes(q) || firstUser.toLowerCase().includes(q);
+  });
+
   return (
-    <div className="saipul-chat-root fixed inset-0 sm:inset-auto sm:bottom-4 sm:right-4 w-full sm:max-w-md max-h-[92vh] h-full sm:h-[80vh] shadow-lg rounded-none sm:rounded-lg flex flex-col overflow-hidden mx-0 sm:mx-0" style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-text)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
+    <div className={`saipul-chat-root relative fixed inset-0 sm:inset-auto sm:bottom-4 sm:right-4 shadow-lg flex flex-col overflow-hidden mx-0 sm:mx-0 ${isFullscreen ? 'w-full h-[95vh] max-h-[95vh] rounded-lg' : 'w-full sm:max-w-md max-h-[92vh] h-full sm:h-[80vh] rounded-none sm:rounded-lg'}`} style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-text)', paddingBottom: 'env(safe-area-inset-bottom)' }}>
       {/* Header */}
       <ChatHeader
         onClose={onClose}
@@ -249,6 +309,10 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
         onOpenHistory={openHistory}
         onToggleSpeech={() => { try { window.dispatchEvent(new Event('saipul_toggle_speech')); } catch (e) { void e; } }}
         ttsEnabled={!!(settings && settings.voiceResponse)}
+        onExport={() => { try { if (typeof exportChat === 'function') exportChat(); } catch (_e) { void _e; } }}
+        onToggleFullscreen={() => setIsFullscreen(v => !v)}
+        isFullscreen={isFullscreen}
+        modelLabel={settings?.aiModel || undefined}
       />
 
       {/* Quick Actions Bar */}
@@ -258,7 +322,15 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
       />
 
       {/* Messages */}
-      <div className="chat-window flex-1 overflow-y-auto p-3 sm:p-4" style={{ WebkitOverflowScrolling: 'touch' }}>
+      <div
+        ref={messagesScrollRef}
+        onScroll={handleMessagesScroll}
+        role="log"
+        aria-live="polite"
+        aria-label="Riwayat percakapan"
+        className="chat-window flex-1 overflow-y-auto p-3 sm:p-4"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
         {(() => {
           const lastBotIndex = (() => {
             for (let i = messages.length - 1; i >= 0; i--) {
@@ -266,6 +338,46 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
               if (m && m.from === 'bot' && m.type !== 'error') return i;
             }
             return -1;
+          })();
+
+          // Iklan kontekstual SaipulAI: hanya dibawa konteks intent/topik
+          // pesan bot (diproses on-device), tampil setelah pesan bot selesai
+          // ke-3, maksimal 1x per sesi (frequency cap di AdSlot), dan tidak
+          // pernah saat intent/sentimen menekan iklan (complaint/negatif).
+          const botAdContext = (m) => {
+            const userIntent = m?._meta?.userIntent || {};
+            const intent = String(m?.intent || userIntent.intent || userIntent.type || '').toLowerCase();
+            const emotionRaw = m?.emotion?.primary?.emotion || m?.emotion?.primary || m?.emotion || '';
+            const sentimentRaw = m?.sentiment?.sentiment || m?.sentiment || '';
+            const intentTags = {
+              projects: ['proyek', 'project', 'portofolio'],
+              skills: ['skill', 'keahlian'],
+              contact: ['kontak', 'hire', 'jasa'],
+              education: ['kelas', 'kursus', 'belajar'],
+              web_tech: ['web', 'aplikasi'],
+              how_to: ['tutorial'],
+              about_ai: ['ai'],
+            };
+            const tags = Array.from(new Set([intent, ...(intentTags[intent] || [])])).filter(Boolean);
+            return {
+              intent,
+              tags,
+              sentiment: typeof sentimentRaw === 'string' ? sentimentRaw : '',
+              emotion: typeof emotionRaw === 'string' ? emotionRaw : '',
+            };
+          };
+          const adAnchor = (() => {
+            let completedBot = 0;
+            for (let i = 0; i < messages.length; i++) {
+              const m = messages[i];
+              if (!m || m.from !== 'bot' || m.type === 'error' || m.type === 'typing' || m.isStreaming) continue;
+              completedBot += 1;
+              if (completedBot < 3) continue;
+              const ctx = botAdContext(m);
+              if (shouldSuppressAdContext(ctx)) continue;
+              return { index: i, context: ctx };
+            }
+            return null;
           })();
 
           return messages.map((message, index) => (
@@ -277,6 +389,7 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
                 sentiment={message.sentiment}
                 handleQuickAction={handleQuickAction}
                 isAgentOnline={isAgentOnline}
+                onEditResend={(msg, newText) => { try { if (typeof editAndResend === 'function') editAndResend(msg?.id, newText); } catch (_e) { void _e; } }}
               />
               {index === lastBotIndex && suggestions && suggestions.length > 0 && suggestionsVisible && (
                 <div className="mt-2 mb-3 p-2 rounded-md bg-gray-800">
@@ -291,11 +404,29 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
                   />
                 </div>
               )}
+              {adAnchor && index === adAnchor.index && (
+                <div className="mt-2 mb-3">
+                  <AdSlot placement="chatbot-inline" context={adAnchor.context} maxPerSession={1} />
+                </div>
+              )}
             </div>
           ));
         })()}
         <div ref={chatEndRef} />
       </div>
+
+      {showScrollDown && (
+        <button
+          type="button"
+          onClick={scrollMessagesToBottom}
+          aria-label="Gulir ke bawah"
+          title="Gulir ke bawah"
+          className="absolute right-4 bottom-28 z-30 p-2 rounded-full shadow-lg transition-all hover:brightness-110 active:scale-95"
+          style={{ background: 'var(--saipul-accent)', color: 'var(--saipul-surface)' }}
+        >
+          <ArrowDown size={16} />
+        </button>
+      )}
 
       {/* Input */}
       <div className="p-3 sm:p-4" style={{ background: 'var(--saipul-surface)', borderTop: '1px solid var(--saipul-border)' }}>
@@ -309,6 +440,8 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
           onFileUpload={handleChatFileUpload}
           isUploading={isChatUploading}
           settings={settings}
+          isStreaming={isStreaming}
+          onStop={() => { try { if (typeof stopGeneration === 'function') stopGeneration(); } catch (_e) { void _e; } }}
         />
       </div>
 
@@ -323,17 +456,27 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
 
       {/* History Modal */}
       {showHistory && (
-        <div className="fixed inset-0 z-[12000] flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-[12000] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Riwayat obrolan">
           <div className="w-full h-full sm:h-auto max-w-lg bg-[var(--saipul-modal-bg)] rounded-none sm:rounded-lg p-4" style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-text)', border: '1px solid var(--saipul-border)' }}>
             <div className="flex justify-between items-center mb-3">
               <h4 className="font-semibold">Riwayat Obrolan</h4>
               <div className="flex gap-2">
-                <button onClick={() => { setShowHistory(false); }} className="text-sm px-2 py-1">Tutup</button>
+                <button onClick={() => { setShowHistory(false); }} className="text-sm px-2 py-1" aria-label="Tutup riwayat">Tutup</button>
               </div>
             </div>
+            <input
+              type="search"
+              value={historyQuery}
+              onChange={(e) => setHistoryQuery(e.target.value)}
+              placeholder="Cari sesi…"
+              aria-label="Cari sesi riwayat"
+              className="w-full mb-3 px-3 py-2 rounded-lg border text-sm outline-none focus:ring-1"
+              style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-text)', borderColor: 'var(--saipul-border)' }}
+            />
             <div className="max-h-64 overflow-y-auto space-y-2">
               {sessions.length === 0 && <div className="text-sm text-gray-400">Belum ada sesi tersimpan.</div>}
-              {sessions.slice().reverse().map(s => (
+              {sessions.length > 0 && filteredSessions.length === 0 && <div className="text-sm text-gray-400">Tidak ada sesi yang cocok dengan pencarian.</div>}
+              {filteredSessions.slice().reverse().map(s => (
                 <div key={s.id} className="p-2 border rounded flex justify-between items-start bg-gray-800/20">
                   <div className="flex-1">
                     <div className="text-sm font-medium">{s.title}</div>
@@ -341,6 +484,7 @@ export function ChatbotWindow({ onClose, onOpenSettings, knowledgeBase = {}, kno
                   </div>
                   <div className="flex gap-2 ml-3">
                     <button onClick={() => loadSession(s.id)} className="px-2 py-1 text-xs rounded" aria-label={`Muat sesi ${s.title}`}>Muat</button>
+                    <button onClick={() => renameSession(s.id)} className="px-2 py-1 text-xs rounded inline-flex items-center gap-1" aria-label={`Ganti nama sesi ${s.title}`} title="Ganti nama"><Pencil size={12} /> Nama</button>
                     <button onClick={() => { deleteSession(s.id); }} className="px-2 py-1 text-xs rounded text-red-400" aria-label={`Hapus sesi ${s.title}`}>Hapus</button>
                   </div>
                 </div>

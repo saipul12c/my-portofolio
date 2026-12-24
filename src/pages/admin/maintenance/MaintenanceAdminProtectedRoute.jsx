@@ -3,6 +3,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { Helmet } from 'react-helmet';
 import { verifyMaintenanceAdminAccess } from '../../../services/maintenanceService';
 import { MAINTENANCE_ADMIN_LOGIN_PATH } from '../../../config/maintenanceRoutes';
+import { supabase } from '../../../lib/supabaseClient';
 
 export default function MaintenanceAdminProtectedRoute({ children }) {
   const location = useLocation();
@@ -10,6 +11,7 @@ export default function MaintenanceAdminProtectedRoute({ children }) {
 
   useEffect(() => {
     let mounted = true;
+
     const verify = async () => {
       const res = await verifyMaintenanceAdminAccess();
       if (!mounted) return;
@@ -19,9 +21,29 @@ export default function MaintenanceAdminProtectedRoute({ children }) {
         adminUser: res.user,
       });
     };
+
     verify();
+
+    // Logout / sesi berakhir (termasuk dari tab lain) langsung menutup dashboard,
+    // bukan menunggu navigasi atau reload berikutnya.
+    const authListener = supabase?.auth?.onAuthStateChange?.((event) => {
+      if (!mounted) return;
+      if (event === 'SIGNED_OUT') {
+        setStatus({ checking: false, authorized: false, adminUser: null });
+      }
+    });
+
+    // Verifikasi ulang saat tab kembali aktif: menangkap sesi kedaluwarsa atau
+    // role yang dicabut selama dashboard ditinggal di background.
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') verify();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     return () => {
       mounted = false;
+      authListener?.data?.subscription?.unsubscribe?.();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [location.pathname]);
 
@@ -46,7 +68,7 @@ export default function MaintenanceAdminProtectedRoute({ children }) {
     return (
       <Navigate
         to={MAINTENANCE_ADMIN_LOGIN_PATH}
-        state={{ from: location.pathname }}
+        state={{ from: `${location.pathname}${location.search}` }}
         replace
       />
     );

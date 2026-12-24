@@ -63,13 +63,6 @@ export const FILE_TYPE_PRESETS = [
   { value: 'xls,xlsx,csv', label: 'Spreadsheets Only' }
 ];
 
-export const CACHE_SIZES = [
-  { value: 'small', label: 'Small (50MB)' },
-  { value: 'medium', label: 'Medium (100MB)' },
-  { value: 'large', label: 'Large (250MB)' },
-  { value: 'unlimited', label: 'Unlimited' }
-];
-
 export const VOICE_DEFAULTS = {
   language: 'auto',
   rate: 1,
@@ -126,6 +119,5 @@ export default {
   TOKEN_OPTIONS,
   FILE_SIZE_OPTIONS,
   FILE_TYPE_PRESETS,
-  CACHE_SIZES,
   VOICE_DEFAULTS
 };

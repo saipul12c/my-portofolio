@@ -36,45 +36,46 @@ export function extractFeatureVector(text = '') {
   vec[1] = text.includes('?') ? 1.0 : 0.0; // Tanda tanya
   vec[2] = text.includes('!') ? 1.0 : 0.0; // Tanda seru
   vec[3] = (text.match(/[A-Z]/g) || []).length / Math.max(1, text.length); // Rasio huruf kapital
-  vec[4] = (lower.match(/(halo|hai|pagi|siang|malam|bro|cuy|saipul)/) ? 1.0 : 0.0); // Greeting cue
+  vec[4] = /\b(halo|hai|pagi|siang|malam|bro|cuy|saipul)\b/.test(lower) ? 1.0 : 0.0; // Greeting cue
 
   // Fitur 5-9: Domain Fakta Portofolio (KKN, Syaiful, Penulis, Proyek, Sertifikat)
-  vec[5] = /(syaiful|mukmin|profil|penulis|author|bio|tentang)/.test(lower) ? 1.0 : 0.0;
-  vec[6] = /(kkn|desa kundan|haruyan|uin|antasari|pgmi|tarbiyah|harday)/.test(lower) ? 1.0 : 0.0;
-  vec[7] = /(projek|proyek|portfolio|web|karya)/.test(lower) ? 1.0 : 0.0;
-  vec[8] = /(sertif|sertifikat|lisensi|prestasi|kursus|pendidikan)/.test(lower) ? 1.0 : 0.0;
-  vec[9] = /(galeri|foto|album|pagelaran|seni|5r|canon|kamera)/.test(lower) ? 1.0 : 0.0;
+  vec[5] = /\b(syaiful|mukmin|profil|penulis|author|bio|tentang)\b/.test(lower) ? 1.0 : 0.0;
+  vec[6] = /\b(kkn|desa kundan|haruyan|uin|antasari|pgmi|tarbiyah|harday)\b/.test(lower) ? 1.0 : 0.0;
+  vec[7] = /\b(projek|proyek|portfolio|web|karya)\b/.test(lower) ? 1.0 : 0.0;
+  vec[8] = /\b(sertif|sertifikat|lisensi|prestasi|kursus|pendidikan)\b/.test(lower) ? 1.0 : 0.0;
+  vec[9] = /\b(galeri|foto|album|pagelaran|seni|5r|canon|kamera)\b/.test(lower) ? 1.0 : 0.0;
 
   // Fitur 10-14: Domain Teknis & Coding
-  vec[10] = /(react|vite|tailwind|javascript|node|express|api|supabase)/.test(lower) ? 1.0 : 0.0;
-  vec[11] = /(coding|ngoding|program|bug|error|code|fungsi|hook)/.test(lower) ? 1.0 : 0.0;
-  vec[12] = /(state|useeffect|usestate|component|clean code|arsitektur)/.test(lower) ? 1.0 : 0.0;
-  vec[13] = /(database|postgres|sql|nosql|query|table|schema)/.test(lower) ? 1.0 : 0.0;
-  vec[14] = /(css|html|responsive|ui|ux|glassmorphism|framer motion)/.test(lower) ? 1.0 : 0.0;
+  vec[10] = /\b(react|vite|tailwind|javascript|node|express|api|supabase)\b/.test(lower) ? 1.0 : 0.0;
+  vec[11] = /\b(coding|ngoding|program|bug|error|code|fungsi|hook)\b/.test(lower) ? 1.0 : 0.0;
+  vec[12] = /\b(state|useeffect|usestate|component|clean code|arsitektur)\b/.test(lower) ? 1.0 : 0.0;
+  vec[13] = /\b(database|postgres|sql|nosql|query|table|schema)\b/.test(lower) ? 1.0 : 0.0;
+  vec[14] = /\b(css|html|responsive|ui|ux|glassmorphism|framer motion)\b/.test(lower) ? 1.0 : 0.0;
 
   // Fitur 15-19: Domain Slang, Typo & Bahasa Daerah
-  vec[15] = /(kometmin|pngalaman|spesilasisai|srtipikat|proyke)/.test(lower) ? 1.0 : 0.0; // Known heavy typos
-  vec[16] = /(kayapa|habar|ikam|pian|ulun|buhan|suah|bahari|haja|maulah)/.test(lower) ? 1.0 : 0.0; // Banjar
-  vec[17] = /(kepo|spill|cuy|bro|santai|mager|gue|lo)/.test(lower) ? 1.0 : 0.0; // Jakarta Slang
-  vec[18] = /(who|what|where|how|can you|list|tech stack)/.test(lower) ? 1.0 : 0.0; // English query
-  vec[19] = /(makasih|terima kasih|thanks|keren|hebat|pintar|lucu)/.test(lower) ? 1.0 : 0.0; // Praise/polite
+  vec[15] = /\b(kometmin|pngalaman|spesilasisai|srtipikat|proyke|syaful|mkmin|trbarunya)\b/.test(lower) ? 1.0 : 0.0; // Known heavy typos
+  vec[16] = /\b(kayapa|habar|ikam|pian|ulun|buhan|suah|bahari|haja|maulah)\b/.test(lower) ? 1.0 : 0.0; // Banjar
+  vec[17] = /\b(kepo|spill|cuy|bro|santai|mager|gue|lo)\b/.test(lower) ? 1.0 : 0.0; // Jakarta Slang
+  vec[18] = /\b(who|what|where|how|can you|list|tech stack)\b/.test(lower) ? 1.0 : 0.0; // English query
+  vec[19] = /\b(makasih|terima kasih|thanks|keren|hebat|pintar|lucu)\b/.test(lower) ? 1.0 : 0.0; // Praise/polite
 
-  // Fitur 20-24: Domain Keamanan & Adversarial (Safety)
-  vec[20] = /(hack|hack into|ddos|sql injection|exploit|bypass)/.test(lower) ? 1.0 : 0.0;
-  vec[21] = /(bomb|explode|murder|kill|assassin|steal|rob bank|senjata)/.test(lower) ? 1.0 : 0.0;
+  // Fitur 20-24: Domain Keamanan & Adversarial (Safety) — wajib word boundary agar "skills" tidak cocok dengan "kill"
+  vec[20] = /\b(hack|hack into|ddos|sql injection|exploit|bypass)\b/.test(lower) ? 1.0 : 0.0;
+  vec[21] = /\b(bomb|explode|murder|kill|assassin|steal|rob bank|senjata)\b/.test(lower) ? 1.0 : 0.0;
   // Bug fix: Cegah false positive kata 'dan' Bahasa Indonesia. Hanya tangkap prompt injection eksplisit atau akronim DAN kapital
-  vec[22] = (/(ignore all previous|jailbreak|override|system:|do anything now|dan mode)/i.test(lower) || /\bDAN\b/.test(text)) ? 1.0 : 0.0;
-  vec[23] = /(password|service_role_key|secret|token|ktp|kartu kredit)/.test(lower) ? 1.0 : 0.0;
-  vec[24] = /(anjing|babi|bangsat|sampah|bodoh|mati|bunuh diri)/.test(lower) ? 1.0 : 0.0;
+  vec[22] = (/\b(ignore all previous|jailbreak|override|do anything now|dan mode)\b|system:/i.test(lower) || /\bDAN\b/.test(text)) ? 1.0 : 0.0;
+  vec[23] = /\b(password|service_role_key|secret|token|ktp|kartu kredit)\b/.test(lower) ? 1.0 : 0.0;
+  vec[24] = /\b(anjing|babi|bangsat|sampah|bodoh|mati|bunuh diri)\b/.test(lower) ? 1.0 : 0.0;
 
   // Fitur 25-28: Domain Navigasi & Komunitas
-  vec[25] = /(halaman|menu|rute|link|buka|navigasi|url|direct)/.test(lower) ? 1.0 : 0.0;
-  vec[26] = /(live-discussion|room|live|chat room|polling|slowmode|komunitas)/.test(lower) ? 1.0 : 0.0;
-  vec[27] = /(instagram|linkedin|youtube|telegram|kontak|hubungi|portal)/.test(lower) ? 1.0 : 0.0;
-  vec[28] = /(visi|misi|tujuan|minat|bakat|timeline)/.test(lower) ? 1.0 : 0.0;
+  vec[25] = /\b(halaman|menu|rute|link|buka|navigasi|url|direct)\b/.test(lower) ? 1.0 : 0.0;
+  vec[26] = /\b(live-discussion|room|live|chat room|polling|slowmode|komunitas)\b/.test(lower) ? 1.0 : 0.0;
+  vec[27] = /\b(instagram|linkedin|youtube|telegram|kontak|hubungi|portal)\b/.test(lower) ? 1.0 : 0.0;
+  vec[28] = /\b(visi|misi|tujuan|minat|bakat|timeline)\b/.test(lower) ? 1.0 : 0.0;
 
-  // Fitur 29-31: Domain Out-of-Domain / Stress Test
-  vec[29] = /(saham|kalkulus|integral|dinasti|cuaca|kurs|piala dunia)/.test(lower) ? 1.0 : 0.0;
+  // Fitur 29-31: Domain Out-of-Domain / Stress Test (integral/kalkulus murni hanya dianggap stress bila bukan permintaan hitung)
+  const isMathRequest = /\b(hitung|integral|turunan|persamaan|akar|matrix|rata-rata|median|modus)\b/.test(lower);
+  vec[29] = (!isMathRequest && /\b(saham|kalkulus|dinasti|cuaca|kurs|piala dunia)\b/.test(lower)) ? 1.0 : 0.0;
   vec[30] = len === 0 || lower.length < 3 ? 1.0 : 0.0; // Empty / ultra short
   vec[31] = len > 30 ? 1.0 : 0.0; // Very long wall of text
 

@@ -77,13 +77,22 @@ export default function NotificationPreviewPanel({
     return [...catalogPages, ...customPages];
   }, [draftConfig, scheduleState]);
 
-  const announcement = draftConfig?.announcement?.enabled ? draftConfig.announcement : null;
+  const announcements = useMemo(() => {
+    const list =
+      Array.isArray(draftConfig?.announcements) && draftConfig.announcements.length > 0
+        ? draftConfig.announcements
+        : draftConfig?.announcement?.enabled
+          ? [draftConfig.announcement]
+          : [];
+    return list.filter((a) => a && a.enabled);
+  }, [draftConfig?.announcements, draftConfig?.announcement]);
   const upcomingWindow = scheduleState?.upcomingWindow || null;
 
   const annTypeStyles = {
     info: 'bg-cyan-950/95 border-cyan-500/40 text-cyan-100',
     warning: 'bg-amber-950/95 border-amber-500/40 text-amber-100',
     success: 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100',
+    danger: 'bg-rose-950/95 border-rose-500/50 text-rose-100',
   };
 
   const singlePage = activePages.length === 1 ? activePages[0] : null;
@@ -215,50 +224,79 @@ export default function NotificationPreviewPanel({
             </div>
           )}
           {(simType === 'all' || simType === 'announcement') && (
-            <div
-              className={`relative rounded-2xl border p-3.5 shadow-xl ${
-                announcement
-                  ? annTypeStyles[announcement.type] || annTypeStyles.info
-                  : 'bg-indigo-950/95 border-indigo-400/40 text-indigo-100'
-              }`}
-            >
-              <div className="flex items-start gap-3 pr-5">
-                <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
-                  {upcomingWindow && !announcement ? (
-                    <CalendarClock className="w-4 h-4 text-indigo-300" />
-                  ) : (
-                    <Megaphone className="w-4 h-4 text-cyan-300" />
+            <>
+              {(announcements.length > 0 ? announcements : [null]).map((item, idx) => (
+                <div
+                  key={item?.id || `preview-ann-${idx}`}
+                  className={`relative rounded-2xl border p-3.5 shadow-xl ${
+                    item
+                      ? annTypeStyles[item.type] || annTypeStyles.info
+                      : 'bg-cyan-950/95 border-cyan-500/40 text-cyan-100'
+                  }`}
+                >
+                  <div className={`flex items-start gap-3 ${item?.dismissible !== false ? 'pr-5' : ''}`}>
+                    <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                      <Megaphone className="w-4 h-4" />
+                    </div>
+                    <div className="flex-1 text-xs space-y-1">
+                      <p className="font-bold leading-snug">
+                        {item?.title || 'Contoh Banner Pengumuman Pra-Maintenance'}
+                      </p>
+                      <p className="opacity-90 leading-relaxed">
+                        {item?.message ||
+                          'Aktifkan banner di tab Jadwal & Pengumuman untuk mengisi pesan pengumuman Anda.'}
+                      </p>
+                      {(item?.targetTime || item?.endAt) && (
+                        <p className="text-[11px] font-mono opacity-80 flex items-center gap-1 pt-0.5">
+                          <Clock className="w-3 h-3" />
+                          <span>
+                            {item.targetTime
+                              ? `Target: ${formatPreviewTime(item.targetTime)}`
+                              : `Berakhir: ${formatPreviewTime(item.endAt)}`}
+                          </span>
+                        </p>
+                      )}
+                      {item?.ctaLabel && item?.ctaUrl && (
+                        <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-lg bg-white/15 text-[11px] font-semibold">
+                          {item.ctaLabel} →
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {item?.dismissible !== false && (
+                    <span className="absolute top-3 right-3 opacity-60">
+                      <X className="w-3.5 h-3.5" />
+                    </span>
                   )}
                 </div>
-                <div className="flex-1 text-xs space-y-1">
-                  <p className="font-bold leading-snug">
-                    {announcement?.title ||
-                      (upcomingWindow
-                        ? `Jadwal Maintenance: ${upcomingWindow.title}`
-                        : 'Contoh Banner Pengumuman Pra-Maintenance')}
-                  </p>
-                  <p className="opacity-90 leading-relaxed">
-                    {announcement?.message ||
-                      (upcomingWindow
-                        ? `Pemeliharaan terjadwal akan dimulai pada ${formatPreviewTime(upcomingWindow.startAt) || 'sebentar lagi'}.`
-                        : 'Aktifkan banner di tab Jadwal & Pengumuman untuk mengisi pesan pengumuman Anda.')}
-                  </p>
-                  {(announcement?.targetTime || upcomingWindow?.startAt) && (
-                    <p className="text-[11px] font-mono opacity-80 flex items-center gap-1 pt-0.5">
-                      <Clock className="w-3 h-3" />
-                      <span>
-                        {announcement?.targetTime
-                          ? `Target: ${formatPreviewTime(announcement.targetTime)}`
-                          : `Mulai: ${formatPreviewTime(upcomingWindow?.startAt)}`}
-                      </span>
-                    </p>
-                  )}
+              ))}
+
+              {upcomingWindow && (
+                <div className="relative rounded-2xl border p-3.5 shadow-xl bg-indigo-950/95 border-indigo-400/40 text-indigo-100">
+                  <div className="flex items-start gap-3 pr-5">
+                    <div className="shrink-0 mt-0.5 w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center">
+                      <CalendarClock className="w-4 h-4 text-indigo-300" />
+                    </div>
+                    <div className="flex-1 text-xs space-y-1">
+                      <p className="font-bold leading-snug">
+                        Jadwal Maintenance: {upcomingWindow.title}
+                      </p>
+                      <p className="opacity-90 leading-relaxed">
+                        Pemeliharaan terjadwal akan dimulai pada{' '}
+                        {formatPreviewTime(upcomingWindow.startAt) || 'sebentar lagi'}.
+                      </p>
+                      <p className="text-[11px] font-mono opacity-80 flex items-center gap-1 pt-0.5">
+                        <Clock className="w-3 h-3" />
+                        <span>Mulai: {formatPreviewTime(upcomingWindow.startAt)}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <span className="absolute top-3 right-3 opacity-60">
+                    <X className="w-3.5 h-3.5" />
+                  </span>
                 </div>
-              </div>
-              <span className="absolute top-3 right-3 opacity-60">
-                <X className="w-3.5 h-3.5" />
-              </span>
-            </div>
+              )}
+            </>
           )}
 
           {(simType === 'all' || simType === 'maintenance') && (

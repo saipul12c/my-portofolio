@@ -22,8 +22,10 @@
     "preview": "vite preview",
     "cli": "node bin/saipul-cli.js",
     "api:server": "node server/saipul-server.js",
-    "test": "node test/testNaturalNLU.js && node test/testSaipulAIContextEvolution.js && node test/testMultiLanguage.js && node test/testFileUploadLogic.js && node test/testAnalyticsLogic.js && node test/testSaipulRegressions.js && node test/testSaipulCli.js && node test/testSaipulApiSecurity.js && node test/testSaipulApiHarmonization.js",
+    "test": "node test/testNaturalNLU.js && node test/testSaipulAIContextEvolution.js && node test/testMultiLanguage.js && node test/testFileUploadLogic.js && node test/testAnalyticsLogic.js && node test/testSaipulRegressions.js && node test/testSaipulCli.js && node test/testSaipulApiSecurity.js && node test/testSaipulApiHarmonization.js && node test/testLiveAiRoom.js && node test/testRealWorldHumanAI.js && node test/testSaipulAllFeatures.js",
     "test:nlu": "node test/testNaturalNLU.js",
+    "test:human": "node test/testRealWorldHumanAI.js",
+    "test:live-ai": "node test/testLiveAiRoom.js",
     "test:benchmark": "node test/runBenchmark.js",
     "test:supabase": "node test-supabase.js",
     "update-role": "node update-role.js"

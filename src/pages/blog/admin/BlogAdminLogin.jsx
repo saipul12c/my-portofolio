@@ -39,12 +39,12 @@ export default function BlogAdminLogin() {
 
   const from = location.state?.from || '/blog-admin/dashboard';
 
-  // Jika sudah terautentikasi, langsung arahkan ke dashboard
+  // Jika sudah terautentikasi, langsung arahkan ke tujuan awal (atau dashboard)
   useEffect(() => {
     if (isAdminAuthenticated()) {
-      navigate('/blog-admin/dashboard', { replace: true });
+      navigate(from, { replace: true });
     }
-  }, [navigate]);
+  }, [navigate, from]);
 
   // Cek rate limiting setiap detik jika terkunci
   useEffect(() => {

@@ -87,9 +87,9 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
   }, [knowledgeBase]);
   const [isAgentOnline, setIsAgentOnline] = useState(false);
 
-  // Dideklarasikan di sini (sebelum efek/evaluasi yang memakainya, mis. efek
-  // enableLocalLLM di bawah) agar tidak terjadi TDZ "Cannot access 'settings'
-  // before initialization" saat dependency array dievaluasi saat render.
+  // Dideklarasikan di sini (sebelum efek/evaluasi yang memakainya) agar tidak
+  // terjadi TDZ "Cannot access 'settings' before initialization" saat
+  // dependency array dievaluasi saat render.
   const [settings, setSettings] = useState(() => {
     try {
       const savedSettings = storageService.get("saipul_settings");
@@ -111,16 +111,6 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Model generatif lokal: hanya dimuat bila pengguna mengaktifkan toggle-nya.
-  useEffect(() => {
-    if (!settings?.enableLocalLLM) return;
-    let active = true;
-    import('../../../../../../utils/ai/neural/localGenerative.js')
-      .then((mod) => { if (active) return mod.ensureLocalGenerativeLoaded(); })
-      .catch(() => { /* fallback templat tetap aktif */ });
-    return () => { active = false; };
-  }, [settings?.enableLocalLLM]);
 
   // Track agent presence for live support handover
   useEffect(() => {
@@ -935,25 +925,7 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
               }
             }
 
-            // Per enhancements generatif lokal (opt-in): hanya bila jawaban templat
-            // berstatus fallback dan ada konteks retrieval yang cukup kuat.
-            let effectiveReplyText = replyDisplayText || replyText;
-            if (settings?.enableLocalLLM && replyObj?.source?.type === 'fallback') {
-              try {
-                const [{ ensureLocalGenerativeLoaded, generateGroundedAnswer }, { smartKBQuery }] = await Promise.all([
-                  import('../../../../../../utils/ai/neural/localGenerative.js'),
-                  import('../utils/smartKBQuery.js')
-                ]);
-                const passages = smartKBQuery(userText, kbState, { searchDepth: 'standard', threshold: 0.2, maxResults: 3 });
-                const contexts = (passages || []).filter(p => (p.relevanceScore || 0) >= 0.35).map(p => String(p.answer || '').slice(0, 1200));
-                if (contexts.length && await ensureLocalGenerativeLoaded()) {
-                  const generated = await generateGroundedAnswer(userText, contexts);
-                  if (generated) effectiveReplyText = generated;
-                }
-              } catch { /* fallback templat tetap dipakai */ }
-            }
-
-            const targetFullText = effectiveReplyText;
+            const targetFullText = replyDisplayText || replyText;
             const botMessageId = `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 
             const botMsg = {
@@ -978,6 +950,10 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
                 alternatives: replyObj.alternatives || null
               } : {}), replyMetaFromPost ? { post: replyMetaFromPost } : {}),
               action: (replyObj && replyObj.action) || null,
+              citations: (replyObj && (replyObj.citations || replyObj.source?.sources)) || null,
+              sources: (replyObj && (replyObj.sources || replyObj.source?.sources)) || null,
+              detailUrl: (replyObj && (replyObj.detailUrl || replyObj.source?.detailUrl)) || null,
+              sourceUrl: (replyObj && (replyObj.sourceUrl || replyObj.url)) || null,
               actionChips: actionChips.slice(0, 3),
               suggestedTopics: (replyObj && replyObj.suggestedTopics) || null
             };
@@ -1302,7 +1278,11 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
   }, [input, generateBotReply, settings, kbState, messages, trackChatActivity]);
 
   const handleKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // Shift+Enter inserts a newline in the textarea (default behaviour);
+    // plain Enter sends. Ctrl+Enter also sends via the global shortcut handler.
+    if (e.key === "Enter" && e.shiftKey) {
+      return;
+    } else if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
     } else if (e.key === "ArrowUp" && !input.trim()) {
@@ -1313,6 +1293,78 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
       }
     }
   };
+
+  // Stop an in-flight streaming reply (abort controller checked in the stream loop).
+  const stopGeneration = useCallback(() => {
+    try { streamAbortRef.current?.abort(); } catch (_e) { void _e; }
+    setIsTyping(false);
+    setMessages(prev => (prev || [])
+      .filter(m => !(m && m.type === 'typing' && !m.text))
+      .map(m => (m && (m.isStreaming || m.type === 'typing') ? { ...m, isStreaming: false, type: m.type === 'typing' ? 'response' : m.type } : m)));
+  }, []);
+
+  // Edit a previous user message and resend: truncate history at that message,
+  // then send the new text. handleSend accepts overrideData.text, and its
+  // functional setMessages append composes after this truncation.
+  const editAndResend = useCallback((messageIdOrIndex, newText) => {
+    try {
+      const text = String(newText ?? '').trim();
+      if (!text) return;
+      let idx = -1;
+      if (typeof messageIdOrIndex === 'number') idx = messageIdOrIndex;
+      else if (messageIdOrIndex && typeof messageIdOrIndex === 'object') idx = messages.findIndex(m => m && m.id === messageIdOrIndex.id);
+      else idx = messages.findIndex(m => m && m.id === messageIdOrIndex);
+      if (idx < 0 || !messages[idx] || messages[idx].from !== 'user') return;
+      try { streamAbortRef.current?.abort(); } catch (_e) { void _e; }
+      setIsTyping(false);
+      setMessages(messages.slice(0, idx));
+      setInput('');
+      handleSend({ text });
+    } catch (e) { console.error('editAndResend error', e); }
+  }, [messages, handleSend]);
+
+  // Import chat data: exported chat ({messages}), a bare messages array,
+  // or a storageService.exportAll() dump ({saipul_chat_history: [...]}) .
+  const importChatData = useCallback((data) => {
+    try {
+      if (!data || typeof data !== 'object') return 0;
+      // storageService.exportAll() shape
+      const saipulKeys = Object.keys(data).filter(k => k.startsWith('saipul'));
+      if (saipulKeys.length > 0 && !Array.isArray(data) && !Array.isArray(data.messages)) {
+        try { storageService.importData(Object.fromEntries(saipulKeys.map(k => [k, data[k]])), true); } catch (_e) { void _e; }
+        const saved = storageService.get('saipul_chat_history', []);
+        const valid = Array.isArray(saved) ? saved.filter(m => m && typeof m === 'object') : [];
+        if (valid.length) setMessages(valid.map(m => ({ ...m, id: m.id || `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}` })));
+        return valid.length;
+      }
+      const incoming = Array.isArray(data) ? data : (Array.isArray(data.messages) ? data.messages : (Array.isArray(data.history) ? data.history : null));
+      if (!incoming) return 0;
+      const valid = incoming.filter(m => m && typeof m === 'object' && (m.text !== undefined || m.from));
+      const normalized = valid.map(m => ({ ...m, id: m.id || `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`, isStreaming: false }));
+      if (!normalized.length) return 0;
+      setMessages(normalized);
+      try {
+        if (!settings?.privacyMode) {
+          storageService.set('saipul_chat_history', normalized);
+          storageService.set('saipul_chat_version', CHATBOT_VERSION);
+        }
+      } catch (_e) { void _e; }
+      return normalized.length;
+    } catch (e) { console.error('importChatData error', e); return 0; }
+  }, [settings?.privacyMode]);
+
+  // Reload history after PrivacySettings import writes storage directly.
+  useEffect(() => {
+    const handler = () => {
+      try {
+        const saved = storageService.get('saipul_chat_history', []);
+        const valid = Array.isArray(saved) ? saved.filter(m => m && typeof m === 'object') : [];
+        if (valid.length) setMessages(valid.map(m => ({ ...m, id: m.id || `msg_${Date.now()}_${Math.floor(Math.random() * 10000)}`, isStreaming: false })));
+      } catch (_e) { void _e; }
+    };
+    window.addEventListener('saipul_chat_imported', handler);
+    return () => window.removeEventListener('saipul_chat_imported', handler);
+  }, []);
 
   // On mobile: hide suggestions UI when user types something that matches a suggestion.
   // On desktop: keep suggestions visible while typing.
@@ -1506,6 +1558,12 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
   const recordFeedback = useCallback((messageId, type = 'like') => {
     try {
       try { trackChatActivity('feedback', { messageId, type }); } catch (_e) { void _e; }
+      // Fire-and-forget sync to the (optional, separately-owned) sync service.
+      try {
+        const fbMsg = messages.find(m => m && m.id === messageId);
+        const payload = { messageId, type, timestamp: new Date().toISOString(), messageText: fbMsg?.text || null, sentiment: fbMsg?.sentiment || null, _meta: fbMsg?._meta || null };
+        import('../../../../../../services/saipulSyncService.js').then(m => m.syncFeedback?.(payload)).catch(() => {});
+      } catch (_e) { void _e; }
       setFeedbackStore(prev => {
         const next = { ...(prev || {}) };
         next[messageId] = next[messageId] || { like: 0, dislike: 0, regen: 0 };
@@ -1762,12 +1820,18 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     };
   }, []);
 
+  const isStreaming = Boolean(isTyping) || messages.some(m => m && (m.isStreaming || m.type === 'typing'));
+
   return {
     messages,
     setMessages,
     input,
     setInput,
     isTyping,
+    isStreaming,
+    stopGeneration,
+    editAndResend,
+    importChatData,
     setIsTyping,
     suggestions,
     suggestionsVisible,

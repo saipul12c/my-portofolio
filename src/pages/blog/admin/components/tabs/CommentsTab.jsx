@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   MessageSquare, 
   Trash2, 
@@ -14,7 +14,9 @@ import {
   Send,
   X,
   ShieldAlert,
-  Reply
+  Reply,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 
 export default function CommentsTab({ 
@@ -35,6 +37,10 @@ export default function CommentsTab({
   // Bulk selection
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+
+  // Pagination
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   // Counts
   const counts = useMemo(() => ({
@@ -66,6 +72,17 @@ export default function CommentsTab({
 
     return result;
   }, [comments, searchTerm, statusFilter, sortBy]);
+
+  // Reset halaman saat filter berubah
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter, sortBy, pageSize]);
+
+  const totalPages = Math.ceil(filteredComments.length / pageSize) || 1;
+  const paginatedComments = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredComments.slice(start, start + pageSize);
+  }, [filteredComments, currentPage, pageSize]);
 
   // Bulk handlers
   const handleToggleSelectAll = () => {
@@ -241,7 +258,7 @@ export default function CommentsTab({
               <span>Pilih Semua ({filteredComments.length})</span>
             </label>
             <span className="font-mono text-[11px]">
-              Menampilkan {filteredComments.length} dari {comments.length} komentar
+              Menampilkan {paginatedComments.length} dari {filteredComments.length} komentar cocok ({comments.length} total)
             </span>
           </div>
         )}
@@ -254,7 +271,7 @@ export default function CommentsTab({
               <p className="text-xs text-gray-500 mt-1">Belum ada diskusi pembaca atau filter tidak sesuai.</p>
             </div>
           ) : (
-            filteredComments.map((c) => {
+            paginatedComments.map((c) => {
               const isDeleting = deleteConfirmId === c.id;
               const isApproved = (c.status || 'approved') === 'approved';
               const isSelected = selectedIds.includes(c.id);
@@ -442,6 +459,43 @@ export default function CommentsTab({
             })
           )}
         </div>
+
+        {totalPages > 1 && (
+          <div className="p-3 border-t border-white/10 bg-slate-950/40 flex items-center justify-between text-xs text-gray-400">
+            <select
+              value={pageSize}
+              onChange={(e) => setPageSize(Number(e.target.value))}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-white text-[11px] focus:outline-none"
+            >
+              <option value={10}>10 / hal</option>
+              <option value={20}>20 / hal</option>
+              <option value={50}>50 / hal</option>
+              <option value={9999}>Semua</option>
+            </select>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                title="Halaman Sebelumnya"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="px-3 py-1 font-mono text-[11px] text-gray-300 bg-slate-950 rounded-lg border border-white/10">
+                {currentPage} / {totalPages}
+              </span>
+              <button
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages}
+                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 disabled:opacity-30 cursor-pointer disabled:cursor-not-allowed"
+                title="Halaman Berikutnya"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal Konfirmasi Hapus Massal */}

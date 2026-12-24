@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { 
+import {
   Calendar as CalendarIcon, 
   ChevronLeft, 
   ChevronRight, 
@@ -13,14 +13,22 @@ import {
   AlertCircle
 } from 'lucide-react';
 
+// Format tanggal lokal YYYY-MM-DD (toISOString bergeser 1 hari pada zona waktu UTC+)
+const toLocalDateStr = (date) => {
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${m}-${d}`;
+};
+
 export default function EditorialCalendarTab({ 
   posts = [], 
   onEditPost, 
   openCreateModal,
-  onRunAutoPublish
+  onRunAutoPublish,
+  onReschedulePost
 }) {
   const [currentDate, setCurrentDate] = useState(new Date());
-  const [selectedDateStr, setSelectedDateStr] = useState(new Date().toISOString().split('T')[0]);
+  const [selectedDateStr, setSelectedDateStr] = useState(() => toLocalDateStr(new Date()));
 
   const year = currentDate.getFullYear();
   const month = currentDate.getMonth(); // 0-indexed
@@ -44,7 +52,7 @@ export default function EditorialCalendarTab({
   const handleToday = () => {
     const today = new Date();
     setCurrentDate(today);
-    setSelectedDateStr(today.toISOString().split('T')[0]);
+    setSelectedDateStr(toLocalDateStr(today));
   };
 
   // Kalkulasi sel kalender bulan aktif
@@ -59,7 +67,7 @@ export default function EditorialCalendarTab({
     for (let i = firstDayIndex - 1; i >= 0; i--) {
       const d = daysInPrevMonth - i;
       const prevDate = new Date(year, month - 1, d);
-      const dateStr = prevDate.toISOString().split('T')[0];
+      const dateStr = toLocalDateStr(prevDate);
       cells.push({
         day: d,
         dateStr,
@@ -84,7 +92,7 @@ export default function EditorialCalendarTab({
     const remaining = (7 - (cells.length % 7)) % 7;
     for (let d = 1; d <= remaining; d++) {
       const nextDate = new Date(year, month + 1, d);
-      const dateStr = nextDate.toISOString().split('T')[0];
+      const dateStr = toLocalDateStr(nextDate);
       cells.push({
         day: d,
         dateStr,
@@ -152,7 +160,7 @@ export default function EditorialCalendarTab({
                 </span>
               </h2>
               <p className="text-[11px] text-gray-400 mt-0.5">
-                Rencanakan, tinjau artikel rilis, dan kelola penerbitan terjadwal otomatis
+                Rencanakan, tinjau artikel rilis, dan kelola penerbitan terjadwal otomatis &bull; tarik kartu artikel ke tanggal lain untuk menjadwalkan ulang
               </p>
             </div>
           </div>
@@ -223,12 +231,21 @@ export default function EditorialCalendarTab({
             {calendarCells.map((cell, idx) => {
               const dayPosts = postsByDate[cell.dateStr] || [];
               const isSelected = cell.dateStr === selectedDateStr;
-              const isToday = cell.dateStr === new Date().toISOString().split('T')[0];
+              const isToday = cell.dateStr === toLocalDateStr(new Date());
 
               return (
                 <div
                   key={idx}
                   onClick={() => setSelectedDateStr(cell.dateStr)}
+                  onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const draggedId = e.dataTransfer.getData('text/plain');
+                    const draggedPost = posts.find(p => String(p.id || p.slug) === draggedId);
+                    if (draggedPost && typeof onReschedulePost === 'function') {
+                      onReschedulePost(draggedPost, cell.dateStr);
+                    }
+                  }}
                   className={`
                     min-h-[90px] sm:min-h-[105px] p-2 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between
                     ${!cell.isCurrentMonth ? 'opacity-30 bg-white/[0.01] border-transparent' : 'bg-slate-950/60'}
@@ -261,17 +278,22 @@ export default function EditorialCalendarTab({
                       return (
                         <div
                           key={post.id || pIdx}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData('text/plain', String(post.id || post.slug));
+                            e.dataTransfer.effectAllowed = 'move';
+                          }}
                           onClick={(e) => {
                             e.stopPropagation();
                             onEditPost(post);
                           }}
                           className={`
-                            px-1.5 py-0.5 rounded-lg text-[10px] font-medium truncate flex items-center gap-1 transition-all hover:scale-[1.02]
+                            px-1.5 py-0.5 rounded-lg text-[10px] font-medium truncate flex items-center gap-1 transition-all hover:scale-[1.02] cursor-grab active:cursor-grabbing
                             ${isScheduled 
                               ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30' 
                               : (isPublished ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-300 border border-amber-500/30')}
                           `}
-                          title={`${post.title} (${post.status})`}
+                          title={`${post.title} (${post.status}) - Tarik ke tanggal lain untuk menjadwalkan ulang`}
                         >
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                             isScheduled ? 'bg-blue-400 animate-pulse' : (isPublished ? 'bg-emerald-400' : 'bg-amber-400')

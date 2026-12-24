@@ -16,6 +16,7 @@ import {
 import { Link } from "react-router-dom";
 import { useState, useEffect, useRef, useMemo } from "react";
 import SEO from "../components/SEO";
+import AdSlot from "../components/ads/AdSlot";
 
 import projectsData from "../data/projects.json";
 import { fetchAllPosts } from "./blog/services/blogSupabase";
@@ -750,6 +751,8 @@ export default function Home() {
           </div>
         )}
       </motion.section>
+
+      <AdSlot placement="home-inline" containerClassName="max-w-6xl mx-auto w-full py-10" />
 
       {/* ━━━ 3. KEAHLIAN & PENGALAMAN (TWO-COLUMN EDITORIAL SPLIT) ━━━ */}
       <motion.section

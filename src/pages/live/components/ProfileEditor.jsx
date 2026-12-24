@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Edit, Save, X, AlertCircle, CheckCircle, Shield, User, Mail, Calendar, LogOut } from 'lucide-react';
+import { Edit, Save, X, AlertCircle, CheckCircle, Shield, User, Mail, Calendar, LogOut, Ban } from 'lucide-react';
+import { NAME_STYLE_PRESETS } from '../utils/roleUtils';
 
 export const ProfileEditor = ({ 
   profile, 
@@ -10,6 +11,8 @@ export const ProfileEditor = ({
   setEditForm, 
   onSave, 
   onLogout,
+  onDirectMessage,
+  onBlockUser,
   loading = false 
 }) => {
   const [error, setError] = useState('');
@@ -67,7 +70,10 @@ export const ProfileEditor = ({
       <div className="space-y-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-cyan-500/20">
+            <div className="relative overflow-hidden w-12 h-12 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-cyan-500/20">
+              {(editForm?.avatarUrl || profile?.avatar_url || profile?.avatarUrl) ? (
+                <img src={editForm.avatarUrl || profile?.avatar_url || profile?.avatarUrl} alt="" className="absolute inset-0 w-full h-full object-cover rounded-2xl" />
+              ) : null}
               {profile?.nama?.[0]?.toUpperCase() || <User className="w-6 h-6" />}
             </div>
             <div>
@@ -75,6 +81,24 @@ export const ProfileEditor = ({
               <p className="text-xs text-[var(--theme-text-muted)] font-mono">{profile?.email}</p>
             </div>
           </div>
+          {currentUser?.id && profile?.id && String(profile.id) !== String(currentUser.id) && onBlockUser && (
+            <button
+              type="button"
+              onClick={() => onBlockUser(profile)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/25 rounded-xl text-xs font-bold uppercase tracking-wider transition-all"
+            >
+              <Ban className="w-3.5 h-3.5" aria-hidden="true" /> Blokir
+            </button>
+          )}
+          {!canEdit() && currentUser && onDirectMessage && (
+            <button
+              type="button"
+              onClick={() => onDirectMessage()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-500/30 rounded-xl text-xs font-bold uppercase tracking-wider transition-all"
+            >
+              Kirim DM
+            </button>
+          )}
           {canEdit() && (
             <button
               onClick={() => setIsEditing(true)}
@@ -94,6 +118,9 @@ export const ProfileEditor = ({
             <p className="text-sm text-[var(--theme-text)] leading-relaxed italic bg-white/[0.02] p-3 rounded-xl border border-white/5">
               "{profile?.bio || 'Belum ada bio yang ditambahkan.'}"
             </p>
+            {(profile?.customStatus || profile?.custom_status) && (
+              <p className="text-xs italic text-[var(--theme-text-muted)] mt-1.5">“{profile.customStatus || profile.custom_status}”</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[var(--theme-border)]">
@@ -188,6 +215,54 @@ export const ProfileEditor = ({
             maxLength={500}
           />
           <span className="text-[10px] text-[var(--theme-text-muted)] mt-1 block text-right">{editForm.bio.length}/500</span>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] mb-2">
+            Status Kustom
+          </label>
+          <input
+            value={editForm.customStatus || ''}
+            onChange={(e) => setEditForm({ ...editForm, customStatus: e.target.value })}
+            placeholder="Contoh: Sedang fokus ngoding"
+            maxLength={100}
+            className="w-full px-4 py-3 bg-white/[0.03] border border-[var(--theme-border)] rounded-xl text-sm text-[var(--theme-text)] placeholder-[var(--theme-text-muted)] focus:outline-none focus:border-cyan-500/50 focus:ring-2 focus:ring-cyan-500/20 transition-all font-medium"
+          />
+          <span className="text-[10px] text-[var(--theme-text-muted)] mt-1 block text-right">{(editForm.customStatus || '').length}/100</span>
+        </div>
+
+        <div>
+          <label className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] mb-2">
+            Foto Profil
+          </label>
+          {['PREMIUM', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN'].includes(currentUser?.role) && (
+            <div className="mt-4">
+              <label htmlFor="profile-name-style" className="block text-xs font-bold uppercase tracking-wider text-[var(--theme-text)] mb-2">
+                Gaya Nama (Premium+)
+              </label>
+              <select
+                id="profile-name-style"
+                value={editForm.nameStyle || ''}
+                onChange={(e) => setEditForm({ ...editForm, nameStyle: e.target.value })}
+                className="w-full px-4 py-3 bg-white/[0.03] border border-[var(--theme-border)] rounded-xl text-sm text-[var(--theme-text)] focus:outline-none focus:border-cyan-500/50"
+              >
+                {NAME_STYLE_PRESETS.map((preset) => (
+                  <option key={preset.id || 'none'} value={preset.id}>{preset.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <input
+            type="file"
+            accept="image/*"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              setEditForm(prev => ({ ...prev, avatarFile: f, avatarUrl: URL.createObjectURL(f) }));
+            }}
+            className="w-full text-sm text-[var(--theme-text-muted)] file:mr-3 file:px-3 file:py-2 file:rounded-lg file:border-0 file:bg-cyan-500/15 file:text-cyan-400 file:text-xs file:font-bold hover:file:bg-cyan-500/25"
+          />
+          <p className="text-[11px] text-[var(--theme-text-muted)] mt-1">Gambar akan dikompresi otomatis. Kosongkan bila tidak ingin mengubah.</p>
         </div>
 
         {/* Read-only info */}

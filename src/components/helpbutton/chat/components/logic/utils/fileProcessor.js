@@ -277,24 +277,13 @@ export function processFileGeneric(file, settings = {}) {
 
       const extension = validation.extension;
 
-      const isImage = ['jpg', 'jpeg', 'png'].includes(extension);
-      if (BINARY_TEXT_EXTENSIONS.includes(extension) || (isImage && settings.enableVision)) {
+      if (BINARY_TEXT_EXTENSIONS.includes(extension)) {
         (async () => {
           let textContent = '';
           let extractionNote = '';
           try {
-            if (isImage) {
-              // Jalur vision opsional (toggle enableVision): caption lokal, fallback metadata.
-              const { ensureImageCaptionLoaded, captionImage } = await import('../../../../../../utils/ai/neural/imageUnderstanding.js');
-              if (await ensureImageCaptionLoaded()) {
-                const caption = await captionImage(file);
-                if (caption) textContent = `Caption gambar: ${caption}`;
-              }
-              if (!textContent.trim()) extractionNote = 'caption tidak tersedia (model vision nonaktif/gagal dimuat)';
-            } else {
-              textContent = (await extractBinaryText(file, extension) || '').slice(0, 500_000);
-              if (!textContent.trim()) extractionNote = 'konten kosong/tidak terbaca';
-            }
+            textContent = (await extractBinaryText(file, extension) || '').slice(0, 500_000);
+            if (!textContent.trim()) extractionNote = 'konten kosong/tidak terbaca';
           } catch (e) {
             extractionNote = `gagal dibaca (${e.message || 'format tidak didukung'})`;
           }

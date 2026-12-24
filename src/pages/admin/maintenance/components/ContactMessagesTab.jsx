@@ -23,6 +23,7 @@ import {
 import { formatDateForSheetDB, formatSheetDBDateToHuman } from '../../utils/formatDate';
 import { analyzePriority } from '../../utils/analyzePriority';
 import { getEmailSecurityBadge } from '../../utils/emailValidator';
+import { fetchContactTags, saveContactTag } from '../../../../services/maintenanceEnterpriseService';
 
 const CACHE_KEY = 'cached_sheetdb_contacts_v1';
 const CONTACT_TAGS_KEY = 'saipul_contact_local_tags_v1';
@@ -108,6 +109,7 @@ export default function ContactMessagesTab({
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [newTplTitle, setNewTplTitle] = useState('');
+  const [tagsSyncSource, setTagsSyncSource] = useState('local');
   const [contactTags, setContactTags] = useState(() => {
     try {
       const raw = localStorage.getItem(CONTACT_TAGS_KEY);
@@ -116,6 +118,23 @@ export default function ContactMessagesTab({
       return {};
     }
   });
+
+  useEffect(() => {
+    let active = true;
+    fetchContactTags().then((res) => {
+      if (!active) return;
+      const flat = {};
+      Object.entries(res.tags || {}).forEach(([k, v]) => {
+        if (Array.isArray(v) && v.length > 0) flat[k] = v[0];
+        else if (typeof v === 'string' && v) flat[k] = v;
+      });
+      setContactTags((prev) => ({ ...prev, ...flat }));
+      setTagsSyncSource(res.source || 'local');
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // State untuk form balasan
   const [replyingKey, setReplyingKey] = useState(null);
@@ -229,6 +248,17 @@ export default function ContactMessagesTab({
       }
       return next;
     });
+
+    // Sinkronkan tag ke Supabase (fallback lokal otomatis bila tabel belum dibuat)
+    saveContactTag(
+      rowKey,
+      nextTag ? [nextTag] : [],
+      adminUser?.nama || adminUser?.email || 'Admin'
+    )
+      .then((res) => {
+        if (res?.source) setTagsSyncSource(res.source);
+      })
+      .catch(() => {});
 
     const matcher = getRowMatcher(contact);
     if (matcher) {
@@ -588,6 +618,9 @@ export default function ContactMessagesTab({
             <div className={`text-xs font-semibold mt-1 flex items-center gap-1 ${emailJsConfigured ? 'text-cyan-300' : 'text-rose-400'}`}>
               {emailJsConfigured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
               <span>{emailJsConfigured ? 'Siap Kirim' : 'Belum Konfigurasi'}</span>
+            </div>
+            <div className="text-[10px] text-gray-500 mt-1">
+              Tag: {tagsSyncSource === 'supabase' ? 'Supabase' : 'Lokal'}
             </div>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import maintenanceData from '../data/maintenance/maintenanceData.json';
 import { auditMaintenanceRouteCatalog } from '../config/maintenanceRoutes';
+import { syncClientErrorToServer } from './maintenanceEnterpriseService';
 
 export const SITE_MAINTENANCE_KEY = 'site_maintenance';
 export const LIVE_MAINTENANCE_KEY = 'maintenance_mode';
@@ -42,6 +43,13 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
   allowAdminBypass: true,
   bypassRoles: ['ADMIN', 'SUPER_ADMIN'],
   bypassTokens: [],
+  requireApprovalForCritical: false,
+  rbacPermissions: {
+    SUPER_ADMIN: ['overview', 'pages', 'schedule', 'access', 'appearance', 'contacts', 'preview', 'database', 'security', 'analytics', 'cms', 'ads'],
+    ADMIN: ['overview', 'pages', 'schedule', 'access', 'appearance', 'contacts', 'preview', 'database', 'security', 'analytics', 'cms', 'ads'],
+    OPERATOR: ['overview', 'pages', 'schedule', 'preview', 'analytics'],
+    MODERATOR: ['contacts', 'cms', 'preview'],
+  },
   readOnlyControls: {
     contactFormDisabled: false,
     blogCommentsDisabled: false,
@@ -64,12 +72,24 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
     preWarningMinutes: 30,
   },
   scheduledWindows: [],
+  announcements: [],
   announcement: {
     enabled: false,
     type: 'info',
     title: '',
+    titleEn: '',
     message: '',
+    messageEn: '',
     targetTime: '',
+    startAt: '',
+    endAt: '',
+    autoExpire: true,
+    targetRoutes: [],
+    ctaLabel: '',
+    ctaLabelEn: '',
+    ctaUrl: '',
+    dismissible: true,
+    dismissScope: 'session',
   },
   recoveryMessage: 'Semua halaman dan layanan telah selesai perawatan dan kembali normal.',
   statusPageEnabled: true,
@@ -147,8 +167,82 @@ function normalizeBypassTokens(rawTokens) {
         ? Array.from(new Set(t.allowedRoutes.map((r) => String(r || '').trim()).filter(Boolean)))
         : [],
       usageCount: Math.max(0, Number(t.usageCount) || 0),
+      maxUses: t.maxUses && Number(t.maxUses) > 0 ? Number(t.maxUses) : null,
       lastUsedAt: typeof t.lastUsedAt === 'string' ? t.lastUsedAt : '',
     }));
+}
+
+const VALID_ANNOUNCEMENT_TYPES = new Set(['info', 'warning', 'success', 'danger']);
+
+export function createDefaultAnnouncement(overrides = {}) {
+  return {
+    id: `ann-${Date.now()}`,
+    enabled: true,
+    type: 'info',
+    title: '',
+    titleEn: '',
+    message: '',
+    messageEn: '',
+    targetTime: '',
+    startAt: '',
+    endAt: '',
+    autoExpire: true,
+    targetRoutes: [],
+    ctaLabel: '',
+    ctaLabelEn: '',
+    ctaUrl: '',
+    dismissible: true,
+    dismissScope: 'session',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+function normalizeAnnouncementItem(raw, idx = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const targetRoutes = Array.isArray(src.targetRoutes)
+    ? Array.from(new Set(src.targetRoutes.map((r) => String(r || '').trim()).filter(Boolean)))
+    : [];
+  return {
+    id: String(src.id || `ann-${idx + 1}`),
+    enabled: Boolean(src.enabled),
+    type: VALID_ANNOUNCEMENT_TYPES.has(src.type) ? src.type : 'info',
+    title: typeof src.title === 'string' ? src.title : '',
+    titleEn: typeof src.titleEn === 'string' ? src.titleEn : '',
+    message: typeof src.message === 'string' ? src.message : '',
+    messageEn: typeof src.messageEn === 'string' ? src.messageEn : '',
+    targetTime: typeof src.targetTime === 'string' ? src.targetTime : '',
+    startAt: typeof src.startAt === 'string' ? src.startAt : '',
+    endAt: typeof src.endAt === 'string' ? src.endAt : '',
+    autoExpire: src.autoExpire !== false,
+    targetRoutes,
+    ctaLabel: typeof src.ctaLabel === 'string' ? src.ctaLabel : '',
+    ctaLabelEn: typeof src.ctaLabelEn === 'string' ? src.ctaLabelEn : '',
+    ctaUrl: typeof src.ctaUrl === 'string' ? src.ctaUrl : '',
+    dismissible: src.dismissible !== false,
+    dismissScope: src.dismissScope === 'local' ? 'local' : 'session',
+    createdAt: typeof src.createdAt === 'string' ? src.createdAt : '',
+    updatedAt: typeof src.updatedAt === 'string' ? src.updatedAt : '',
+  };
+}
+
+function normalizeAnnouncements(rawList, legacyAnn) {
+  if (Array.isArray(rawList) && rawList.length > 0) {
+    return rawList
+      .filter((item) => item && typeof item === 'object')
+      .slice(0, 20)
+      .map((item, idx) => normalizeAnnouncementItem(item, idx));
+  }
+  const hasLegacyContent = Boolean(
+    legacyAnn &&
+      typeof legacyAnn === 'object' &&
+      (legacyAnn.enabled || String(legacyAnn.title || '').trim() || String(legacyAnn.message || '').trim())
+  );
+  if (hasLegacyContent) {
+    return [normalizeAnnouncementItem({ id: 'ann-legacy', ...legacyAnn }, 0)];
+  }
+  return [];
 }
 
 function normalizeScheduledWindows(rawWindows) {
@@ -262,6 +356,11 @@ export function normalizeMaintenanceConfig(raw) {
     source.autoSchedule && typeof source.autoSchedule === 'object' ? source.autoSchedule : {};
   const annSrc =
     source.announcement && typeof source.announcement === 'object' ? source.announcement : {};
+  const normalizedAnnouncements = normalizeAnnouncements(source.announcements, annSrc);
+  const primaryActiveAnnouncement =
+    normalizedAnnouncements.find((item) => item.enabled) ||
+    normalizedAnnouncements[0] ||
+    normalizeAnnouncementItem(annSrc, 0);
 
   return {
     ...DEFAULT_MAINTENANCE_CONFIG,
@@ -295,12 +394,24 @@ export function normalizeMaintenanceConfig(raw) {
       preWarningMinutes: Math.max(5, Number(autoSchedSrc.preWarningMinutes) || 30),
     },
     scheduledWindows: normalizeScheduledWindows(source.scheduledWindows),
+    announcements: normalizedAnnouncements,
     announcement: {
-      enabled: Boolean(annSrc.enabled),
-      type: ['info', 'warning', 'success'].includes(annSrc.type) ? annSrc.type : 'info',
-      title: typeof annSrc.title === 'string' ? annSrc.title : '',
-      message: typeof annSrc.message === 'string' ? annSrc.message : '',
-      targetTime: typeof annSrc.targetTime === 'string' ? annSrc.targetTime : '',
+      enabled: Boolean(primaryActiveAnnouncement.enabled),
+      type: primaryActiveAnnouncement.type,
+      title: primaryActiveAnnouncement.title,
+      titleEn: primaryActiveAnnouncement.titleEn,
+      message: primaryActiveAnnouncement.message,
+      messageEn: primaryActiveAnnouncement.messageEn,
+      targetTime: primaryActiveAnnouncement.targetTime,
+      startAt: primaryActiveAnnouncement.startAt,
+      endAt: primaryActiveAnnouncement.endAt,
+      autoExpire: primaryActiveAnnouncement.autoExpire,
+      targetRoutes: primaryActiveAnnouncement.targetRoutes,
+      ctaLabel: primaryActiveAnnouncement.ctaLabel,
+      ctaLabelEn: primaryActiveAnnouncement.ctaLabelEn,
+      ctaUrl: primaryActiveAnnouncement.ctaUrl,
+      dismissible: primaryActiveAnnouncement.dismissible,
+      dismissScope: primaryActiveAnnouncement.dismissScope,
     },
     recoveryMessage:
       typeof source.recoveryMessage === 'string' && source.recoveryMessage.trim()
@@ -468,6 +579,29 @@ export async function verifyBypassTokenAgainstConfig(rawToken, config, currentPa
     return true;
   });
 
+  if (matched && matched.maxUses && Number(matched.maxUses) > 0) {
+    // Token yang sudah terkonfirmasi pada sesi browser ini tidak dikonsumsi ulang
+    // dan tidak diblokir oleh hitungannya sendiri.
+    let alreadyConsumedThisSession = false;
+    try {
+      alreadyConsumedThisSession = sessionStorage.getItem(BYPASS_SESSION_KEY) === clean;
+    } catch { /* ignore */ }
+    if (!alreadyConsumedThisSession) {
+      let used = Number(matched.usageCount) || 0;
+      try {
+        const serverMap = await fetchBypassTokenUsageMap();
+        used = Math.max(used, Number(serverMap[matched.id]?.usageCount) || 0);
+      } catch { /* abaikan, lanjut ke peta lokal */ }
+      try {
+        const localMap = readBypassTokenUsageMap();
+        used = Math.max(used, Number(localMap[matched.id]?.usageCount) || 0);
+      } catch { /* abaikan */ }
+      if (used >= Number(matched.maxUses)) {
+        return { valid: false, tokenEntry: null, quotaExceeded: true };
+      }
+    }
+  }
+
   return { valid: Boolean(matched), tokenEntry: matched || null };
 }
 
@@ -565,6 +699,30 @@ export async function verifyMaintenanceAdminAccess() {
           ? `Role akun (${effectiveRole}) tidak memiliki izin Admin Maintenance.`
           : `Akun ber-role "${effectiveRole}" tidak diizinkan. Hanya ADMIN atau SUPER_ADMIN yang dapat mengelola Maintenance.`,
       };
+    }
+
+    // Wajibkan penyelesaian MFA (aal2) bila akun memiliki faktor TOTP terverifikasi.
+    // Tanpa cek ini, sesi aal1 (password saja) bisa langsung membuka dashboard
+    // dan melewati challenge OTP di halaman login.
+    if (supabase.auth.mfa) {
+      try {
+        const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aal?.nextLevel === 'aal2' && aal?.currentLevel !== 'aal2') {
+          return {
+            authorized: false,
+            mfaRequired: true,
+            user: {
+              id: authUser.id,
+              email: profileRow?.email || authUser.email,
+              nama: profileRow?.nama || authUser.user_metadata?.nama || authUser.email?.split('@')[0] || 'Admin',
+              role: effectiveRole,
+            },
+            reason: 'MFA_REQUIRED',
+          };
+        }
+      } catch {
+        // API MFA tidak tersedia di project ini — jangan kunci admin keluar.
+      }
     }
 
     return {
@@ -681,6 +839,7 @@ function buildCompactSnapshot(normalized) {
     launchGuardConfig: normalized.launchGuardConfig,
     autoSchedule: normalized.autoSchedule,
     scheduledWindows: normalized.scheduledWindows,
+    announcements: normalized.announcements,
     announcement: normalized.announcement,
     recoveryMessage: normalized.recoveryMessage,
     statusPageEnabled: normalized.statusPageEnabled,
@@ -968,6 +1127,11 @@ export const DEFAULT_WEBHOOK_CONFIG = {
   provider: 'discord',
   url: '',
   mentionText: '',
+  telegramBotToken: '',
+  telegramChatId: '',
+  emailApiUrl: '',
+  emailTo: '',
+  emailApiKey: '',
   notifyOnGlobal: true,
   notifyOnPanic: true,
   notifyOnSchedule: true,
@@ -981,12 +1145,18 @@ export const DEFAULT_WEBHOOK_CONFIG = {
 
 export function normalizeWebhookConfig(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const validProviders = new Set(['discord', 'telegram', 'email', 'custom']);
   return {
     ...DEFAULT_WEBHOOK_CONFIG,
     enabled: Boolean(src.enabled),
-    provider: src.provider === 'custom' ? 'custom' : 'discord',
+    provider: validProviders.has(src.provider) ? src.provider : 'discord',
     url: typeof src.url === 'string' ? src.url.trim() : '',
     mentionText: typeof src.mentionText === 'string' ? src.mentionText.trim() : '',
+    telegramBotToken: typeof src.telegramBotToken === 'string' ? src.telegramBotToken.trim() : '',
+    telegramChatId: typeof src.telegramChatId === 'string' ? src.telegramChatId.trim() : '',
+    emailApiUrl: typeof src.emailApiUrl === 'string' ? src.emailApiUrl.trim() : '',
+    emailTo: typeof src.emailTo === 'string' ? src.emailTo.trim() : '',
+    emailApiKey: typeof src.emailApiKey === 'string' ? src.emailApiKey.trim() : '',
     notifyOnGlobal: src.notifyOnGlobal !== false,
     notifyOnPanic: src.notifyOnPanic !== false,
     notifyOnSchedule: src.notifyOnSchedule !== false,
@@ -1103,16 +1273,69 @@ export async function saveMaintenanceWebhookConfig(rawCfg) {
 
 export async function sendMaintenanceWebhookNotification(rawWebhookCfg, eventPayload = {}) {
   const cfg = normalizeWebhookConfig(rawWebhookCfg);
-  if (!cfg.enabled || !cfg.url) {
-    return { sent: false, skipped: true, reason: 'Webhook nonaktif atau URL kosong.' };
+  if (!cfg.enabled) {
+    return { sent: false, skipped: true, reason: 'Webhook nonaktif.' };
+  }
+
+  const title = eventPayload.title || 'Pembaruan Status Maintenance';
+  const description = eventPayload.description || 'Konfigurasi maintenance telah diperbarui.';
+
+  if (cfg.provider === 'telegram') {
+    if (!cfg.telegramBotToken || !cfg.telegramChatId) {
+      return { sent: false, skipped: true, reason: 'Bot Token atau Chat ID Telegram belum diisi.' };
+    }
+    try {
+      const resp = await fetch(
+        `https://api.telegram.org/bot${cfg.telegramBotToken}/sendMessage`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: cfg.telegramChatId,
+            text: `${cfg.mentionText ? `${cfg.mentionText} ` : ''}*${title}*\n${description}\nAdmin: ${eventPayload.admin || 'Admin'}`,
+            parse_mode: 'Markdown',
+          }),
+        }
+      );
+      return resp.ok
+        ? { sent: true, status: resp.status, error: null }
+        : { sent: false, status: resp.status, error: `Telegram HTTP ${resp.status}` };
+    } catch (err) {
+      return { sent: false, status: 0, error: err?.message || 'Gagal mengirim ke Telegram Bot API.' };
+    }
+  }
+
+  if (cfg.provider === 'email') {
+    if (!cfg.emailApiUrl || !cfg.emailTo) {
+      return { sent: false, skipped: true, reason: 'Endpoint API Email atau Email Tujuan belum diisi.' };
+    }
+    try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (cfg.emailApiKey) headers.Authorization = `Bearer ${cfg.emailApiKey}`;
+      const resp = await fetch(cfg.emailApiUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          to: cfg.emailTo,
+          subject: `${cfg.mentionText ? `${cfg.mentionText} ` : ''}${title}`,
+          text: `${description}\nScope: ${eventPayload.scope || 'global'}\nAdmin: ${eventPayload.admin || 'Admin'}`,
+        }),
+      });
+      return resp.ok
+        ? { sent: true, status: resp.status, error: null }
+        : { sent: false, status: resp.status, error: `Email API HTTP ${resp.status}` };
+    } catch (err) {
+      return { sent: false, status: 0, error: err?.message || 'Gagal mengirim alert email.' };
+    }
+  }
+
+  if (!cfg.url) {
+    return { sent: false, skipped: true, reason: 'URL webhook kosong.' };
   }
 
   const isDiscord =
     cfg.provider === 'discord' ||
     /discord(?:app)?\.com\/api\/webhooks\//i.test(cfg.url);
-
-  const title = eventPayload.title || 'Pembaruan Status Maintenance';
-  const description = eventPayload.description || 'Konfigurasi maintenance telah diperbarui.';
   const severityColor =
     eventPayload.severity === 'danger'
       ? 0xf43f5e
@@ -1522,6 +1745,14 @@ export function recordClientRuntimeError({ message, stack = '', path = '', sourc
     const next = [entry, ...current].slice(0, 30);
     localStorage.setItem(CLIENT_ERRORS_STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent('saipul_client_error_logged', { detail: entry }));
+    // Sinkron ke server lewat helper enterprise (satu jalur insert).
+    syncClientErrorToServer({
+      message: entry.message,
+      stack: entry.stack,
+      path: entry.path,
+      source: entry.source,
+      userAgent: entry.userAgent,
+    }).catch(() => {});
   } catch {
     // Abaikan error storage
   }
@@ -1569,6 +1800,11 @@ export function recordMaintenanceMetric(type = 'blocked', path = '/') {
   } catch {
     // Abaikan error storage
   }
+  // Sinkron best-effort ke analitik server (tabel maintenance_analytics_daily).
+  if (isSupabaseConfigured && supabase) {
+    const kind = type === 'bypass' || type === 'adminBypass' ? type : 'blocked';
+    supabase.rpc('increment_maintenance_analytics', { p_path: String(path || '/').slice(0, 200), p_kind: kind }).catch(() => {});
+  }
 }
 
 export function readMaintenanceMetrics() {
@@ -1601,6 +1837,21 @@ export function readBypassTokenUsageMap() {
     const raw = localStorage.getItem(BYPASS_TOKEN_USAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Mengambil agregat pemakaian token dari server (lintas perangkat/admin).
+ * Best-effort: mengembalikan {} jika Supabase/fungsi belum tersedia.
+ */
+export async function fetchBypassTokenUsageMap() {
+  if (!isSupabaseConfigured || !supabase) return {};
+  try {
+    const { data, error } = await supabase.rpc('get_bypass_token_usage');
+    if (error) return {};
+    return data && typeof data === 'object' ? data : {};
   } catch {
     return {};
   }

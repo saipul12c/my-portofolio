@@ -1,9 +1,34 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Lock, AlertCircle, CheckCircle, Plus, MessageCircle, ArrowDown, X, Bell } from 'lucide-react';
+import {
+  Lock,
+  AlertCircle,
+  CheckCircle,
+  Plus,
+  MessageCircle,
+  ArrowDown,
+  X,
+  Bell,
+  Sparkles,
+  Trophy,
+  BarChart3,
+  LayoutDashboard,
+  Sun,
+  Moon,
+  Monitor,
+  Volume2,
+  VolumeX,
+  LogOut,
+  UserCircle,
+  Pin,
+  Bookmark,
+  Megaphone
+} from 'lucide-react';
+import { getRolePermissions } from './utils/roleUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured, subscribeOnlinePresence } from '../../lib/supabaseClient';
 import GuestCTA from './components/GuestCTA';
+import AdSlot from '../../components/ads/AdSlot';
 import { useAchievements } from './hooks/useAchievements';
 import { ProfileEditor } from './components/ProfileEditor';
 import { MentionNotifications } from './components/NotificationCenter';
@@ -12,12 +37,17 @@ import { ChatHeader } from './components/ChatHeader';
 import { ChatInputArea } from './components/ChatInputArea';
 import { AppealModal } from './components/AppealModal';
 import { ChannelBar } from './components/ChannelBar';
+import { LIVE_CHANNELS, normalizeLiveChannels, serializeCustomChannels, slugifyChannelId } from './components/channels';
 import { MessageSearchModal } from './components/MessageSearchModal';
 import { AISummarizerModal } from './components/AISummarizerModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { PollModal } from './components/PollModal';
-import { isAiMentioned, extractAiQuery, generateAiRoomReply } from './utils/saipulRoomIntegration';
+import { isAiMentioned, extractAiQuery, buildAiHistory, generateAiRoomReplyStream, createSerialQueue } from './utils/saipulRoomIntegration';
 import { MessageItem } from './components/MessageItem';
+import { ThreadModal } from './components/ThreadModal';
+import { DirectMessageModal } from './components/DirectMessageModal';
+import { MessageEditHistoryModal } from './components/MessageEditHistoryModal';
+import { SavedMessagesModal } from './components/SavedMessagesModal';
 import { ImageLightbox } from './components/ImageLightbox';
 import { 
   playSendSound, 
@@ -90,6 +120,22 @@ function Live() {
   const [connectionStatus, setConnectionStatus] = useState('connecting'); // 'connecting', 'online', 'offline'
   const connectionStatusRef = useRef('connecting');
   const messageChannelRef = useRef(null);
+  const aiAbortRef = useRef(null);
+  const aiQueueRef = useRef(null);
+  if (!aiQueueRef.current) aiQueueRef.current = createSerialQueue(3);
+  const aiLastBroadcastRef = useRef(0);
+  const aiEpochRef = useRef(0);
+  const [aiStyle, setAiStyle] = useState(() => localStorage.getItem('live_ai_style') || 'friendly');
+  const [aiSuggestions, setAiSuggestions] = useState(null); // { forId, items } — hanya untuk pengirim
+
+  useEffect(() => {
+    localStorage.setItem('live_ai_style', aiStyle);
+  }, [aiStyle]);
+  const [aiStream, setAiStream] = useState(null); // { sourceId, channel, text, phase } — bubble streaming lokal pengirim
+  const [aiStatusByUser, setAiStatusByUser] = useState({}); // { userId: {username, channel, phase, ts} } — proses terlihat semua anggota
+  const [aiFeedback, setAiFeedback] = useState({}); // { messageId: rating } milik user login
+
+  useEffect(() => () => { aiAbortRef.current?.abort(); }, []);
 
   useEffect(() => {
     connectionStatusRef.current = connectionStatus;
@@ -110,6 +156,11 @@ function Live() {
   const [unreadMentions, setUnreadMentions] = useState(0);
   const [showNotifications, setShowNotifications] = useState(false);
   const [systemConfig, setSystemConfig] = useState(INITIAL_CONFIG);
+  const [blockedUserIds, setBlockedUserIds] = useState([]);
+  const [savedMessageIds, setSavedMessageIds] = useState([]);
+  const [showSavedModal, setShowSavedModal] = useState(false);
+  const rolePerms = getRolePermissions(systemConfig.role_permissions, user?.role);
+  const roleLevel = USER_ROLES[user?.role]?.level || 0;
   const { liveChatMaintenance } = useMaintenance();
 
   useEffect(() => {
@@ -132,6 +183,18 @@ function Live() {
 
   // Channel, Search, AI & Community Features States
   const [activeChannel, setActiveChannel] = useState('umum');
+  const [liveChannels, setLiveChannels] = useState(LIVE_CHANNELS);
+  const visibleChannels = liveChannels.filter((ch) => {
+    if (ch.visibility === 'staff') return roleLevel >= 5;
+    if (ch.visibility === 'premium') return roleLevel >= 3;
+    return true;
+  });
+  useEffect(() => {
+    if (activeChannel && !visibleChannels.some((c) => c.id === activeChannel)) {
+      setActiveChannel('umum');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleChannels.map((c) => c.id).join(','), activeChannel]);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showSummarizerModal, setShowSummarizerModal] = useState(false);
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
@@ -140,6 +203,29 @@ function Live() {
   const [highlightedMessageId, setHighlightedMessageId] = useState(null);
   const [soundEnabled, setSoundState] = useState(() => isSoundEnabled());
   const [lightboxMedia, setLightboxMedia] = useState({ isOpen: false, url: '' });
+  const [pinnedMessages, setPinnedMessages] = useState([]);
+  const [threadParent, setThreadParent] = useState(null);
+  const [editHistoryMessage, setEditHistoryMessage] = useState(null);
+  const [dmTarget, setDmTarget] = useState(null);
+  const [readCounts, setReadCounts] = useState({});
+  const [readTick, setReadTick] = useState(0);
+
+  // Pin diambil langsung dari DB per channel (bukan hanya dari jendela pesan termuat)
+  const fetchPinnedMessages = useCallback(async (channelId) => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const { data, error } = await supabase
+      .from('messages')
+      .select('*')
+      .eq('channel', channelId)
+      .eq('is_pinned', true)
+      .order('timestamp', { ascending: false })
+      .limit(5);
+    if (!error) setPinnedMessages(data || []);
+  }, []);
+
+  useEffect(() => {
+    fetchPinnedMessages(activeChannel);
+  }, [activeChannel, fetchPinnedMessages]);
 
   const toggleSound = () => {
     const next = !soundEnabled;
@@ -176,6 +262,22 @@ function Live() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Hitungan balasan thread per pesan induk dari pesan yang termuat
+  const replyCountsByParentId = React.useMemo(() => {
+    const counts = {};
+    messages.forEach(m => {
+      const parentId = m.reply_to?.id;
+      if (parentId) counts[String(parentId)] = (counts[String(parentId)] || 0) + 1;
+    });
+    return counts;
+  }, [messages]);
+
+  // Peta profil by id (sekali hitung, bukan find per pesan per render)
+  const profilesById = React.useMemo(
+    () => new Map(allProfiles.map(p => [String(p.id), p])),
+    [allProfiles]
+  );
+
   // Filter messages by channel & calculate counts
   const channelCounts = React.useMemo(() => {
     const counts = {};
@@ -187,8 +289,8 @@ function Live() {
   }, [messages]);
 
   const filteredChannelMessages = React.useMemo(() => {
-    return messages.filter(m => (m.channel || 'umum') === activeChannel);
-  }, [messages, activeChannel]);
+    return messages.filter(m => (m.channel || 'umum') === activeChannel && !blockedUserIds.includes(String(m.user_id)));
+  }, [messages, activeChannel, blockedUserIds]);
 
   // Pre-calculate chronological order and date dividers once per message set
   const displayMessages = React.useMemo(() => {
@@ -281,6 +383,18 @@ function Live() {
         return;
       }
 
+      // Sesi aal1 tidak boleh masuk room bila akun memiliki 2FA terverifikasi.
+      if (supabase.auth.mfa) {
+        try {
+          const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+          if (aal?.nextLevel === 'aal2' && aal?.currentLevel !== 'aal2') {
+            setUser(null);
+            navigate('/Live-Discussion/login?mfa=true', { replace: true });
+            return;
+          }
+        } catch { /* ignore */ }
+      }
+
       let { data } = await supabase
         .from('users')
         .select('*')
@@ -318,6 +432,12 @@ function Live() {
         }
       }
 
+      // Password wajib diganti (ditandai admin dari dashboard)
+      if (data?.force_password_reset) {
+        navigate('/Live-Discussion/reset-password', { replace: true });
+        return;
+      }
+
       // Handle banned or deactivated account (ONLY if profile data is available)
       if (data) {
         const userStatus = data.status?.toLowerCase();
@@ -350,7 +470,11 @@ function Live() {
          muteUntil: data?.mute_until,
          isShadowbanned: data?.is_shadowbanned || false,
          banReason: data?.ban_reason,
-         muteReason: data?.mute_reason
+         muteReason: data?.mute_reason,
+          avatarUrl: data?.avatar_url || null,
+          customStatus: data?.custom_status || '',
+          nameStyle: data?.name_style || '',
+          aiDisabled: Boolean(data?.ai_disabled)
       };
 
       setUser(prev => {
@@ -362,6 +486,10 @@ function Live() {
           prev.username === userData.username &&
           prev.muteUntil === userData.muteUntil &&
           prev.isShadowbanned === userData.isShadowbanned &&
+          prev.avatarUrl === userData.avatarUrl &&
+          prev.customStatus === userData.customStatus &&
+          prev.nameStyle === userData.nameStyle &&
+          prev.aiDisabled === userData.aiDisabled &&
           prev.banReason === userData.banReason
         ) {
           return prev;
@@ -538,6 +666,17 @@ function Live() {
             [payload.id]: { username: payload.username, timestamp: Date.now() }
           }));
         }
+      })
+      .on('broadcast', { event: 'ai-status' }, ({ payload }) => {
+        if (!payload?.id || payload.id === userRef.current?.id) return;
+        setAiStatusByUser(prev => {
+          if (payload.phase === 'done' || payload.phase === 'error') {
+            const next = { ...prev };
+            delete next[payload.id];
+            return next;
+          }
+          return { ...prev, [payload.id]: payload };
+        });
       });
 
     if (user?.id) {
@@ -724,10 +863,85 @@ function Live() {
         configObj[item.key] = item.value;
       });
       setSystemConfig(configObj);
+      if (Array.isArray(configObj.live_channels)) {
+        setLiveChannels(normalizeLiveChannels(configObj.live_channels));
+      }
     } catch {
       console.warn('System config fetch failed, using defaults');
     }
   };
+
+  // Persist daftar channel kustom ke system_config (khusus ADMIN/SUPER_ADMIN via RLS)
+  const persistLiveChannels = async (customList) => {
+    const { error } = await supabase
+      .from('system_config')
+      .upsert({ key: 'live_channels', value: customList, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+    if (error) throw error;
+    setLiveChannels(normalizeLiveChannels(customList));
+  };
+
+  const handleCreateChannel = async (rawName, visibility = 'public') => {
+    const name = String(rawName || '').trim().slice(0, 40);
+    const id = slugifyChannelId(name);
+    if (!id) { setError('Nama channel tidak valid.'); return; }
+    if (liveChannels.some(c => c.id === id)) { setError('Channel dengan nama itu sudah ada.'); return; }
+    // Non-admin (Premium) hanya bisa membuat channel premium.
+    const effectiveVisibility = isChannelAdmin
+      ? (['premium', 'staff'].includes(visibility) ? visibility : 'public')
+      : 'premium';
+    try {
+      const custom = serializeCustomChannels([...liveChannels, { id, name, desc: '', icon: 'Hash', visibility: effectiveVisibility }]);
+      await persistLiveChannels(custom);
+      setActiveChannel(id);
+      setSuccess(`Channel #${name} dibuat.`);
+      setTimeout(() => setSuccess(''), 2500);
+    } catch (err) {
+      console.error('Create channel failed:', err);
+      setError('Gagal membuat channel (khusus Admin/Super Admin).');
+    }
+  };
+
+  const handleDeleteChannel = async (channelId) => {
+    if (LIVE_CHANNELS.some(c => c.id === channelId)) return;
+    if (!window.confirm(`Hapus channel #${channelId}? Pesan di dalamnya tidak ikut terhapus dari database, hanya tidak bisa dibuka lagi.`)) return;
+    try {
+      const custom = serializeCustomChannels(liveChannels.filter(c => c.id !== channelId));
+      await persistLiveChannels(custom);
+      if (activeChannel === channelId) setActiveChannel('umum');
+      setSuccess('Channel dihapus.');
+      setTimeout(() => setSuccess(''), 2500);
+    } catch (err) {
+      console.error('Delete channel failed:', err);
+      setError('Gagal menghapus channel.');
+    }
+  };
+
+  const handleUpdateChannelSettings = async (channelId, patch) => {
+    try {
+      const updated = liveChannels.map(c => (c.id === channelId ? { ...c, ...patch } : c));
+      await persistLiveChannels(serializeCustomChannels(updated));
+      setSuccess('Pengaturan channel diperbarui.');
+      setTimeout(() => setSuccess(''), 2500);
+    } catch (err) {
+      console.error('Update channel settings failed:', err);
+      setError('Gagal memperbarui pengaturan channel (khusus Admin/Super Admin).');
+    }
+  };
+
+  const handleToggleChannelLock = async () => {
+    const current = liveChannels.find(c => c.id === activeChannel);
+    await handleUpdateChannelSettings(activeChannel, { locked: !current?.locked });
+  };
+
+  const handleSetChannelSlowmode = async () => {
+    const input = window.prompt('Slowmode channel aktif (detik, 0 = nonaktif):', String(liveChannels.find(c => c.id === activeChannel)?.slowmodeSeconds || 0));
+    const seconds = parseInt(input, 10);
+    if (Number.isNaN(seconds) || seconds < 0) return;
+    await handleUpdateChannelSettings(activeChannel, { slowmodeSeconds: Math.min(seconds, 3600) });
+  };
+
+  const isChannelAdmin = Boolean(user && ['SUPER_ADMIN', 'ADMIN'].includes(user.role));
+  const isActiveChannelCustom = !LIVE_CHANNELS.some(c => c.id === activeChannel);
 
   // Setup Realtime Subscription
   useEffect(() => {
@@ -1006,57 +1220,300 @@ function Live() {
     }
   }, [user]);
 
-  // Handle Jump to Message (dari hasil Pencarian)
-  const handleJumpToMessage = (messageId) => {
-    const targetMsg = messages.find(m => m.id === messageId);
-    if (targetMsg && targetMsg.channel && targetMsg.channel !== activeChannel) {
+  // Handle Pin Toggle (staff only, via RPC; satu pin per channel di server)
+  const handleTogglePin = useCallback(async (message) => {
+    if (!user || !isSupabaseConfigured || !supabase) return;
+    if (!['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(user.role)) return;
+    // optimistic: pin baru melepas pin lama di channel sama (diselaraskan server via RPC)
+    const newStatus = !message.is_pinned;
+    setMessages(prev => prev.map(m => {
+      if (m.id === message.id) return { ...m, is_pinned: newStatus };
+      if (newStatus && m.is_pinned && (m.channel || 'umum') === (message.channel || 'umum')) return { ...m, is_pinned: false };
+      return m;
+    }));
+    try {
+      const { data: rpcStatus, error } = await supabase.rpc('toggle_pin_message', { p_message_id: message.id });
+      if (error) {
+        const isMissingRpc = error.code === 'PGRST202' || /toggle_pin_message|Could not find the function/i.test(error.message || '');
+        if (!isMissingRpc) throw error;
+        const { error: updateError } = await supabase.from('messages').update({ is_pinned: newStatus }).eq('id', message.id);
+        if (updateError) throw updateError;
+      } else if (typeof rpcStatus === 'boolean') {
+        setMessages(prev => prev.map(m => m.id === message.id ? { ...m, is_pinned: rpcStatus } : m));
+      }
+      setSuccess(newStatus ? 'Pesan disematkan.' : 'Pin pesan dilepas.');
+      setTimeout(() => setSuccess(''), 2500);
+      fetchPinnedMessages(message.channel || 'umum');
+    } catch (err) {
+      console.warn('Failed to toggle pin:', err);
+      setMessages(prev => prev.map(m => m.id === message.id ? { ...m, is_pinned: message.is_pinned } : m));
+      setError('Gagal menyematkan pesan (khusus Moderator ke atas).');
+    }
+  }, [user]);
+
+  // Pencarian server-side: cari di seluruh riwayat DB, bukan hanya 50 pesan termuat
+  const handleServerSearch = useCallback(async ({ query, mediaOnly }) => {
+    if (!isSupabaseConfigured || !supabase) return [];
+    const q = (query || '').trim().replace(/[%_,()\\]/g, ' ').trim();
+    let dbQuery = supabase.from('messages').select('*').order('timestamp', { ascending: false }).limit(30);
+    if (q) dbQuery = dbQuery.or(`content.ilike.%${q}%,username.ilike.%${q}%`);
+    if (mediaOnly) dbQuery = dbQuery.not('media_url', 'is', null);
+    const { data, error } = await dbQuery;
+    if (error) { console.warn('Server search failed:', error); return []; }
+    return data || [];
+  }, []);
+
+  // Handle Jump to Message (dari hasil Pencarian; muat dari DB bila belum termuat)
+  const handleJumpToMessage = async (messageId, knownMessage = null) => {
+    let targetMsg = knownMessage || messages.find(m => m.id === messageId);
+    // Pesan dari pencarian server/pin mungkin belum ada di state termuat:
+    // sisipkan agar elemen target benar-benar ter-render sebelum scroll.
+    if (targetMsg && !messages.some(m => m.id === targetMsg.id)) {
+      setMessages(prev => prev.some(m => m.id === targetMsg.id) ? prev : [...prev, targetMsg]);
+    }
+    if (!targetMsg && isSupabaseConfigured && supabase) {
+      const { data } = await supabase.from('messages').select('*').eq('id', messageId).maybeSingle();
+      if (data) {
+        targetMsg = data;
+        setMessages(prev => prev.some(m => m.id === data.id) ? prev : [...prev, data]);
+      }
+    }
+    if (targetMsg?.channel && targetMsg.channel !== activeChannel) {
       setActiveChannel(targetMsg.channel);
     }
     setHighlightedMessageId(messageId);
     setTimeout(() => {
-      const el = document.getElementById(`msg-${messageId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }, 150);
-    setTimeout(() => {
-      setHighlightedMessageId(null);
-    }, 3500);
+      document.getElementById(`msg-${messageId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 250);
+    setTimeout(() => setHighlightedMessageId(null), 3500);
   };
+
+  // Siarkan fase proses AI ke semua anggota room (thinking → writing → done/error)
+  const broadcastAiStatus = (phase, channel, replyToId, text = '') => {
+    try {
+      const sent = messageChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'ai-status',
+        payload: { id: user.id, username: user.username, channel, phase, replyToId: replyToId || null, text: String(text || '').slice(0, 3000), ts: Date.now() },
+      });
+      if (sent?.catch) sent.catch(() => {});
+    } catch { /* channel belum siap — status lokal tetap tampil */ }
+  };
+
+  // Jalankan AI untuk satu pesan sumber: tampilkan proses + streaming ke pengirim,
+  // siarkan fasenya ke anggota lain, lalu posting jawaban final lewat RPC.
+  const executeAiReply = async (sourceMessage, queryText, history) => {
+    if (!user || !sourceMessage) return;
+    const channel = sourceMessage.channel || activeChannel;
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
+    broadcastAiStatus('thinking', channel, sourceMessage.id);
+    setAiStream({ sourceId: sourceMessage.id, channel, text: '', phase: 'thinking' });
+    // Perbarui status fase thinking berkala agar tidak kedaluwarsa di layar anggota lain
+    // bila token pertama datang lambat (>30 detik).
+    const thinkingTimer = setInterval(() => broadcastAiStatus('thinking', channel, sourceMessage.id), 10000);
+
+    let announcedWriting = false;
+    try {
+      const result = await generateAiRoomReplyStream(queryText, user.username, {
+        history,
+        signal: controller.signal,
+        style: aiStyle,
+        edgeContext: { sourceId: sourceMessage.id, channel },
+        onToken: (accumulated) => {
+          if (controller.signal.aborted) return;
+          if (!announcedWriting) {
+            announcedWriting = true;
+            clearInterval(thinkingTimer);
+            broadcastAiStatus('writing', channel, sourceMessage.id, accumulated);
+            aiLastBroadcastRef.current = Date.now();
+          } else if (Date.now() - aiLastBroadcastRef.current >= 300) {
+            // Teruskan teks terkomulasi (throttle 300ms) agar anggota lain
+            // juga melihat jawaban mengalir, bukan hanya status fase.
+            aiLastBroadcastRef.current = Date.now();
+            broadcastAiStatus('writing', channel, sourceMessage.id, accumulated);
+          }
+          setAiStream({ sourceId: sourceMessage.id, channel, text: accumulated, phase: 'writing' });
+        },
+      });
+      if (controller.signal.aborted) return;
+
+      const fullText = String(result.text || '').trim().slice(0, 3000);
+      if (!fullText) throw new Error('Jawaban AI kosong.');
+
+      // Jalur Edge Function: balasan sudah ter-insert di server (service role).
+      if (result.via === 'edge' && result.messageId) {
+        const { data: botSaved } = await supabase.from('messages').select('*').eq('id', result.messageId).maybeSingle();
+        if (botSaved) {
+          setMessages(prev => (prev.some(m => m.id === botSaved.id) ? prev : [botSaved, ...prev]));
+          if (Array.isArray(result.suggestions) && result.suggestions.length > 0) {
+            setAiSuggestions({ forId: botSaved.id, items: result.suggestions });
+          }
+        }
+        broadcastAiStatus('done', channel, sourceMessage.id);
+        return;
+      }
+
+      const botReplyTo = {
+        id: sourceMessage.id,
+        username: sourceMessage.username || user.username,
+        content: String(sourceMessage.content || '').substring(0, 50) + (String(sourceMessage.content || '').length > 50 ? '...' : ''),
+      };
+      const { data: botSaved, error: rpcError } = await supabase.rpc('send_ai_reply', {
+        p_content: fullText,
+        p_channel: channel,
+        p_reply_to: botReplyTo,
+        p_correlation_id: `saipul-${Date.now()}`,
+        p_source: result.source || null,
+        p_confidence: result.confidence !== null && result.confidence !== undefined && Number.isFinite(Number(result.confidence)) ? Number(result.confidence) : null,
+        p_via: result.via || null,
+      });
+      if (rpcError) {
+        broadcastAiStatus('error', channel, sourceMessage.id);
+        const isMissingRpc = rpcError.code === 'PGRST202'
+          || /send_ai_reply/i.test(rpcError.message || '')
+          || /could not find the function/i.test(rpcError.message || '');
+        setError(isMissingRpc
+          ? 'AI belum aktif di server. Jalankan SQL Live Discussion terbaru.'
+          : `Saipul AI gagal mengirim balasan: ${rpcError.message || 'Terjadi kesalahan'}`);
+        return;
+      }
+      if (botSaved) {
+        setMessages(prev => (prev.some(m => m.id === botSaved.id) ? prev : [botSaved, ...prev]));
+        if (Array.isArray(result.suggestions) && result.suggestions.length > 0) {
+          setAiSuggestions({ forId: botSaved.id, items: result.suggestions });
+        }
+      }
+      broadcastAiStatus('done', channel, sourceMessage.id);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      console.warn('Saipul AI reply failed:', err);
+      broadcastAiStatus('error', channel, sourceMessage.id);
+      setError('Saipul AI gagal memproses pertanyaan Anda. Coba lagi.');
+    } finally {
+      clearInterval(thinkingTimer);
+      setAiStream(prev => (prev && prev.sourceId === sourceMessage.id ? null : prev));
+    }
+  };
+
+  // Antrean serial per klien: pemanggilan AI kedua MENUNGGU yang pertama
+  // selesai alih-alih membatalkannya (sebelumnya panggilan baru meng-abort
+  // yang sedang berjalan sehingga balasan pertama hilang).
+  const handleStopAi = () => {
+    aiEpochRef.current += 1;
+    aiAbortRef.current?.abort();
+    if (aiStream) broadcastAiStatus('error', aiStream.channel, aiStream.sourceId);
+    setAiStream(null);
+  };
+
+  const runAiReply = (sourceMessage, queryText, history) => {
+    const epoch = aiEpochRef.current;
+    const run = aiQueueRef.current.enqueue(() =>
+      epoch === aiEpochRef.current ? executeAiReply(sourceMessage, queryText, history) : undefined
+    );
+    return run.then((result) => {
+      if (result === null) {
+        setError('Antrean AI penuh (maks. 3 proses bersamaan). Tunggu balasan sebelumnya selesai.');
+      }
+    });
+  };
+
+  const handleRegenerateAi = (botMessage) => {
+    const sourceId = botMessage?.reply_to?.id;
+    const source = messages.find(m => String(m.id) === String(sourceId));
+    if (!source || !user || String(source.user_id) !== String(user.id)) return;
+    runAiReply(source, extractAiQuery(source.content) || source.content, buildAiHistory(messages));
+  };
+
+  const pendingAiSuggestionRef = useRef(false);
+  const handleAiSuggestionClick = (suggestion) => {
+    setAiSuggestions(null);
+    setNewMessage(`@Saipul ${suggestion}`);
+    pendingAiSuggestionRef.current = true;
+  };
+
+  useEffect(() => {
+    if (!pendingAiSuggestionRef.current) return;
+    pendingAiSuggestionRef.current = false;
+    handleSendMessage(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newMessage]);
+
+  const handleAiFeedback = async (message, rating) => {
+    if (!user || !message?.id) return;
+    const previous = aiFeedback[message.id] || 0;
+    const nextRating = previous === rating ? 0 : rating;
+    setAiFeedback(prev => ({ ...prev, [message.id]: nextRating }));
+    if (!nextRating) return;
+    const { error } = await supabase
+      .from('ai_message_feedback')
+      .upsert(
+        { message_id: message.id, user_id: user.id, rating: nextRating },
+        { onConflict: 'message_id,user_id' }
+      );
+    if (error) {
+      setAiFeedback(prev => ({ ...prev, [message.id]: previous }));
+      setError('Gagal menyimpan feedback AI. Fitur feedback mungkin belum aktif (jalankan SQL terbaru).');
+    }
+  };
+
+  // Muat feedback AI milik user untuk pesan bot yang termuat
+  const aiBotIdsKey = React.useMemo(
+    () => messages.filter(m => m.username === 'Saipul AI' && m.id).map(m => m.id).join(','),
+    [messages]
+  );
+  useEffect(() => {
+    if (!user?.id || !aiBotIdsKey || !isSupabaseConfigured || !supabase) return undefined;
+    let active = true;
+    supabase
+      .from('ai_message_feedback')
+      .select('message_id, rating')
+      .eq('user_id', user.id)
+      .in('message_id', aiBotIdsKey.split(',').filter(Boolean))
+      .then(({ data, error }) => {
+        if (!active || error || !Array.isArray(data)) return;
+        const map = {};
+        data.forEach(row => { map[row.message_id] = row.rating; });
+        setAiFeedback(map);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [aiBotIdsKey, user?.id]);
 
   // Handle send message
   const handleSendMessage = async (e, mediaUrl = null) => {
     if (e) e.preventDefault();
-    if ((!newMessage.trim() && !mediaUrl) || !user || sending) return;
+    if ((!newMessage.trim() && !mediaUrl) || !user || sending) return false;
 
     // Maintenance Check (Admin Bypass level Logic)
     if (systemConfig.maintenance_mode && !['SUPER_ADMIN', 'ADMIN'].includes(user.role)) {
       setError('Sistem sedang dalam pemeliharaan (Maintenance Mode). Chat dinonaktifkan sementara.');
-      return;
+      return false;
     }
 
     // Rate limit (Frontend Cooldown - Sycned with DB 2s)
     if (Date.now() - lastSentRef.current < 2000) {
       setError('Tenang! Mohon tunggu 2 detik antar pesan.');
-      return;
+      return false;
     }
 
     // Check message limit (Dynamic)
     const limit = systemConfig.message_limits[user.role] || 5;
     if (user.messageCount >= limit) {
       setError(`Limit tercapai (${user.messageCount}/${limit}). Upgrade akun untuk mengirim lebih banyak pesan.`);
-      return;
+      return false;
     }
 
     // Moderation Checks
     if (user.muteUntil && new Date(user.muteUntil) > new Date()) {
       setError(`Muted: Anda sedang di-mute sampai ${new Date(user.muteUntil).toLocaleString()}.`);
-      return;
+      return false;
     }
 
     lastSentRef.current = Date.now();
     const messageContent = newMessage.trim();
-    if (!messageContent && !mediaUrl) return;
+    if (!messageContent && !mediaUrl) return false;
     
     setNewMessage('');
     setSending(true);
@@ -1064,10 +1521,10 @@ function Live() {
     setSuccess('');
 
     // 1. Profanity Filter (Premium Auto-Mod)
-    if (containsProfanity(messageContent)) {
+    if (containsProfanity(messageContent, systemConfig.profanity_words)) {
       setError('Pesan Anda mengandung kata-kata yang tidak diperbolehkan. Mohon jaga kesopanan.');
       setSending(false);
-      return;
+      return false;
     }
 
     const correlationId = `${user.id}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -1120,9 +1577,9 @@ function Live() {
       const newCount = user.messageCount + 1;
       setUser(prev => ({ ...prev, messageCount: newCount }));
 
-      // Slowmode cooldown untuk member reguler
-      if (!['SUPER_ADMIN', 'ADMIN'].includes(user.role)) {
-        setCooldownSeconds(5);
+      // Slowmode cooldown per role (role_permissions); server tetap 2 dtk untuk non-staff
+      if (rolePerms.slowmodeSeconds > 0) {
+        setCooldownSeconds(rolePerms.slowmodeSeconds);
       }
 
       // 5. Achievement Check: Handled by Backend DB Trigger
@@ -1133,48 +1590,350 @@ function Live() {
       setSuccess('Pesan terkirim!');
       setTimeout(() => setSuccess(''), 3000);
 
-      // 6. Integrasi Cerdas AI Saipul Langsung di Room jika di-mention
+      // 6. AI Saipul: proses + streaming terlihat (tanpa delay buatan),
+      // konteks percakapan terakhir disertakan, dan bisa dimatikan per channel.
       if (isAiMentioned(messageContent)) {
-        const aiQuery = extractAiQuery(messageContent);
-        setTimeout(async () => {
-          try {
-            const botReply = await generateAiRoomReply(aiQuery, user.username);
-            const botCorrelationId = `saipul-${Date.now()}`;
-            const botMessage = {
-              user_id: null,
-              username: 'Saipul AI',
-              content: botReply,
-              role: 'SUPER_ADMIN',
-              channel: activeChannel,
-              reply_to: {
-                id: savedData?.id || correlationId,
-                username: user.username,
-                content: messageContent.substring(0, 50) + (messageContent.length > 50 ? '...' : '')
-              },
-              correlation_id: botCorrelationId,
-              created_at: new Date().toISOString(),
-              timestamp: Date.now(),
-              status: 'sent'
-            };
-
-            const { data: botSaved } = await sendMessageToDatabase(botMessage);
-            if (botSaved) {
-              setMessages(prev => [botSaved, ...prev]);
-            }
-          } catch (aiErr) {
-            console.warn('Saipul AI reply failed:', aiErr);
-          }
-        }, 1200);
+        const channelCfg = liveChannels.find(c => c.id === activeChannel);
+        if (user.aiDisabled) {
+          setError('AI dinonaktifkan untuk akun Anda. Aktifkan kembali dari halaman profil bila ingin menggunakannya.');
+        } else if (channelCfg?.aiEnabled !== false) {
+          const sourceForAi = savedData || {
+            id: correlationId,
+            user_id: user.id,
+            username: user.username,
+            content: messageContent,
+            channel: activeChannel,
+          };
+          runAiReply(sourceForAi, extractAiQuery(messageContent), buildAiHistory(messages));
+        }
       }
 
       messageInputRef.current?.focus();
+      return true;
     } catch (err) {
       console.error('Error sending message:', err);
       setError('Gagal mengirim pesan. Silakan coba lagi.');
+      return false;
     } finally {
       setSending(false);
     }
   };
+
+  // Balasan thread: insert dengan reply_to menunjuk pesan induk (channel mengikuti induk)
+  const handleSendThreadReply = async (parent, content) => {
+    if (!user || !isSupabaseConfigured || !supabase || !content?.trim()) return null;
+    if (systemConfig.maintenance_mode && !['SUPER_ADMIN', 'ADMIN'].includes(user.role)) {
+      setError('Sistem sedang dalam pemeliharaan (Maintenance Mode).');
+      return null;
+    }
+    if (user.muteUntil && new Date(user.muteUntil) > new Date()) {
+      setError('Akun Anda sedang di-mute.');
+      return null;
+    }
+    const limit = systemConfig.message_limits[user.role] || 5;
+    if (user.messageCount >= limit) {
+      setError(`Limit tercapai (${user.messageCount}/${limit}).`);
+      return null;
+    }
+    if (Date.now() - lastSentRef.current < 2000) {
+      setError('Tenang! Mohon tunggu 2 detik antar pesan.');
+      return null;
+    }
+    if (containsProfanity(content, systemConfig.profanity_words)) {
+      setError('Pesan Anda mengandung kata-kata yang tidak diperbolehkan.');
+      return null;
+    }
+    lastSentRef.current = Date.now();
+    const correlationId = `${user.id}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const channel = parent.channel || activeChannel;
+    const optimistic = {
+      user_id: user.id,
+      username: user.username,
+      content: content.trim(),
+      role: user.role,
+      channel,
+      reply_to: {
+        id: parent.id,
+        username: parent.username,
+        content: String(parent.content || '').substring(0, 50) + (String(parent.content || '').length > 50 ? '...' : ''),
+      },
+      media_url: null,
+      correlation_id: correlationId,
+      created_at: new Date().toISOString(),
+      timestamp: Date.now(),
+      status: 'sending',
+    };
+    setMessages(prev => [optimistic, ...prev]);
+    const { data: savedData, error: sendError } = await sendMessageToDatabase({ ...optimistic, status: 'sent' });
+    if (sendError) {
+      setMessages(prev => prev.filter(m => m.correlation_id !== correlationId));
+      setError(sendError.message || 'Gagal mengirim balasan thread.');
+      return null;
+    }
+    const saved = savedData || optimistic;
+    setMessages(prev => prev.map(m => m.correlation_id === correlationId ? saved : m));
+    setUser(prev => (prev ? { ...prev, messageCount: (prev.messageCount || 0) + 1 } : prev));
+    playSendSound();
+    return saved;
+  };
+
+  // Voice note dari perekam ChatInputArea: upload lalu kirim sebagai pesan media
+  const handleVoiceUpload = async (blob) => {
+    if (!user || !isSupabaseConfigured || !supabase || !blob) return false;
+    const ext = (blob.type.split('/')[1] || 'webm').split(';')[0].replace(/[^a-z0-9]/g, '') || 'webm';
+    const filePath = `${user.id}/voice-${Date.now()}.${ext}`;
+    const { error: uploadError } = await supabase.storage
+      .from('live_discussion_media')
+      .upload(filePath, blob, { contentType: blob.type || 'audio/webm' });
+    if (uploadError) {
+      setError('Gagal mengunggah voice note.');
+      return false;
+    }
+    const { data } = supabase.storage.from('live_discussion_media').getPublicUrl(filePath);
+    const sent = await handleSendMessage(null, data.publicUrl);
+    if (!sent) {
+      await supabase.storage.from('live_discussion_media').remove([filePath]).catch(() => {});
+      return false;
+    }
+    return true;
+  };
+
+  // Tandai pesan channel aktif sebagai terbaca (sekali per posisi pesan terbaru)
+  const lastMarkedReadKeyRef = useRef('');
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured || !supabase) return undefined;
+    const visibleIds = messages
+      .filter(m => (m.channel || 'umum') === activeChannel && String(m.user_id) !== String(user.id) && m.id && !String(m.id).startsWith('temp-'))
+      .slice(0, 50)
+      .map(m => m.id);
+    if (visibleIds.length === 0) return undefined;
+    const key = `${activeChannel}:${visibleIds[0]}:${visibleIds.length}`;
+    if (lastMarkedReadKeyRef.current === key) return undefined;
+    lastMarkedReadKeyRef.current = key;
+    const timer = setTimeout(async () => {
+      await supabase
+        .from('message_reads')
+        .upsert(
+          visibleIds.map(id => ({ message_id: id, user_id: user.id })),
+          { onConflict: 'message_id,user_id', ignoreDuplicates: true }
+        );
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [messages, activeChannel, user?.id]);
+
+  // Hitung pembaca untuk pesan sendiri + langganan realtime message_reads
+  const ownMessageIdsKey = React.useMemo(
+    () => messages.filter(m => user && String(m.user_id) === String(user.id) && m.id && !String(m.id).startsWith('temp-')).map(m => m.id).join(','),
+    [messages, user]
+  );
+  useEffect(() => {
+    if (!ownMessageIdsKey || !isSupabaseConfigured || !supabase) return undefined;
+    let active = true;
+    (async () => {
+      const ids = ownMessageIdsKey.split(',').filter(Boolean);
+      const { data, error } = await supabase
+        .from('message_reads')
+        .select('message_id,user_id')
+        .in('message_id', ids)
+        .limit(1000);
+      if (!active || error || !Array.isArray(data)) return;
+      const counts = {};
+      data.forEach(row => {
+        counts[row.message_id] = (counts[row.message_id] || 0) + 1;
+      });
+      setReadCounts(counts);
+    })();
+    return () => { active = false; };
+  }, [ownMessageIdsKey, readTick]);
+
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured || !supabase) return undefined;
+    const channel = supabase
+      .channel(`live-message-reads-${user.id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reads' }, () => {
+        setReadTick(t => t + 1);
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [user?.id]);
+
+  // Muat daftar blokir & bookmark milik user login
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured || !supabase) return undefined;
+    let active = true;
+    (async () => {
+      const [{ data: blocks }, { data: savedRows }] = await Promise.all([
+        supabase.from('user_blocks').select('blocked_id').eq('blocker_id', user.id),
+        supabase.from('saved_messages').select('message_id').eq('user_id', user.id).limit(500),
+      ]);
+      if (!active) return;
+      if (Array.isArray(blocks)) setBlockedUserIds(blocks.map((b) => String(b.blocked_id)));
+      if (Array.isArray(savedRows)) setSavedMessageIds(savedRows.map((s) => String(s.message_id)));
+    })();
+    return () => { active = false; };
+  }, [user?.id]);
+
+  const handleToggleSave = useCallback(async (message) => {
+    if (!user || !message?.id) return;
+    const isSaved = savedMessageIds.includes(String(message.id));
+    setSavedMessageIds((prev) => isSaved ? prev.filter((id) => id !== String(message.id)) : [...prev, String(message.id)]);
+    if (isSaved) {
+      const { error } = await supabase.from('saved_messages').delete().eq('user_id', user.id).eq('message_id', message.id);
+      if (error) setSavedMessageIds((prev) => [...prev, String(message.id)]);
+    } else {
+      const { error } = await supabase.from('saved_messages').insert({ user_id: user.id, message_id: message.id });
+      if (error) setSavedMessageIds((prev) => prev.filter((id) => id !== String(message.id)));
+    }
+  }, [user, savedMessageIds]);
+
+  const handleBlockUser = async (targetUser) => {
+    const targetId = targetUser?.id;
+    if (!user || !targetId || String(targetId) === String(user.id)) return;
+    const targetName = targetUser.nama || targetUser.username || 'pengguna ini';
+    if (!window.confirm(`Blokir ${targetName}? Pesan mereka disembunyikan dari ruang diskusi Anda.`)) return;
+    const { error } = await supabase.from('user_blocks').insert({ blocker_id: user.id, blocked_id: targetId });
+    if (error) {
+      setError('Gagal memblokir pengguna. Jalankan SQL terbaru bila fitur ini belum aktif.');
+      return;
+    }
+    setBlockedUserIds((prev) => [...prev, String(targetId)]);
+    setShowProfileModal(false);
+    setSuccess(`${targetName} diblokir.`);
+    setTimeout(() => setSuccess(''), 2500);
+  };
+
+  const handleWarnUser = async (message) => {
+    if (!user || !message?.user_id) return;
+    const reason = window.prompt('Alasan peringatan untuk penulis pesan ini:');
+    if (!reason?.trim()) return;
+    const { error } = await supabase.from('moderation_warnings').insert({
+      target_id: message.user_id,
+      moderator_id: user.id,
+      reason: reason.trim().slice(0, 300),
+    });
+    if (error) {
+      setError('Gagal mencatat peringatan. Fitur warn staff mungkin belum aktif (jalankan SQL terbaru).');
+      return;
+    }
+    setSuccess('Peringatan tercatat untuk pengguna tersebut.');
+    setTimeout(() => setSuccess(''), 2500);
+  };
+
+  const handleTimeoutUser = async (message) => {
+    if (!user || !message?.user_id) return;
+    const minutesInput = window.prompt('Mute penulis pesan ini berapa menit? (10 / 60 / 1440)', '60');
+    const minutes = parseInt(minutesInput, 10);
+    if (!minutes || minutes <= 0) return;
+    const reason = window.prompt('Alasan mute:') || 'Pelanggaran aturan diskusi';
+    const until = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+    const { error } = await supabase
+      .from('users')
+      .update({ mute_until: until, mute_reason: reason.slice(0, 300) })
+      .eq('id', message.user_id);
+    if (error) {
+      setError('Gagal menerapkan mute: ' + error.message);
+      return;
+    }
+    await supabase.from('audit_logs').insert({
+      admin_id: user.id,
+      target_id: message.user_id,
+      action: 'MUTE_TIMEOUT',
+      reason: reason.slice(0, 300),
+      metadata: { minutes },
+    }).then(() => {}, () => {});
+    setSuccess(`Pengguna di-mute ${minutes} menit.`);
+    setTimeout(() => setSuccess(''), 2500);
+  };
+
+  const handleScheduleMessage = async (content, sendAtIso) => {
+    const text = String(content || '').trim();
+    if (!user || !text || !sendAtIso) return false;
+    if (containsProfanity(text, systemConfig.profanity_words)) {
+      setError('Pesan Anda mengandung kata-kata yang tidak diperbolehkan.');
+      return false;
+    }
+    const sendAt = new Date(sendAtIso);
+    if (Number.isNaN(sendAt.getTime()) || sendAt.getTime() <= Date.now()) {
+      setError('Waktu jadwal harus di masa depan.');
+      return false;
+    }
+    const { error } = await supabase.from('scheduled_messages').insert({
+      user_id: user.id,
+      channel: activeChannel,
+      content: text,
+      send_at: sendAt.toISOString(),
+    });
+    if (error) {
+      setError('Gagal menjadwalkan pesan. Fitur scheduled mungkin belum aktif (jalankan SQL terbaru).');
+      return false;
+    }
+    setNewMessage('');
+    setSuccess(`Pesan dijadwalkan ${sendAt.toLocaleString('id-ID')}.`);
+    setTimeout(() => setSuccess(''), 3000);
+    return true;
+  };
+
+  const handleBroadcastAnnouncement = async () => {
+    if (!user || !['SUPER_ADMIN', 'ADMIN'].includes(user.role)) return;
+    const text = window.prompt('Isi pengumuman untuk room ini:');
+    if (!text?.trim()) return;
+    const correlationId = `${user.id}-${Date.now()}-announce`;
+    const messageData = {
+      user_id: user.id,
+      username: user.username,
+      content: `📢 Pengumuman: ${text.trim().slice(0, 500)}`,
+      role: user.role,
+      channel: activeChannel,
+      correlation_id: correlationId,
+      created_at: new Date().toISOString(),
+      timestamp: Date.now(),
+      status: 'sent',
+    };
+    setMessages(prev => [messageData, ...prev]);
+    const { data: saved, error } = await sendMessageToDatabase(messageData);
+    if (error) {
+      setMessages(prev => prev.filter(m => m.correlation_id !== correlationId));
+      setError('Gagal mengirim pengumuman.');
+      return;
+    }
+    if (saved) setMessages(prev => prev.map(m => m.correlation_id === correlationId ? saved : m));
+    setSuccess('Pengumuman terkirim ke room.');
+    setTimeout(() => setSuccess(''), 2500);
+  };
+
+  // Draft composer tersinkron per channel (hanya teks utama, bukan edit/reply)
+  const prevChannelForDraftRef = useRef(activeChannel);
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured || !supabase) return undefined;
+    if (prevChannelForDraftRef.current === activeChannel) return undefined;
+    prevChannelForDraftRef.current = activeChannel;
+    let active = true;
+    supabase
+      .from('user_drafts')
+      .select('content')
+      .eq('user_id', user.id)
+      .eq('channel', activeChannel)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (active) setNewMessage(data?.content || '');
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [activeChannel, user?.id]);
+
+  useEffect(() => {
+    if (!user?.id || !isSupabaseConfigured || !supabase) return undefined;
+    if (editingMessage || replyTo) return undefined;
+    const timer = setTimeout(async () => {
+      await supabase
+        .from('user_drafts')
+        .upsert(
+          { user_id: user.id, channel: activeChannel, content: newMessage, updated_at: new Date().toISOString() },
+          { onConflict: 'user_id,channel' }
+        );
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [newMessage, activeChannel, user?.id, editingMessage, replyTo]);
 
   // Handle logout/login
   const handleAuthAction = async () => {
@@ -1242,14 +2001,40 @@ function Live() {
   // Handle Profile Save
   const handleSaveProfile = async (formData) => {
     if (!user) return false;
+    // Target profil yang sedang diedit (bisa member lain bila dibuka admin dari
+    // sidebar). Sebelumnya selalu menulis ke baris admin sendiri.
+    const targetId = profileData?.id || user.id;
+    const isOwnProfile = String(targetId) === String(user.id);
+    if (!isOwnProfile && !['SUPER_ADMIN', 'ADMIN'].includes(user.role)) return false;
     try {
+      let avatarUrl = formData.avatarUrl || (isOwnProfile ? user.avatarUrl : profileData?.avatar_url || profileData?.avatarUrl) || null;
+      if (formData.avatarFile) {
+        const compressed = await compressImageToWebP(formData.avatarFile, 256, 256, 0.82);
+        const ext = (compressed.name.split('.').pop() || 'webp').toLowerCase().replace(/[^a-z0-9]/g, '') || 'webp';
+        // Folder storage wajib milik pengunggah (RLS), isi profil target boleh milik admin.
+        const avatarPath = `${user.id}/avatar-${Date.now()}.${ext}`;
+        const { error: uploadError } = await supabase.storage
+          .from('live_discussion_media')
+          .upload(avatarPath, compressed, { contentType: compressed.type || 'image/webp', upsert: true });
+        if (uploadError) throw uploadError;
+        avatarUrl = supabase.storage.from('live_discussion_media').getPublicUrl(avatarPath).data.publicUrl;
+      }
+
+      const actorCanStyle = ['PREMIUM', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
+      const nameStyleValue = actorCanStyle
+        ? (formData.nameStyle || '')
+        : (isOwnProfile ? (user.nameStyle || '') : (profileData?.name_style || profileData?.nameStyle || ''));
+
       const { error } = await supabase
         .from('users')
         .update({
           nama: formData.nama,
-          bio: formData.bio
+          bio: formData.bio,
+          custom_status: formData.customStatus || '',
+          name_style: nameStyleValue,
+          avatar_url: avatarUrl
         })
-        .eq('id', user.id);
+        .eq('id', targetId);
 
       if (error) {
         if (error.code === '23505') {
@@ -1260,8 +2045,11 @@ function Live() {
         return false;
       }
       
-      // Update local state
-      setUser(prev => ({ ...prev, username: formData.nama, bio: formData.bio }));
+      // Update local state hanya bila yang diubah profil sendiri
+      if (isOwnProfile) {
+        setUser(prev => ({ ...prev, username: formData.nama, bio: formData.bio, customStatus: formData.customStatus || '', nameStyle: nameStyleValue, avatarUrl }));
+      }
+      setAllProfiles(prev => prev.map(p => String(p.id) === String(targetId) ? { ...p, nama: formData.nama, username: formData.nama, bio: formData.bio, custom_status: formData.customStatus || '', name_style: nameStyleValue, avatar_url: avatarUrl } : p));
       alert('Profil berhasil diperbarui!');
       return true;
     } catch (err) {
@@ -1275,7 +2063,11 @@ function Live() {
     setProfileData(targetUser);
     setEditForm({
       nama: targetUser.username || targetUser.nama || '',
-      bio: targetUser.bio || ''
+      bio: targetUser.bio || '',
+      customStatus: targetUser.customStatus || targetUser.custom_status || '',
+      nameStyle: targetUser.nameStyle || targetUser.name_style || '',
+      avatarUrl: targetUser.avatarUrl || targetUser.avatar_url || null,
+      avatarFile: null
     });
     setShowProfileModal(true);
   };
@@ -1467,27 +2259,39 @@ function Live() {
     }
   }, [user, reactions]);
 
-  // Media Upload Logic (Auto-Compressed to WebP)
+  // Media Upload Logic: gambar dikompres WebP; video/audio/PDF/teks apa adanya
   const handleFileSelect = async (e) => {
     const rawFile = e.target.files?.[0];
     if (!rawFile || !user) return;
 
-    if (!rawFile.type.startsWith('image/')) {
-      setError('Hanya file gambar yang diperbolehkan');
+    const isImage = rawFile.type.startsWith('image/');
+    const isVideo = rawFile.type.startsWith('video/');
+    const isAudio = rawFile.type.startsWith('audio/');
+    const isDoc = ['application/pdf', 'text/plain', 'text/markdown'].includes(rawFile.type)
+      || /\.(pdf|txt|md)$/i.test(rawFile.name);
+    if (!isImage && !isVideo && !isAudio && !isDoc) {
+      setError('Format file tidak didukung. Gunakan gambar, video, audio, PDF, atau teks.');
+      return;
+    }
+    const uploadLimits = rolePerms.maxUploadMB || { image: 15, video: 25, doc: 10 };
+    const maxBytes = (isVideo || isAudio)
+      ? uploadLimits.video * 1024 * 1024
+      : (isDoc ? uploadLimits.doc * 1024 * 1024 : uploadLimits.image * 1024 * 1024);
+    if (rawFile.size > maxBytes) {
+      setError(`Ukuran file melebihi ${Math.round(maxBytes / 1024 / 1024)} MB.`);
       return;
     }
 
     setUploadingMedia(true);
     try {
-      // 1. Client-side Image Compression ke format WebP hemat kuota
-      const file = await compressImageToWebP(rawFile);
-      const fileExt = file.name.split('.').pop() || 'webp';
+      const file = isImage ? await compressImageToWebP(rawFile) : rawFile;
+      const fileExt = (file.name.split('.').pop() || 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
       const fileName = `${Date.now()}-${Math.random().toString(36).substr(2, 6)}.${fileExt}`;
       const filePath = `${user.id}/${fileName}`;
 
       const { error: uploadError } = await supabase.storage
         .from('live_discussion_media')
-        .upload(filePath, file, { contentType: file.type || 'image/webp' });
+        .upload(filePath, file, { contentType: file.type || rawFile.type });
 
       if (uploadError) throw uploadError;
 
@@ -1495,15 +2299,22 @@ function Live() {
         .from('live_discussion_media')
         .getPublicUrl(filePath);
 
-      // Send image URL as a message
-      await handleSendMessage(null, data.publicUrl);
-      setSuccess('Gambar teroptimasi berhasil diunggah!');
+      const sent = await handleSendMessage(null, data.publicUrl);
+      if (!sent) {
+        // Gagal kirim (kuota/cooldown/moderasi): bersihkan file yatim di storage.
+        await supabase.storage.from('live_discussion_media').remove([filePath]).catch(() => {});
+        return;
+      }
+      setSuccess(isImage ? 'Gambar teroptimasi berhasil diunggah!' : 'File berhasil diunggah!');
     } catch (err) {
-      console.error('Error uploading image:', err);
-      setError('Gagal mengunggah gambar.');
+      console.error('Error uploading file:', err);
+      setError('Gagal mengunggah file.');
     } finally {
       setUploadingMedia(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+        fileInputRef.current.accept = 'image/*,video/*,audio/*,.pdf,.txt,.md';
+      }
     }
   };
 
@@ -1552,7 +2363,7 @@ function Live() {
   const handleSaveEdit = async () => {
     if (!newMessage.trim() || !editingMessage) return;
 
-    if (containsProfanity(newMessage.trim())) {
+    if (containsProfanity(newMessage.trim(), systemConfig.profanity_words)) {
       setError('Pesan Anda mengandung kata-kata yang tidak diperbolehkan. Mohon jaga kesopanan.');
       return;
     }
@@ -1592,15 +2403,12 @@ function Live() {
   // Loading state
   if (loading) {
     return (
-      <div className="min-h-screen bg-[var(--color-gray-900)] flex items-center justify-center relative overflow-hidden">
-        <motion.div 
-          animate={{ scale: [1, 1.2, 1], opacity: [0.3, 0.5, 0.3] }}
-          transition={{ duration: 4, repeat: Infinity }}
-          className="absolute w-[400px] h-[400px] bg-cyan-500/10 rounded-full blur-[100px]"
-        />
-        <div className="text-center relative z-10">
-          <div className="w-16 h-16 border-4 border-cyan-500/20 border-t-cyan-500 rounded-full animate-spin mb-6 mx-auto"></div>
-          <p className="text-cyan-400 font-bold tracking-widest uppercase text-xs">Menghubungkan ke Diskusi...</p>
+      <div className={`live-shell theme-${theme} h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] flex items-center justify-center p-4`}>
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-2 border-[var(--theme-border)] border-t-[var(--theme-accent)] rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-medium text-[var(--theme-text-muted)]">
+            Memuat ruang diskusi...
+          </p>
         </div>
       </div>
     );
@@ -1609,42 +2417,44 @@ function Live() {
   // Punishment Screen (Banned User)
   if (user && user.banReason) {
     return (
-      <div className="min-h-screen bg-[var(--color-gray-900)] flex items-center justify-center p-6 relative overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-red-500/10 via-transparent to-transparent opacity-50" />
-        <motion.div 
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          className="max-w-md w-full bg-white/[0.02] backdrop-blur-3xl border border-red-500/20 p-10 rounded-[3rem] text-center relative z-10 shadow-2xl"
-        >
-          <div className="w-20 h-20 bg-red-500/20 rounded-3xl flex items-center justify-center mx-auto mb-8 animate-pulse">
-            <Lock className="w-10 h-10 text-red-500" />
+      <div className={`live-shell theme-${theme} min-h-[100dvh] bg-[var(--theme-bg)] text-[var(--theme-text)] flex items-center justify-center p-4 sm:p-6`}>
+        <div className="max-w-md w-full bg-[var(--theme-surface)] border border-[var(--theme-border)] p-6 sm:p-8 rounded-2xl text-center shadow-sm">
+          <div className="w-14 h-14 bg-[var(--theme-danger-soft)] text-[var(--theme-danger)] rounded-2xl flex items-center justify-center mx-auto mb-5">
+            <Lock className="w-7 h-7" aria-hidden="true" />
           </div>
-          <h2 className="text-3xl font-black text-white italic uppercase tracking-tighter mb-4">Akses Terputus</h2>
-          <p className="text-red-400 font-bold uppercase text-[10px] tracking-[0.2em] mb-6">Status: Permanent Restriction</p>
-          
-          <div className="bg-black/40 p-6 rounded-2xl border border-white/5 mb-8 text-left">
-            <span className="text-[10px] font-black uppercase text-white/20 italic block mb-2">Reason for Closure:</span>
-            <p className="text-sm text-white/80 leading-relaxed italic">"{user.banReason || 'Pelanggaran standar komunitas yang berat.'}"</p>
+          <h1 className="text-xl font-bold text-[var(--theme-text)] mb-1.5">Akses Akun Dibatasi</h1>
+          <p className="text-sm text-[var(--theme-text-muted)] mb-5">
+            Akun Anda saat ini tidak dapat mengirim atau membaca diskusi.
+          </p>
+
+          <div className="bg-[var(--theme-surface-elevated)] p-4 rounded-xl border border-[var(--theme-border)] mb-6 text-left">
+            <span className="text-xs font-semibold text-[var(--theme-text-muted)] block mb-1">
+              Alasan pembatasan:
+            </span>
+            <p className="text-sm text-[var(--theme-text)] leading-relaxed">
+              "{user.banReason || 'Pelanggaran standar komunitas.'}"
+            </p>
           </div>
 
-          <div className="space-y-4">
-            <button 
+          <div className="space-y-2.5">
+            <button
+              type="button"
               onClick={() => setShowAppealModal(true)}
-              className="w-full py-4 bg-white text-[#020617] rounded-2xl font-black uppercase text-xs tracking-widest hover:bg-slate-200 transition-all active:scale-95"
+              className="w-full min-h-[44px] bg-[var(--theme-accent)] hover:bg-[var(--theme-accent-hover)] text-white rounded-xl font-semibold text-sm transition-colors"
             >
               Ajukan Banding
             </button>
-            <button 
+            <button
+              type="button"
               onClick={handleAuthAction}
-              className="w-full py-4 bg-white/5 border border-white/10 text-white/60 rounded-2xl font-black uppercase text-xs tracking-widest hover:bg-white/10 transition-all"
+              className="w-full min-h-[44px] bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] hover:bg-[var(--theme-surface-hover)] text-[var(--theme-text)] rounded-xl font-semibold text-sm transition-colors"
             >
-              Keluar dari Sistem
+              Keluar dari Akun
             </button>
           </div>
-        </motion.div>
+        </div>
 
-        {/* Appeal Modal */}
-        <AppealModal 
+        <AppealModal
           showAppealModal={showAppealModal}
           setShowAppealModal={setShowAppealModal}
           appealReason={appealReason}
@@ -1656,8 +2466,11 @@ function Live() {
     );
   }
 
+  const isAdminOrMod = user && ['SUPER_ADMIN', 'ADMIN', 'MODERATOR'].includes(user.role);
+  const onlineCount = Object.keys(onlineUsers).length;
+
   return (
-    <div className={`theme-${theme} h-[100dvh] w-full bg-[var(--theme-bg)] text-[var(--theme-text)] relative overflow-hidden flex flex-col font-sans selection:bg-[var(--theme-accent)] selection:text-[var(--theme-bg)]`}>
+    <div className={`live-shell theme-${theme} h-[100dvh] w-full bg-[var(--theme-bg)] text-[var(--theme-text)] overflow-hidden flex font-sans`}>
       <SEO
         title="Live Discussion"
         description="Ruang diskusi real-time, polling komunitas, dan obrolan interaktif bersama SaipulAI."
@@ -1665,149 +2478,535 @@ function Live() {
         canonicalPath="/Live-Discussion"
         noindex={true}
       />
-      {/* Immersive Background Decor - Hardware Accelerated with zero JS animation overhead */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        <div 
-          className="absolute top-[-10%] right-[-5%] w-[600px] h-[600px] bg-blue-600/10 rounded-full blur-[120px] will-change-transform animate-pulse"
-          style={{ animationDuration: '8s' }}
-        />
-        <div 
-          className="absolute bottom-[-10%] left-[-5%] w-[550px] h-[550px] bg-cyan-500/10 rounded-full blur-[120px] will-change-transform animate-pulse"
-          style={{ animationDuration: '10s', animationDelay: '2s' }}
-        />
-      </div>
 
-      {/* Modern Floating Header (Modularized) */}
-      <ChatHeader
-        connectionStatus={connectionStatus}
-        onlineUsers={onlineUsers}
-        user={user}
-        getRoleBadge={getRoleBadge}
-        theme={theme}
-        setTheme={setTheme}
-        setShowMembers={setShowMembers}
-        unreadMentions={unreadMentions}
-        setShowNotifications={setShowNotifications}
-        setUnreadMentions={setUnreadMentions}
-        goToDashboard={goToDashboard}
-        openProfileEditor={openProfileEditor}
-        handleAuthAction={handleAuthAction}
-        onOpenSearch={() => setShowSearchModal(true)}
-        onOpenLeaderboard={() => setShowLeaderboardModal(true)}
-        onOpenSummarizer={() => setShowSummarizerModal(true)}
-        onOpenPollModal={() => setShowPollModal(true)}
-        soundEnabled={soundEnabled}
-        onToggleSound={toggleSound}
-      />
-
-      {/* Channel Selector Bar */}
-      <ChannelBar
-        activeChannel={activeChannel}
-        onSelectChannel={setActiveChannel}
-        channelCounts={channelCounts}
-      />
-
-      <main className="flex-1 min-h-0 w-full max-w-6xl mx-auto flex flex-col pt-1 sm:pt-3 pb-2 sm:pb-4 px-2 sm:px-4 lg:px-6 relative z-10 overflow-hidden">
-        {/* Alerts Container */}
-        <div className="fixed top-20 sm:top-24 right-4 z-[60] flex flex-col gap-2 max-w-xs pointer-events-none">
-          <AnimatePresence>
-            {success && (
-              <motion.div 
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="pointer-events-auto p-4 bg-green-500/10 backdrop-blur-md border border-green-500/20 rounded-2xl flex items-center gap-3"
-              >
-                <CheckCircle className="w-5 h-5 text-green-400 flex-shrink-0" />
-                <span className="text-xs font-bold text-green-200">{success}</span>
-              </motion.div>
-            )}
-            {error && (
-              <motion.div 
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="pointer-events-auto p-4 bg-red-500/10 backdrop-blur-md border border-red-500/20 rounded-2xl flex items-center justify-between gap-3"
-              >
-                <div className="flex items-center gap-3">
-                  <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
-                  <span className="text-xs font-bold text-red-200">{error}</span>
-                </div>
-                <button onClick={() => setError('')} className="text-red-300 hover:text-white transition-colors">
-                  <Plus className="w-4 h-4 rotate-45" />
-                </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col border-r border-[var(--theme-border)] bg-[var(--theme-surface)]">
+        {/* Brand Header */}
+        <div className="h-16 px-4 border-b border-[var(--theme-border)] flex items-center gap-3 shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-[var(--theme-accent)] text-white flex items-center justify-center shrink-0">
+            <MessageCircle className="w-5 h-5" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-[var(--theme-text)] truncate leading-tight">
+              Live Discussion
+            </p>
+            <p className="text-xs text-[var(--theme-text-muted)] flex items-center gap-1.5 mt-0.5 leading-tight">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  connectionStatus === 'online' ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+                aria-hidden="true"
+              />
+              {onlineCount} anggota online
+            </p>
+          </div>
         </div>
 
+        {/* Navigation Groups */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-6 custom-scrollbar">
+          <div>
+            <p className="px-2.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)]">
+              Channel
+            </p>
+            <nav aria-label="Channel diskusi" className="space-y-1">
+              {visibleChannels.map((ch) => {
+                const Icon = ch.icon;
+                const isActive = activeChannel === ch.id;
+                const count = channelCounts[ch.id] || 0;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => setActiveChannel(ch.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full min-h-[40px] px-2.5 rounded-xl flex items-center justify-between text-sm transition-colors ${
+                      isActive
+                        ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] font-semibold'
+                        : 'text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-text)] font-medium'
+                    }`}
+                    title={ch.desc}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{ch.name}</span>
+                      {ch.locked && <Lock className="w-3.5 h-3.5 shrink-0 text-red-400" aria-label="Channel dikunci" />}
+                      {ch.visibility === 'premium' && <span className="text-[9px] font-black px-1 py-0.5 rounded bg-amber-500/20 text-amber-500 shrink-0">PRO</span>}
+                      {ch.visibility === 'staff' && <span className="text-[9px] font-black px-1 py-0.5 rounded bg-red-500/20 text-red-400 shrink-0">STAFF</span>}
+                    </span>
+                    {count > 0 && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold leading-none ${
+                          isActive
+                            ? 'bg-[var(--theme-accent)]/20 text-[var(--theme-accent-text)]'
+                            : 'bg-[var(--theme-surface-elevated)] text-[var(--theme-text-muted)]'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+            {isChannelAdmin && (
+              <div className="mt-2 space-y-1">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const name = window.prompt('Nama channel baru:');
+                    if (name?.trim()) await handleCreateChannel(name.trim());
+                  }}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold border border-dashed border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+                >
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Buat channel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleChannelLock}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+                >
+                  <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{liveChannels.find(c => c.id === activeChannel)?.locked ? 'Buka kunci channel aktif' : 'Kunci channel aktif'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSetChannelSlowmode}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+                >
+                  <span className="w-4 text-center shrink-0" aria-hidden="true">⏱</span>
+                  <span>Slowmode: {liveChannels.find(c => c.id === activeChannel)?.slowmodeSeconds || 0}d</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleUpdateChannelSettings(activeChannel, { aiEnabled: liveChannels.find(c => c.id === activeChannel)?.aiEnabled === false })}
+                  className="w-full min-h-[36px] px-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0 text-purple-400" aria-hidden="true" />
+                  <span>AI channel: {liveChannels.find(c => c.id === activeChannel)?.aiEnabled === false ? 'Nonaktif' : 'Aktif'}</span>
+                </button>
+                {isActiveChannelCustom && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteChannel(activeChannel)}
+                    className="w-full min-h-[36px] px-2.5 rounded-xl flex items-center gap-2.5 text-xs font-semibold text-[var(--theme-danger)] hover:bg-[var(--theme-danger-soft)] transition-colors"
+                  >
+                    <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Hapus channel aktif</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
+          <div>
+            <p className="px-2.5 mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--theme-text-muted)]">
+              Fitur
+            </p>
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setShowSummarizerModal(true)}
+                className="w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-text)] transition-colors"
+              >
+                <Sparkles className="w-4 h-4 shrink-0 text-[var(--theme-accent-text)]" aria-hidden="true" />
+                <span>Rangkum AI</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLeaderboardModal(true)}
+                className="w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-text)] transition-colors"
+              >
+                <Trophy className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Papan Peringkat</span>
+              </button>
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => setShowSavedModal(true)}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-text)] transition-colors"
+                >
+                  <Bookmark className="w-4 h-4 shrink-0 text-[var(--theme-accent-text)]" aria-hidden="true" />
+                  <span>Pesan Tersimpan</span>
+                </button>
+              )}
+              {isChannelAdmin && (
+                <button
+                  type="button"
+                  onClick={handleBroadcastAnnouncement}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-text)] transition-colors"
+                >
+                  <Megaphone className="w-4 h-4 shrink-0 text-[var(--theme-accent-text)]" aria-hidden="true" />
+                  <span>Broadcast Pengumuman</span>
+                </button>
+              )}
+              {user && (
+                <label className="flex items-center gap-2.5 px-2.5 min-h-[40px] text-sm font-medium text-[var(--theme-text-muted)]">
+                  <Sparkles className="w-4 h-4 shrink-0 text-purple-400" aria-hidden="true" />
+                  <span className="shrink-0">Gaya AI</span>
+                  <select
+                    value={aiStyle}
+                    onChange={(e) => setAiStyle(e.target.value)}
+                    aria-label="Gaya respon AI"
+                    className="flex-1 min-w-0 px-2 py-1.5 rounded-lg bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] text-xs text-[var(--theme-text)] focus:outline-none focus:border-purple-400/50"
+                  >
+                    <option value="friendly">Ramah</option>
+                    <option value="concise">Ringkas</option>
+                    <option value="elaborate">Detail</option>
+                    <option value="formal">Formal</option>
+                    <option value="technical">Teknis</option>
+                    <option value="step-by-step">Langkah demi langkah</option>
+                  </select>
+                </label>
+              )}
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => setShowPollModal(true)}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-sm font-medium text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] hover:text-[var(--theme-text)] transition-colors"
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Buat Polling</span>
+                </button>
+              )}
+              {isAdminOrMod && (
+                <button
+                  type="button"
+                  onClick={goToDashboard}
+                  className="w-full min-h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-sm font-semibold text-[var(--theme-accent-text)] hover:bg-[var(--theme-accent-soft)] transition-colors"
+                >
+                  <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Dashboard Admin</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
 
-        {/* Chat Section */}
-        <div className="flex-1 min-h-0 flex flex-col bg-[var(--theme-surface)] backdrop-blur-[30px] rounded-2xl sm:rounded-3xl lg:rounded-[3rem] border border-[var(--theme-border)] overflow-hidden shadow-2xl">
-          {/* Scrollable Message List */}
-          <div 
+        {/* Sponsor house-ads: slot terpisah berlabel jelas, tidak pernah
+            tampil sebagai pesan bot SaipulAI di ruang diskusi. */}
+        <div className="px-3 pt-3 shrink-0">
+          <AdSlot placement="live-sidebar" />
+        </div>
+
+        {/* Bottom Preferences + User Card */}
+        <div className="p-3 border-t border-[var(--theme-border)] space-y-2.5 shrink-0 bg-[var(--theme-surface-elevated)]">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setTheme((prev) =>
+                  prev === 'default' ? 'light' : prev === 'light' ? 'dark' : 'default'
+                )
+              }
+              className="flex-1 h-9 px-2.5 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] text-xs font-medium text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] flex items-center justify-center gap-1.5 transition-colors"
+              title="Ganti tema tampilan"
+            >
+              {theme === 'default' ? (
+                <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : theme === 'dark' ? (
+                <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span className="capitalize">{theme === 'default' ? 'Default' : theme === 'dark' ? 'Gelap' : 'Terang'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label={soundEnabled ? 'Matikan suara notifikasi' : 'Aktifkan suara notifikasi'}
+              className="w-9 h-9 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-surface)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] flex items-center justify-center transition-colors shrink-0"
+              title={soundEnabled ? 'Suara aktif' : 'Suara senyap'}
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-4 h-4 text-[var(--theme-accent-text)]" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {user ? (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openProfileEditor(user)}
+                className="flex-1 min-w-0 flex items-center gap-2.5 p-1.5 -m-1 rounded-xl hover:bg-[var(--theme-surface-hover)] text-left transition-colors"
+                title="Edit profil"
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt="" className="w-9 h-9 rounded-xl object-cover shrink-0" />
+                ) : (
+                  <div className="w-9 h-9 rounded-xl bg-[var(--theme-accent)] text-white font-bold text-sm flex items-center justify-center shrink-0">
+                    {user.username?.[0]?.toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[var(--theme-text)] truncate leading-tight">
+                    {user.username}
+                  </p>
+                  <p className="text-[11px] text-[var(--theme-text-muted)] truncate leading-tight mt-0.5">
+                    {user.roleName || user.role}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={handleAuthAction}
+                aria-label="Keluar dari akun"
+                className="w-9 h-9 rounded-lg text-[var(--theme-text-muted)] hover:text-[var(--theme-danger)] hover:bg-[var(--theme-danger-soft)] flex items-center justify-center transition-colors shrink-0"
+                title="Keluar"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleAuthAction}
+              className="w-full min-h-[40px] rounded-xl bg-[var(--theme-accent)] hover:bg-[var(--theme-accent-hover)] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <UserCircle className="w-4 h-4" aria-hidden="true" />
+              <span>Masuk</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        <ChatHeader
+          connectionStatus={connectionStatus}
+          onlineUsers={onlineUsers}
+          user={user}
+          getRoleBadge={getRoleBadge}
+          theme={theme}
+          setTheme={setTheme}
+          setShowMembers={setShowMembers}
+          unreadMentions={unreadMentions}
+          setShowNotifications={setShowNotifications}
+          setUnreadMentions={setUnreadMentions}
+          goToDashboard={goToDashboard}
+          openProfileEditor={openProfileEditor}
+          handleAuthAction={handleAuthAction}
+          onOpenSearch={() => setShowSearchModal(true)}
+          onOpenLeaderboard={() => setShowLeaderboardModal(true)}
+          onOpenSummarizer={() => setShowSummarizerModal(true)}
+          onOpenPollModal={() => setShowPollModal(true)}
+          soundEnabled={soundEnabled}
+          onToggleSound={toggleSound}
+          activeChannel={activeChannel}
+          onSelectChannel={setActiveChannel}
+          channelCounts={channelCounts}
+          channels={visibleChannels}
+        />
+
+        {/* Mobile/Tablet Channel Strip */}
+        <ChannelBar
+          activeChannel={activeChannel}
+          onSelectChannel={setActiveChannel}
+          channelCounts={channelCounts}
+          channels={visibleChannels}
+          canCreateChannel={isChannelAdmin || roleLevel >= 3}
+          onCreateChannel={handleCreateChannel}
+        />
+
+        <main className="flex-1 min-h-0 flex flex-col relative overflow-hidden">
+          {/* Toast Alerts */}
+          <div className="fixed top-20 right-4 z-[60] flex flex-col gap-2 max-w-xs pointer-events-none">
+            <AnimatePresence>
+              {success && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="pointer-events-auto px-4 py-3 bg-[var(--theme-surface)] border border-emerald-500/30 rounded-xl shadow-lg flex items-center gap-2.5"
+                >
+                  <CheckCircle className="w-4 h-4 text-[var(--theme-success)] shrink-0" aria-hidden="true" />
+                  <span className="text-xs font-medium text-[var(--theme-text)]">{success}</span>
+                </motion.div>
+              )}
+              {error && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="pointer-events-auto px-4 py-3 bg-[var(--theme-surface)] border border-red-500/30 rounded-xl shadow-lg flex items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-[var(--theme-danger)] shrink-0" aria-hidden="true" />
+                    <span className="text-xs font-medium text-[var(--theme-text)]">{error}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setError('')}
+                    aria-label="Tutup"
+                    className="text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] p-0.5"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* Pinned strip (satu pin aktif per channel) */}
+          {(() => {
+            const pinned = pinnedMessages.length > 0 ? pinnedMessages : filteredChannelMessages.filter(m => m.is_pinned);
+            if (pinned.length === 0) return null;
+            const p = pinned[pinned.length - 1];
+            return (
+              <button
+                type="button"
+                onClick={() => handleJumpToMessage(p.id, p)}
+                className="shrink-0 flex items-center gap-2 px-3 sm:px-6 py-2 border-b border-[var(--theme-border)] bg-[var(--theme-accent-soft)] text-left hover:opacity-90"
+              >
+                <Pin className="w-3.5 h-3.5 shrink-0 text-[var(--theme-accent-text)]" aria-hidden="true" />
+                <span className="text-xs font-semibold text-[var(--theme-accent-text)] shrink-0">Disematkan</span>
+                <span className="text-xs text-[var(--theme-text-muted)] truncate">
+                  <strong className="text-[var(--theme-text)]">{p.username}:</strong> {p.content || (p.media_url ? 'Lampiran' : '')}
+                </span>
+              </button>
+            );
+          })()}
+
+          {/* Scrollable Message Stream */}
+          <div
             ref={messagesContainerRef}
             onScroll={handleScroll}
-            className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-6 lg:py-8 space-y-3 sm:space-y-4 lg:space-y-6 custom-scrollbar"
+            className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6 custom-scrollbar"
             style={{ overflowAnchor: 'auto', WebkitOverflowScrolling: 'touch' }}
           >
-            {messages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center opacity-40">
-                <MessageCircle className="w-20 h-20 mb-4 text-[var(--theme-text-muted)]" />
-                <p className="text-lg font-medium tracking-tight text-[var(--theme-text)]">Belum ada diskusi</p>
-                <p className="text-sm text-[var(--theme-text-muted)]">Jadilah yang pertama untuk memulai!</p>
-              </div>
-            ) : (
-              <div className="flex flex-col justify-start gap-3 sm:gap-4 lg:gap-6 min-h-full">
+            <div className="max-w-4xl mx-auto flex flex-col justify-start gap-3 sm:gap-4 min-h-full">
+              {messages.length === 0 ? (
+                <div className="flex-1 flex flex-col items-center justify-center py-16 text-center">
+                  <div className="w-14 h-14 rounded-2xl bg-[var(--theme-surface)] border border-[var(--theme-border)] flex items-center justify-center mb-4 text-[var(--theme-accent-text)]">
+                    <MessageCircle className="w-7 h-7" aria-hidden="true" />
+                  </div>
+                  <p className="text-base font-semibold text-[var(--theme-text)]">
+                    Belum ada diskusi
+                  </p>
+                  <p className="text-sm text-[var(--theme-text-muted)] mt-1">
+                    Jadilah yang pertama memulai percakapan di sini.
+                  </p>
+                </div>
+              ) : (
                 <AnimatePresence initial={false}>
-                  {/* Typing Indicator Bubble */}
                   {Object.values(typingUsers).length > 0 && (
                     <motion.div
-                      initial={{ opacity: 0, y: 10 }}
+                      initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0 }}
-                      className="flex justify-start mb-4 h-10 items-center overflow-hidden"
+                      className="flex justify-start"
                     >
-                      <div className="bg-[var(--theme-surface)] backdrop-blur-xl border border-[var(--theme-border)] rounded-2xl px-4 py-2 flex items-center gap-3">
-                        <div className="flex gap-1">
-                          <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1 }} className="w-1 h-1 bg-cyan-400 rounded-full"/>
-                          <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1, delay: 0.2 }} className="w-1 h-1 bg-cyan-400 rounded-full"/>
-                          <motion.div animate={{ scale: [1, 1.5, 1] }} transition={{ repeat: Infinity, duration: 1, delay: 0.4 }} className="w-1 h-1 bg-cyan-400 rounded-full"/>
-                        </div>
-                        <span className="text-[9px] font-black uppercase tracking-widest text-[var(--theme-text-muted)] italic">
-                          {Object.values(typingUsers).length === 1 
-                            ? `${Object.values(typingUsers)[0].username} sedang mengetik...` 
+                      <div className="bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-xl px-3.5 py-2 inline-flex items-center gap-2.5 text-xs text-[var(--theme-text-muted)]">
+                        <span className="flex gap-1" aria-hidden="true">
+                          <span className="w-1.5 h-1.5 bg-[var(--theme-accent)] rounded-full animate-bounce" />
+                          <span
+                            className="w-1.5 h-1.5 bg-[var(--theme-accent)] rounded-full animate-bounce"
+                            style={{ animationDelay: '120ms' }}
+                          />
+                          <span
+                            className="w-1.5 h-1.5 bg-[var(--theme-accent)] rounded-full animate-bounce"
+                            style={{ animationDelay: '240ms' }}
+                          />
+                        </span>
+                        <span>
+                          {Object.values(typingUsers).length === 1
+                            ? `${Object.values(typingUsers)[0].username} sedang mengetik...`
                             : `${Object.values(typingUsers).length} orang sedang mengetik...`}
                         </span>
                       </div>
                     </motion.div>
                   )}
-                  
-                  {filteredChannelMessages.length === 0 && (
-                    <div className="flex flex-col items-center justify-center py-16 text-center text-[var(--theme-text-muted)]">
-                      <div className="w-14 h-14 rounded-3xl bg-[var(--theme-surface-hover)] border border-[var(--theme-border)] flex items-center justify-center mb-3 text-cyan-400 shadow-md">
-                        <MessageCircle className="w-7 h-7" />
+
+                  {Object.values(aiStatusByUser)
+                    .filter((s) => s.channel === activeChannel && Date.now() - (s.ts || 0) < 30000)
+                    .map((s) => (
+                      <motion.div key={`ai-status-${s.id}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex justify-start">
+                        {s.text ? (
+                          <div role="status" aria-live="polite" className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-tl-sm border border-purple-500/30 bg-[var(--theme-surface)] px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
+                            <p className="text-xs font-semibold text-purple-400 flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
+                              Saipul AI
+                              <span className="font-medium text-[var(--theme-text-muted)]">· sedang menulis untuk @{s.username}…</span>
+                            </p>
+                            <p className="text-sm leading-relaxed break-words whitespace-pre-wrap mt-1">
+                              {s.text}
+                              <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-purple-400 animate-pulse align-text-bottom" aria-hidden="true" />
+                            </p>
+                          </div>
+                        ) : (
+                          <div role="status" aria-live="polite" className="bg-[var(--theme-surface)] border border-purple-500/25 rounded-xl px-3.5 py-2 inline-flex items-center gap-2.5 text-xs text-[var(--theme-text-muted)]">
+                            <Sparkles className="w-3.5 h-3.5 text-purple-400 animate-pulse shrink-0" aria-hidden="true" />
+                            <span>
+                              Saipul AI sedang {s.phase === 'writing' ? 'menulis balasan' : 'memproses pertanyaan'} untuk @{s.username}…
+                            </span>
+                          </div>
+                        )}
+                      </motion.div>
+                    ))}
+
+                  {aiStream && aiStream.channel === activeChannel && (
+                    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="flex justify-start" role="status" aria-live="polite">
+                      <div className="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-tl-sm border border-purple-500/30 bg-[var(--theme-surface)] px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-sm">
+                        <p className="text-xs font-semibold text-purple-400 flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
+                          Saipul AI
+                          <span className="font-medium text-[var(--theme-text-muted)]">
+                            {aiStream.phase === 'writing' ? '· sedang menulis…' : '· sedang memproses…'}
+                          </span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={handleStopAi}
+                          className="mt-1.5 mb-1 inline-flex items-center gap-1 text-[11px] font-bold text-red-400 hover:text-red-300"
+                        >
+                          <X className="w-3 h-3" aria-hidden="true" /> Berhenti
+                        </button>
+                        {aiStream.text ? (
+                          <p className="text-sm leading-relaxed break-words whitespace-pre-wrap mt-1">
+                            {aiStream.text}
+                            <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-purple-400 animate-pulse align-text-bottom" aria-hidden="true" />
+                          </p>
+                        ) : (
+                          <span className="flex gap-1 mt-2" aria-label="Saipul AI sedang memproses">
+                            <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-bounce" />
+                            <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '120ms' }} />
+                            <span className="w-1.5 h-1.5 rounded-full bg-purple-400 animate-bounce" style={{ animationDelay: '240ms' }} />
+                          </span>
+                        )}
                       </div>
-                      <h3 className="text-base font-bold text-[var(--theme-text)]">Belum ada sinyal di #{activeChannel}</h3>
-                      <p className="text-xs max-w-sm mt-1">Jadilah yang pertama mengirim pesan, kode, atau pertanyaan di channel ini!</p>
+                    </motion.div>
+                  )}
+
+                  {filteredChannelMessages.length === 0 && (
+                    <div className="flex-1 flex flex-col items-center justify-center py-16 text-center">
+                      <div className="w-12 h-12 rounded-2xl bg-[var(--theme-surface)] border border-[var(--theme-border)] flex items-center justify-center mb-3 text-[var(--theme-accent-text)]">
+                        <MessageCircle className="w-6 h-6" aria-hidden="true" />
+                      </div>
+                      <h2 className="text-base font-semibold text-[var(--theme-text)]">
+                        Belum ada pesan di #{activeChannel}
+                      </h2>
+                      <p className="text-sm text-[var(--theme-text-muted)] max-w-sm mt-1">
+                        Kirim pesan, potongan kode, atau pertanyaan pertama Anda di channel ini.
+                      </p>
                     </div>
                   )}
 
                   {displayMessages.map(({ message, index, currentDate, showDateDivider }) => {
-                    // Standar Chat Universal:
-                    // 1. Pesan saya sendiri selalu di KANAN (alignRight = true)
-                    // 2. Pesan orang lain / admin / moderator selalu di KIRI (alignRight = false)
-                    // 3. Jika Guest (belum login), semua pesan tampil di KIRI secara konsisten
                     const isOwnMessage = Boolean(
-                      user && (
-                        (message.user_id && user.id && String(message.user_id) === String(user.id)) ||
-                        (message.username && (message.username === user.username || message.username === user.nama))
-                      )
+                      user &&
+                        ((message.user_id &&
+                          user.id &&
+                          String(message.user_id) === String(user.id)) ||
+                          (message.username &&
+                            (message.username === user.username ||
+                              message.username === user.nama)))
                     );
                     const alignRight = isOwnMessage;
                     const replyData = message.reply_to || null;
-                    
+
                     return (
                       <MessageItem
                         key={message.id || message.correlation_id || message.timestamp || index}
@@ -1829,6 +3028,24 @@ function Live() {
                         onCopy={copyToClipboard}
                         onReport={handleReportMessage}
                         onToggleBestAnswer={handleToggleBestAnswer}
+                        onTogglePin={handleTogglePin}
+                        replyCount={replyCountsByParentId[String(message.id)] || 0}
+                        onOpenThread={user ? setThreadParent : undefined}
+                        readCount={readCounts[message.id] || 0}
+                        onViewEditHistory={setEditHistoryMessage}
+                        isSaved={savedMessageIds.includes(String(message.id))}
+                        onToggleSave={handleToggleSave}
+                        onWarnUser={handleWarnUser}
+                        onTimeoutUser={handleTimeoutUser}
+                        authorNameStyle={profilesById.get(String(message.user_id))?.name_style || (isOwnMessage ? user.nameStyle : '')}
+                        aiFeedback={aiFeedback[message.id] || 0}
+                        onAiFeedback={handleAiFeedback}
+                        onRegenerateAi={handleRegenerateAi}
+                        canRegenerateAi={message.username === 'Saipul AI' && String(message.reply_to?.username) === String(user?.username)}
+                        aiSuggestions={aiSuggestions?.forId === message.id ? aiSuggestions.items : []}
+                        onAiSuggestionClick={handleAiSuggestionClick}
+                        authorAvatarUrl={profilesById.get(String(message.user_id))?.avatar_url || (isOwnMessage ? user.avatarUrl : null)}
+                        authorCustomStatus={profilesById.get(String(message.user_id))?.custom_status || (isOwnMessage ? user.customStatus : '')}
                         onToggleReaction={toggleReaction}
                         onSetActiveReactionPicker={setActiveReactionPicker}
                         onVotePoll={handleVotePoll}
@@ -1838,94 +3055,96 @@ function Live() {
                     );
                   })}
                 </AnimatePresence>
-                <div ref={messagesEndRef} />
-              </div>
-            )}
+              )}
+              <div ref={messagesEndRef} />
+            </div>
           </div>
 
-          {/* Interaction Bar Container or Guest CTA (Stabilized Height) */}
-          {user && (
-            <div className="p-2 sm:p-3 lg:p-5 bg-[var(--theme-surface)] border-t border-[var(--theme-border)] backdrop-blur-xl relative flex items-center justify-center">
-              {/* Scroll to Bottom FAB */}
+          {/* Bottom Composer / Guest Bar */}
+          <div className="border-t border-[var(--theme-border)] bg-[var(--theme-surface)] px-3 sm:px-6 py-2.5 sm:py-3.5 relative shrink-0">
             <AnimatePresence>
               {showScrollToBottom && (
                 <motion.button
-                  initial={{ opacity: 0, scale: 0.5, y: 20 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.5, y: 20 }}
+                  type="button"
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 10 }}
                   onClick={scrollToBottom}
-                  className="absolute -top-12 sm:-top-16 left-1/2 -translate-x-1/2 p-2.5 sm:p-4 bg-cyan-500 rounded-full text-white shadow-2xl shadow-cyan-500/40 hover:scale-110 active:scale-95 transition-all z-20 group"
+                  aria-label="Gulir ke pesan terbaru"
+                  className="absolute -top-12 right-4 sm:right-6 h-10 px-3.5 bg-[var(--theme-surface)] border border-[var(--theme-border-strong)] rounded-full text-[var(--theme-text)] text-xs font-semibold shadow-lg hover:bg-[var(--theme-surface-hover)] flex items-center gap-1.5 z-20"
                 >
-                  <ArrowDown className="w-5 h-5 sm:w-6 sm:h-6 group-hover:translate-y-0.5 transition-transform" />
-                  <div className="absolute -top-9 left-1/2 -translate-x-1/2 bg-black/80 backdrop-blur-md px-2.5 py-1 rounded-lg text-[8px] font-black uppercase tracking-widest whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity">Kembali ke bawah</div>
+                  <ArrowDown className="w-4 h-4 text-[var(--theme-accent-text)]" aria-hidden="true" />
+                  <span className="hidden sm:inline">Pesan terbaru</span>
                 </motion.button>
               )}
             </AnimatePresence>
 
-            <ChatInputArea
-              user={user}
-              systemConfig={systemConfig}
-              replyTo={replyTo}
-              editingMessage={editingMessage}
-              cancelEdit={cancelEdit}
-              cancelReply={cancelReply}
-              handleSaveEdit={handleSaveEdit}
-              handleSendMessage={handleSendMessage}
-              newMessage={newMessage}
-              setNewMessage={setNewMessage}
-              handleTyping={handleTyping}
-              fileInputRef={fileInputRef}
-              uploadingMedia={uploadingMedia}
-              handleFileSelect={handleFileSelect}
-              showEmojiPicker={showEmojiPicker}
-              setShowEmojiPicker={setShowEmojiPicker}
-              emojiPickerRef={emojiPickerRef}
-              handleEmojiClick={handleEmojiClick}
-              theme={theme}
-              sending={sending}
-              error={error}
-              setError={setError}
-              cooldownSeconds={cooldownSeconds}
-              onOpenPollModal={() => setShowPollModal(true)}
-            />
-            </div>
-          )}
-        </div>
-
-        {/* Guest CTA */}
-        {!user && (
-          <div className="mt-3 mb-2 flex-shrink-0">
-            <GuestCTA />
+            {user ? (
+              <ChatInputArea
+                user={user}
+                systemConfig={systemConfig}
+                replyTo={replyTo}
+                editingMessage={editingMessage}
+                cancelEdit={cancelEdit}
+                cancelReply={cancelReply}
+                handleSaveEdit={handleSaveEdit}
+                handleSendMessage={handleSendMessage}
+                newMessage={newMessage}
+                setNewMessage={setNewMessage}
+                handleTyping={handleTyping}
+                fileInputRef={fileInputRef}
+                uploadingMedia={uploadingMedia}
+                handleFileSelect={handleFileSelect}
+                showEmojiPicker={showEmojiPicker}
+                setShowEmojiPicker={setShowEmojiPicker}
+                emojiPickerRef={emojiPickerRef}
+                handleEmojiClick={handleEmojiClick}
+                theme={theme}
+                sending={sending}
+                error={error}
+                setError={setError}
+                cooldownSeconds={cooldownSeconds}
+                onOpenPollModal={rolePerms.canCreatePoll ? () => setShowPollModal(true) : undefined}
+                onSendVoice={handleVoiceUpload}
+                voiceMaxSeconds={rolePerms.voiceMaxSeconds}
+                onScheduleMessage={handleScheduleMessage}
+                canUseStickers={roleLevel >= 3}
+              />
+            ) : (
+              <GuestCTA />
+            )}
           </div>
-        )}
-      </main>
+        </main>
+      </div>
 
-  {/* Profile Modal */}
-  <AnimatePresence>
-    {showProfileModal && (
-      <motion.div 
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
-      >
-        <motion.div 
-          initial={{ scale: 0.9, y: 20 }}
-          animate={{ scale: 1, y: 0 }}
-          className="bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-3xl sm:rounded-[2.5rem] w-full max-w-xl p-5 sm:p-8 shadow-2xl relative overflow-hidden backdrop-blur-3xl"
-        >
-          <div className="absolute top-0 right-0 p-4 sm:p-6">
-            <button 
-              onClick={() => setShowProfileModal(false)} 
-              className="text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] p-1 rounded-xl hover:bg-[var(--theme-surface-hover)] transition-colors"
-              title="Tutup"
+      {/* Profile Modal */}
+      <AnimatePresence>
+        {showProfileModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[var(--theme-overlay)]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit profil"
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 12 }}
+              className="bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl w-full max-w-xl p-5 sm:p-7 shadow-2xl relative max-h-[90dvh] overflow-y-auto"
             >
-              <Plus className="w-5 h-5 sm:w-6 sm:h-6 rotate-45" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                aria-label="Tutup modal profil"
+                className="absolute top-4 right-4 w-9 h-9 flex items-center justify-center text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] rounded-lg hover:bg-[var(--theme-surface-hover)] transition-colors"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
 
-          <div className="text-[var(--theme-text)]">
-             <ProfileEditor 
+              <ProfileEditor
                 profile={profileData}
                 currentUser={user}
                 isEditing={isEditingProfile}
@@ -1934,160 +3153,217 @@ function Live() {
                 setEditForm={setEditForm}
                 onSave={handleSaveProfile}
                 loading={sending}
-             />
-          </div>
-        </motion.div>
-      </motion.div>
-    )}
-  </AnimatePresence>
+                onDirectMessage={
+                  profileData && user && String(profileData.id) !== String(user.id)
+                    ? () => {
+                        setDmTarget(profileData);
+                        setShowProfileModal(false);
+                      }
+                    : undefined
+                }
+                onBlockUser={
+                  profileData && user && String(profileData.id) !== String(user.id)
+                    ? handleBlockUser
+                    : undefined
+                }
+              />
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-  {/* Member Sidebar */}
-  <MemberSidebar 
-    isOpen={showMembers}
-    onClose={() => setShowMembers(false)}
-    onlineUsers={Object.values(onlineUsers)}
-    allProfiles={allProfiles}
-    messages={messages}
-    currentUser={user}
-    onSelectMember={(targetMember) => {
-      openProfileEditor(targetMember);
-      setShowMembers(false);
-    }}
-    onSelectMessage={(targetMsg) => {
-      handleReply(targetMsg);
-      setShowMembers(false);
-    }}
-  />
+      {/* Member Sidebar */}
+      <MemberSidebar
+        isOpen={showMembers}
+        onClose={() => setShowMembers(false)}
+        onlineUsers={Object.values(onlineUsers)}
+        allProfiles={allProfiles}
+        messages={messages}
+        currentUser={user}
+        onSelectMember={(targetMember) => {
+          openProfileEditor(targetMember);
+          setShowMembers(false);
+        }}
+        onDirectMessage={(targetMember) => {
+          setDmTarget(targetMember);
+          setShowMembers(false);
+        }}
+        onSelectMessage={(targetMsg) => {
+          handleReply(targetMsg);
+          setShowMembers(false);
+        }}
+      />
 
-  {/* Notification Drawer / Modal */}
-  <AnimatePresence>
-    {showNotifications && (
-      <motion.div 
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm"
-      >
-        <motion.div 
-          initial={{ scale: 0.95, y: 15 }}
-          animate={{ scale: 1, y: 0 }}
-          exit={{ scale: 0.95, y: 15 }}
-          className="bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-3xl sm:rounded-[2.5rem] w-full max-w-lg p-5 sm:p-7 shadow-2xl relative overflow-hidden backdrop-blur-3xl"
-        >
-          <div className="flex items-center justify-between pb-4 border-b border-[var(--theme-border)] mb-6">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-cyan-500/20 text-cyan-400 rounded-2xl">
-                <Bell className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="text-xl font-bold text-[var(--theme-text)]">Pusat Notifikasi</h3>
-                <p className="text-[10px] uppercase font-black tracking-widest text-[var(--theme-text-muted)]">
-                  {mentions.length} Sinyal & Mention
-                </p>
-              </div>
-            </div>
-            <button 
-              onClick={() => setShowNotifications(false)} 
-              className="p-2 hover:bg-[var(--theme-surface-hover)] rounded-xl text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] transition-colors"
+      {/* Notification Modal */}
+      <AnimatePresence>
+        {showNotifications && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[var(--theme-overlay)]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pusat notifikasi"
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 12 }}
+              className="bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl"
             >
-              <X className="w-6 h-6" />
-            </button>
-          </div>
-
-          <div className="max-h-[350px] overflow-y-auto space-y-3 custom-scrollbar pr-1">
-            {mentions.length === 0 ? (
-              <div className="text-center py-12">
-                <Bell className="w-12 h-12 mx-auto text-[var(--theme-text-muted)] opacity-30 mb-3" />
-                <p className="text-sm font-semibold text-[var(--theme-text)]">Belum ada notifikasi baru</p>
-                <p className="text-xs text-[var(--theme-text-muted)] mt-1">Anda akan diberitahu jika seseorang menyebut Anda dengan @nama.</p>
-              </div>
-            ) : (
-              mentions.map((mention, idx) => (
-                <div 
-                  key={idx} 
-                  className="p-4 rounded-2xl bg-[var(--theme-surface-hover)] border border-[var(--theme-border)] flex items-start justify-between gap-3 transition-all"
-                >
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-[var(--theme-text)]">
-                      <span className="text-cyan-400">@{mention.fromUser}</span> menyebut Anda dalam diskusi
-                    </p>
-                    <p className="text-xs text-[var(--theme-text-muted)] mt-1 italic line-clamp-2">
-                      "{mention.messagePreview}"
-                    </p>
-                    <span className="text-[9px] font-bold text-[var(--theme-text-muted)] opacity-60 mt-2 block">
-                      {mention.time}
-                    </span>
+              <div className="flex items-center justify-between pb-4 border-b border-[var(--theme-border)] mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] rounded-xl flex items-center justify-center">
+                    <Bell className="w-5 h-5" aria-hidden="true" />
                   </div>
-                  <button 
-                    onClick={() => setMentions(prev => prev.filter((_, i) => i !== idx))} 
-                    className="text-[var(--theme-text-muted)] hover:text-red-400 p-1"
-                    title="Hapus notifikasi"
+                  <div>
+                    <h2 className="text-base font-bold text-[var(--theme-text)]">Notifikasi</h2>
+                    <p className="text-xs text-[var(--theme-text-muted)]">
+                      {mentions.length} mention terbaru
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowNotifications(false)}
+                  aria-label="Tutup notifikasi"
+                  className="w-9 h-9 flex items-center justify-center hover:bg-[var(--theme-surface-hover)] rounded-lg text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]"
+                >
+                  <X className="w-5 h-5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="max-h-[340px] overflow-y-auto space-y-2.5 custom-scrollbar">
+                {mentions.length === 0 ? (
+                  <div className="text-center py-10">
+                    <Bell className="w-10 h-10 mx-auto text-[var(--theme-text-muted)] opacity-40 mb-2.5" aria-hidden="true" />
+                    <p className="text-sm font-semibold text-[var(--theme-text)]">
+                      Belum ada notifikasi baru
+                    </p>
+                    <p className="text-xs text-[var(--theme-text-muted)] mt-1">
+                      Mention dengan @nama akan muncul di sini.
+                    </p>
+                  </div>
+                ) : (
+                  mentions.map((mention, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3.5 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] flex items-start justify-between gap-3"
+                    >
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-semibold text-[var(--theme-text)]">
+                          <span className="text-[var(--theme-accent-text)]">@{mention.fromUser}</span> menyebut Anda
+                        </p>
+                        <p className="text-xs text-[var(--theme-text-muted)] mt-1 line-clamp-2">
+                          "{mention.messagePreview}"
+                        </p>
+                        <span className="text-[11px] text-[var(--theme-text-muted)] mt-1.5 block">
+                          {mention.time}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMentions((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Hapus notifikasi"
+                        className="text-[var(--theme-text-muted)] hover:text-[var(--theme-danger)] p-1"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {mentions.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-[var(--theme-border)] flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setMentions([])}
+                    className="px-3.5 py-2 text-xs font-semibold text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] rounded-lg transition-colors"
                   >
-                    <X className="w-4 h-4" />
+                    Hapus semua
                   </button>
                 </div>
-              ))
-            )}
-          </div>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-          {mentions.length > 0 && (
-            <div className="mt-6 pt-4 border-t border-[var(--theme-border)] flex justify-end">
-              <button
-                onClick={() => setMentions([])}
-                className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] rounded-xl transition-colors"
-              >
-                Hapus Semua
-              </button>
-            </div>
-          )}
-        </motion.div>
-      </motion.div>
-    )}
-  </AnimatePresence>
+      <MentionNotifications
+        mentions={mentions}
+        onDismiss={(idx) => setMentions((prev) => prev.filter((_, i) => i !== idx))}
+      />
 
-  {/* Mention Notifications Overlay */}
-  <MentionNotifications 
-    mentions={mentions} 
-    onDismiss={(idx) => setMentions(prev => prev.filter((_, i) => i !== idx))} 
-  />
+      <MessageSearchModal
+        isOpen={showSearchModal}
+        onClose={() => setShowSearchModal(false)}
+        messages={messages}
+        onJumpToMessage={handleJumpToMessage}
+        onServerSearch={handleServerSearch}
+      />
 
-  {/* Message Search Modal */}
-  <MessageSearchModal
-    isOpen={showSearchModal}
-    onClose={() => setShowSearchModal(false)}
-    messages={messages}
-    onJumpToMessage={handleJumpToMessage}
-  />
+      <AISummarizerModal
+        isOpen={showSummarizerModal}
+        onClose={() => setShowSummarizerModal(false)}
+        messages={filteredChannelMessages}
+        activeChannel={activeChannel}
+      />
 
-  {/* AI Summarizer Modal */}
-  <AISummarizerModal
-    isOpen={showSummarizerModal}
-    onClose={() => setShowSummarizerModal(false)}
-    messages={filteredChannelMessages}
-    activeChannel={activeChannel}
-  />
+      <LeaderboardModal
+        isOpen={showLeaderboardModal}
+        onClose={() => setShowLeaderboardModal(false)}
+        currentUserId={user?.id}
+      />
 
-  {/* Leaderboard Modal */}
-  <LeaderboardModal
-    isOpen={showLeaderboardModal}
-    onClose={() => setShowLeaderboardModal(false)}
-    currentUserId={user?.id}
-  />
+      <PollModal
+        isOpen={showPollModal}
+        onClose={() => setShowPollModal(false)}
+        onCreatePoll={handleCreatePoll}
+      />
 
-  {/* Community Poll Modal */}
-  <PollModal
-    isOpen={showPollModal}
-    onClose={() => setShowPollModal(false)}
-    onCreatePoll={handleCreatePoll}
-  />
+      <ImageLightbox
+        src={lightboxMedia.url}
+        isOpen={lightboxMedia.isOpen}
+        onClose={() => setLightboxMedia({ isOpen: false, url: '' })}
+      />
 
-  {/* Image Lightbox Modal */}
-  <ImageLightbox
-    src={lightboxMedia.url}
-    isOpen={lightboxMedia.isOpen}
-    onClose={() => setLightboxMedia({ isOpen: false, url: '' })}
-  />
-</div>
+      {threadParent && (
+        <ThreadModal
+          parent={threadParent}
+          currentUser={user}
+          loadedMessages={messages}
+          onClose={() => setThreadParent(null)}
+          onSendReply={handleSendThreadReply}
+        />
+      )}
+
+      {editHistoryMessage && (
+        <MessageEditHistoryModal
+          message={editHistoryMessage}
+          onClose={() => setEditHistoryMessage(null)}
+        />
+      )}
+
+      {dmTarget && user && (
+        <DirectMessageModal
+          currentUser={user}
+          targetUser={dmTarget}
+          canInitiateDm={rolePerms.canInitiateDm}
+          onClose={() => setDmTarget(null)}
+        />
+      )}
+
+      {showSavedModal && user && (
+        <SavedMessagesModal
+          currentUser={user}
+          onClose={() => setShowSavedModal(false)}
+          onJumpToMessage={handleJumpToMessage}
+          onUnsave={(msg) => handleToggleSave(msg)}
+        />
+      )}
+    </div>
   );
 }
 

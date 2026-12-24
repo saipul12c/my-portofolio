@@ -172,6 +172,7 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
         displayName: credentials.displayName,
         avatar: credentials.avatar,
         role: credentials.role,
+        roleKey: normalizeRoleKey(credentials.role),
         authMode: 'local',
         loggedInAt: new Date().toISOString(),
         expiresAt: rememberMe ? Date.now() + 14 * 24 * 60 * 60 * 1000 : Date.now() + 24 * 60 * 60 * 1000
@@ -207,6 +208,18 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
           await supabase.auth.signOut().catch(() => {});
           customAuthError = 'Akun Supabase ini tidak memiliki hak akses Admin Blog atau sedang nonaktif.';
         } else {
+          // Role efektif: gabungkan role Supabase dengan daftar tim blog (jika email cocok).
+          let roleKey = normalizeRoleKey(effectiveRole);
+          try {
+            const teamMembers = await getBlogTeamMembers();
+            const matched = teamMembers.find(
+              m => String(m.email || '').toLowerCase() === String(authData.user.email || '').toLowerCase()
+            );
+            if (matched?.role) roleKey = normalizeRoleKey(matched.role);
+          } catch {
+            // abaikan kegagalan lookup tim, gunakan role Supabase
+          }
+
           sessionData = {
             token: 'bat_supa_' + authData.user.id,
             supabaseUserId: authData.user.id,
@@ -215,6 +228,7 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
             displayName: profileRow?.nama || credentials.displayName,
             avatar: credentials.avatar,
             role: effectiveRole === 'SUPER_ADMIN' ? 'Super Admin Blog' : 'Admin Blog',
+            roleKey,
             authMode: 'supabase',
             loggedInAt: new Date().toISOString(),
             expiresAt: rememberMe ? Date.now() + 14 * 24 * 60 * 60 * 1000 : Date.now() + 24 * 60 * 60 * 1000
@@ -236,6 +250,7 @@ export const loginAdmin = async ({ identifier, password, pin, rememberMe = true 
           displayName: credentials.displayName,
           avatar: credentials.avatar,
           role: credentials.role,
+          roleKey: normalizeRoleKey(credentials.role),
           authMode: 'local',
           loggedInAt: new Date().toISOString(),
           expiresAt: rememberMe ? Date.now() + 14 * 24 * 60 * 60 * 1000 : Date.now() + 24 * 60 * 60 * 1000
@@ -333,13 +348,14 @@ export const normalizeRoleKey = (roleStr = '') => {
   if (upper.includes('EDITOR')) return 'EDITOR';
   if (upper.includes('MODERATOR')) return 'MODERATOR';
   if (upper.includes('AUTHOR') || upper.includes('PENULIS')) return 'AUTHOR';
-  return 'SUPER_ADMIN';
+  // Fail-closed: role tak dikenal mendapat hak paling minim, bukan akses penuh.
+  return 'AUTHOR';
 };
 
 export const hasPermission = (session, permission) => {
   if (!session) return false;
   const roleKey = normalizeRoleKey(session.roleKey || session.role);
-  const roleConfig = BLOG_ROLES[roleKey] || BLOG_ROLES.SUPER_ADMIN;
+  const roleConfig = BLOG_ROLES[roleKey] || BLOG_ROLES.AUTHOR;
   if (roleConfig.permissions.includes('*')) return true;
   return roleConfig.permissions.includes(permission);
 };

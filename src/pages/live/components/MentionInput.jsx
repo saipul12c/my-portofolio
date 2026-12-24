@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { AtSign, X, Check, Search } from 'lucide-react';
+import { AtSign, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 
@@ -11,7 +11,6 @@ export const MentionInput = ({ value, onChange, onMention }) => {
   const containerRef = useRef(null);
   const debounceTimerRef = useRef(null);
 
-  // Search users in database with debounce (menggunakan RPC get_public_profiles agar aman dari privasi email RLS)
   const searchUsers = useCallback(async (query) => {
     if (!query || !isSupabaseConfigured || !supabase) {
       setSuggestions([]);
@@ -42,7 +41,6 @@ export const MentionInput = ({ value, onChange, onMention }) => {
     }
   }, []);
 
-  // Click outside listener to dismiss suggestions
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
@@ -56,7 +54,6 @@ export const MentionInput = ({ value, onChange, onMention }) => {
     };
   }, []);
 
-  // Handle input change and detect @
   const handleInputChange = (e) => {
     const text = e.target.value;
     onChange(text);
@@ -68,7 +65,6 @@ export const MentionInput = ({ value, onChange, onMention }) => {
         const afterAt = text.substring(lastAtIndex + 1);
         if (/^[a-zA-Z0-9_]*$/.test(afterAt)) {
           setShowSuggestions(true);
-
           if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
           debounceTimerRef.current = setTimeout(() => {
             searchUsers(afterAt);
@@ -112,52 +108,54 @@ export const MentionInput = ({ value, onChange, onMention }) => {
   };
 
   return (
-    <div ref={containerRef} className="relative w-full group/mention">
+    <div ref={containerRef} className="relative w-full">
       <textarea
         ref={inputRef}
         value={value}
         onChange={handleInputChange}
         onKeyDown={handleKeyDown}
-        placeholder="Tulis sinyal... ketik @ untuk mention"
-        className="w-full bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl sm:rounded-3xl pl-11 sm:pl-12 lg:pl-14 pr-14 sm:pr-16 py-3 sm:py-4 lg:py-5 text-xs sm:text-sm text-[var(--theme-text)] placeholder-[var(--theme-text-muted)] focus:outline-none focus:ring-4 focus:ring-cyan-500/10 focus:border-cyan-500/30 transition-all resize-none min-h-[48px] sm:min-h-[56px] lg:min-h-[60px] custom-scrollbar backdrop-blur-xl"
-        rows="2"
+        aria-label="Tulis pesan diskusi"
+        placeholder="Tulis pesan... ketik @ untuk mention"
+        className="w-full bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] rounded-xl pl-11 pr-14 py-3 text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)]/70 focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent)]/20 focus:border-[var(--theme-accent)] transition-colors resize-none min-h-[46px] max-h-[140px] leading-relaxed custom-scrollbar"
+        rows="1"
       />
 
-      {/* Suggestions Dropdown (Glassmorphism) */}
       <AnimatePresence>
         {showSuggestions && (suggestions.length > 0 || loading) && (
           <motion.div
-            initial={{ opacity: 0, y: 10, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.95 }}
-            className="absolute bottom-full left-0 right-0 mb-4 bg-[#0f172a] border border-[var(--theme-border)] rounded-[2rem] shadow-2xl overflow-hidden z-[100]"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 6 }}
+            className="absolute bottom-full left-0 right-0 mb-2 bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl shadow-xl overflow-hidden z-[100]"
           >
-            <div className="p-4 border-b border-[var(--theme-border)] bg-white/5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <AtSign className="w-3 h-3 text-cyan-400" />
-                <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400">Target Operative</span>
+            <div className="px-3.5 py-2.5 border-b border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--theme-accent-text)]">
+                <AtSign className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Sebut anggota</span>
               </div>
-              {loading && <div className="w-3 h-3 border-2 border-cyan-500/20 border-t-cyan-500 rounded-full animate-spin" />}
+              {loading && (
+                <div className="w-3.5 h-3.5 border-2 border-[var(--theme-border)] border-t-[var(--theme-accent)] rounded-full animate-spin" />
+              )}
             </div>
 
-            <div className="max-h-60 overflow-y-auto p-2 custom-scrollbar">
+            <div className="max-h-56 overflow-y-auto p-1.5 custom-scrollbar">
               {suggestions.map((user) => (
                 <button
                   type="button"
                   key={user.id}
                   onClick={() => handleSelectUser(user)}
-                  className="w-full p-3 flex items-center gap-4 hover:bg-white/10 rounded-2xl transition-all group/item text-left"
+                  className="w-full p-2.5 flex items-center gap-3 hover:bg-[var(--theme-surface-hover)] rounded-xl transition-colors text-left"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-blue-500/20 flex items-center justify-center text-cyan-300 font-black text-sm border border-white/5 group-hover/item:scale-110 transition-all">
+                  <div className="w-9 h-9 rounded-lg bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] flex items-center justify-center font-bold text-sm shrink-0">
                     {user.nama?.[0]?.toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-black text-white italic tracking-tight">{user.nama}</p>
-                    <p className="text-[9px] font-bold text-white/40 uppercase tracking-widest mt-0.5">{user.role}</p>
+                    <p className="text-sm font-semibold text-[var(--theme-text)] truncate">
+                      {user.nama}
+                    </p>
+                    <p className="text-xs text-[var(--theme-text-muted)]">{user.role}</p>
                   </div>
-                  <div className="opacity-0 group-hover/item:opacity-100 transition-opacity">
-                    <Check className="w-4 h-4 text-cyan-400" />
-                  </div>
+                  <Check className="w-4 h-4 text-[var(--theme-accent-text)] shrink-0 opacity-60" aria-hidden="true" />
                 </button>
               ))}
             </div>

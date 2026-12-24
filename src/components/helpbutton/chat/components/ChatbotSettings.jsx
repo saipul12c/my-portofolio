@@ -147,6 +147,12 @@ export function ChatbotSettings({
     onClose();
   }, [settings, handleSave, onClose]);
 
+  useEffect(() => {
+    const closeHandler = () => handleClose();
+    window.addEventListener('saipul_close_settings', closeHandler);
+    return () => window.removeEventListener('saipul_close_settings', closeHandler);
+  }, [handleClose]);
+
   // Determine theme style category for CSS targeting
   const theme = settings?.theme || 'dark';
   const isLightLike = ['light', 'sepia', 'solar', 'soft'].includes(theme) || (theme === 'system' && typeof window !== 'undefined' && !window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -162,6 +168,9 @@ export function ChatbotSettings({
         exit={{ opacity: 0, y: 30, scale: 0.95 }}
         transition={{ duration: 0.3, type: "spring", stiffness: 300, damping: 30 }}
         className="fixed inset-0 bg-black/60 backdrop-blur-sm flex justify-center items-center z-[10000] p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pengaturan SaipulAI"
       >
         <div ref={modalRef} data-theme-style={themeStyleAttribute} className="saipul-settings-root bg-gray-900 text-gray-200 w-full max-w-[700px] max-h-[90vh] rounded-2xl shadow-2xl overflow-hidden border border-gray-700" style={{ background: 'var(--saipul-modal-bg)' }}>
 

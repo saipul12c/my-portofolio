@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import api from '../../lib/api';
 import { supabase, isSupabaseConfigured } from '../../../../lib/supabaseClient';
 import { debounce } from '../../utils/helpers';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 import {
   Send, ThumbsUp, MoreVertical, ChevronDown,
   ChevronUp, MessageCircle, Flag, Heart,
@@ -20,6 +21,7 @@ const CommentSection = ({ videoId }) => {
   const [loadingMore, setLoadingMore] = useState(false);
   const debouncedPostRef = useRef(null);
   const commentsRef = useRef([]);
+  const isStreamingReadOnly = useReadOnlyControl('streamingDisabled');
 
   useEffect(() => {
     commentsRef.current = comments;
@@ -130,6 +132,7 @@ const CommentSection = ({ videoId }) => {
 
   const handleSubmitComment = (e) => {
     e.preventDefault();
+    if (isStreamingReadOnly) return;
     if (!comment.trim() || !videoId || !debouncedPostRef.current) return;
     // call debounced post
     debouncedPostRef.current(comment.trim());
@@ -183,8 +186,13 @@ const CommentSection = ({ videoId }) => {
             type="text"
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="Add a comment..."
-            className="w-full bg-transparent border-b border-gray-700 pb-2 focus:outline-none focus:border-white transition-colors"
+            disabled={isStreamingReadOnly}
+            placeholder={
+              isStreamingReadOnly
+                ? 'Interaksi komentar dinonaktifkan sementara'
+                : 'Add a comment...'
+            }
+            className="w-full bg-transparent border-b border-gray-700 pb-2 focus:outline-none focus:border-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <div className="flex justify-between items-center mt-2">
             <div className="flex items-center gap-4">
@@ -208,8 +216,8 @@ const CommentSection = ({ videoId }) => {
               </button>
               <button
                 type="submit"
-                disabled={!comment.trim()}
-                className={`px-6 py-2 rounded-full font-medium transition-colors ${comment.trim()
+                disabled={isStreamingReadOnly || !comment.trim()}
+                className={`px-6 py-2 rounded-full font-medium transition-colors ${comment.trim() && !isStreamingReadOnly
                   ? 'bg-blue-600 text-white hover:bg-blue-700'
                   : 'bg-gray-800 text-gray-400 cursor-not-allowed'
                   }`}

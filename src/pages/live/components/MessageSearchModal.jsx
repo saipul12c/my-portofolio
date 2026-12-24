@@ -1,12 +1,34 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, X, MessageSquare, Image, Calendar, User, ArrowUpRight } from 'lucide-react';
 
-export const MessageSearchModal = ({ isOpen, onClose, messages = [], onJumpToMessage }) => {
+export const MessageSearchModal = ({ isOpen, onClose, messages = [], onJumpToMessage, onServerSearch }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [mediaOnly, setMediaOnly] = useState(false);
+  const [serverResults, setServerResults] = useState(null);
+  const [searching, setSearching] = useState(false);
 
-  const filteredMessages = useMemo(() => {
+  const searchSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!isOpen || !onServerSearch || (!searchTerm.trim() && !mediaOnly)) {
+      searchSeqRef.current += 1;
+      setServerResults(null);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const seq = ++searchSeqRef.current;
+    const t = setTimeout(async () => {
+      const results = await onServerSearch({ query: searchTerm, mediaOnly });
+      if (seq !== searchSeqRef.current) return; // respons query lama datang terlambat — abaikan
+      setServerResults(results || []);
+      setSearching(false);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [isOpen, searchTerm, mediaOnly, onServerSearch]);
+
+  const localFiltered = useMemo(() => {
     if (!isOpen || (!searchTerm.trim() && !mediaOnly)) return [];
 
     const query = searchTerm.toLowerCase().trim();
@@ -22,6 +44,8 @@ export const MessageSearchModal = ({ isOpen, onClose, messages = [], onJumpToMes
       return true;
     }).slice(0, 30); // Limit to top 30 matches
   }, [isOpen, messages, searchTerm, mediaOnly]);
+
+  const filteredMessages = onServerSearch ? (serverResults || []) : localFiltered;
 
   if (!isOpen) return null;
 
@@ -79,7 +103,7 @@ export const MessageSearchModal = ({ isOpen, onClose, messages = [], onJumpToMes
               Hanya Bergambar
             </button>
             <span className="ml-auto text-[10px] text-[var(--theme-text-muted)]">
-              {filteredMessages.length} hasil ditemukan
+              {searching ? 'Mencari di server…' : `${filteredMessages.length} hasil ditemukan`}
             </span>
           </div>
         </div>
@@ -99,7 +123,7 @@ export const MessageSearchModal = ({ isOpen, onClose, messages = [], onJumpToMes
                 key={msg.id || msg.timestamp}
                 whileHover={{ scale: 1.01 }}
                 onClick={() => {
-                  onJumpToMessage(msg.id);
+                  onJumpToMessage(msg.id, msg);
                   onClose();
                 }}
                 className="p-3.5 rounded-2xl bg-[var(--theme-surface-hover)]/70 hover:bg-[var(--theme-surface-hover)] border border-[var(--theme-border)] cursor-pointer transition-all flex items-start justify-between gap-3 group"

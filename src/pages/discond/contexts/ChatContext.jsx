@@ -3,8 +3,10 @@ import { io } from 'socket.io-client';
 import { friendlyFetchError } from '../utils/helpers';
 import api from '../lib/api';
 import { ChatContext } from './chatContextObject';
+import { useReadOnlyControl } from '../../../hooks/useReadOnlyControl';
 
 export const ChatProvider = ({ children }) => {
+  const isCommunityReadOnly = useReadOnlyControl('communityDisabled');
   const [servers, setServers] = useState([]);
   const [selectedServer, setSelectedServer] = useState(null);
   const [selectedChannel, setSelectedChannel] = useState(null);
@@ -258,6 +260,7 @@ export const ChatProvider = ({ children }) => {
   };
 
   const sendMessage = async (content) => {
+    if (isCommunityReadOnly) return;
     if (!selectedChannel || !content.trim()) return;
     try {
       const payload = { channelId: selectedChannel.id, content: content.trim(), userId: currentUserId };

@@ -1,15 +1,50 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, X, Users, BookOpen, MessageCircle, Lightbulb } from 'lucide-react';
 import { summarizeMessages } from '../utils/saipulRoomIntegration';
+import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 
 export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChannel = 'umum' }) => {
-  const summaryData = React.useMemo(() => {
-    if (!isOpen) return null;
-    return summarizeMessages(messages);
-  }, [isOpen, messages]);
+  const [fetchedMessages, setFetchedMessages] = useState(null);
+  const [fetching, setFetching] = useState(false);
 
-  if (!isOpen || !summaryData) return null;
+  // Ambil riwayat channel dari server (bukan hanya yang termuat di client)
+  // agar ringkasan mencakup konteks yang lebih penuh.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let active = true;
+    setFetchedMessages(null);
+    setFetching(true);
+    (async () => {
+      if (!isSupabaseConfigured || !supabase) {
+        if (active) setFetching(false);
+        return;
+      }
+      const { data, error } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('channel', activeChannel)
+        .order('timestamp', { ascending: false })
+        .limit(200);
+      if (!active) return;
+      if (!error && Array.isArray(data)) {
+        setFetchedMessages([...data].reverse());
+      } else {
+        setFetchedMessages([]);
+      }
+      setFetching(false);
+    })();
+    return () => { active = false; };
+  }, [isOpen, activeChannel]);
+
+  const effectiveMessages = fetchedMessages && fetchedMessages.length > 0 ? fetchedMessages : messages;
+
+  const summaryData = React.useMemo(() => {
+    if (!isOpen || fetching) return null;
+    return summarizeMessages(effectiveMessages);
+  }, [isOpen, fetching, effectiveMessages]);
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md">
@@ -32,7 +67,9 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
                   #{activeChannel}
                 </span>
               </div>
-              <p className="text-xs text-[var(--theme-text-muted)]">Ringkasan cepat isi diskusi terkini</p>
+              <p className="text-xs text-[var(--theme-text-muted)]">
+                {fetching ? 'Mengambil riwayat dari server…' : `Dari ${effectiveMessages.length} pesan terakhir`}
+              </p>
             </div>
           </div>
           <button
@@ -44,6 +81,11 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
         </div>
 
         {/* Content */}
+        {fetching || !summaryData ? (
+          <p className="text-sm text-[var(--theme-text-muted)] text-center py-10">
+            Mengambil riwayat #{activeChannel} dari server dan meringkas…
+          </p>
+        ) : (
         <div className="space-y-4">
           {/* Main Topic Card */}
           <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-500/10 via-pink-500/10 to-transparent border border-purple-500/20">
@@ -103,8 +145,22 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
           </div>
         </div>
 
+        )}
+
         {/* Footer */}
-        <div className="mt-5 pt-3 border-t border-[var(--theme-border)] flex justify-end">
+        <div className="mt-5 pt-3 border-t border-[var(--theme-border)] flex justify-end gap-2">
+          {summaryData && (
+            <button
+              type="button"
+              onClick={() => {
+                const text = [`Ringkasan #${activeChannel}`, summaryData.topic, '', ...summaryData.points, '', summaryData.summary].join('\n');
+                navigator.clipboard?.writeText(text).catch(() => {});
+              }}
+              className="min-h-[40px] px-4 rounded-xl text-xs font-bold bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+            >
+              Salin Ringkasan
+            </button>
+          )}
           <button
             onClick={onClose}
             className="px-5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-purple-500 to-pink-500 text-white shadow-lg shadow-purple-500/20 hover:scale-105 active:scale-95 transition-all"

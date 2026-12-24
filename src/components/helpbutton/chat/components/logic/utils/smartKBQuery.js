@@ -6,6 +6,7 @@
 
 import { getSynonyms, getLemma } from './lexicalDatabase.js';
 import { processDeepNeuralQuery, formatNeuralAnswer } from '../../../../../../utils/ai/neural/deepNeuralPipeline.js';
+import { isGeneralKnowledgeQuestion } from '../../../../../../utils/ai/nlpCore.js';
 import { solveMathQuery } from './mathEngine.js';
 import { buildIndexFromKB, searchIndex } from './tfidfSearch.js';
 
@@ -120,7 +121,9 @@ export function smartKBQuery(userQuery, knowledgeBase, options = {}) {
       const neuralResult = processDeepNeuralQuery(userQuery, knowledgeBase);
       if (neuralResult && neuralResult.bestMatch && neuralResult.bestMatch.score >= 0.30) {
         const item = neuralResult.bestMatch.item || neuralResult.bestMatch;
-        const answerText = formatNeuralAnswer(neuralResult);
+        const isHumorPersona = item.type === 'persona' && /humor|lelucon|joke|tebak/i.test(`${item.id || ''} ${item.title || ''}`);
+        const allowNeuralHit = !isHumorPersona || neuralResult.bestMatch.score >= 0.72 || /\b(humor|lelucon|joke|jokes|lawak|lucu|ngakak|receh)\b/i.test(userQuery);
+        const answerText = allowNeuralHit ? formatNeuralAnswer(neuralResult) : null;
         if (answerText) {
           const isCatalogKnowledge = ['technical', 'persona', 'complex', 'community', 'safety', 'linguistics'].includes(item.type);
           const baseScore = isCatalogKnowledge ? 0.94 : 0.86;
@@ -288,6 +291,19 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
           indonesian: '💼 **Pengalaman Kerja & Karir Syaiful**\n\nMuhammad Syaiful Mukmin berpengalaman aktif sebagai Full-Stack Web Developer & EduTech Specialist, membangun solusi web inovatif dan mengerjakan proyek freelance sejak 2023.'
         }
       });
+    } else if (lowerQuery.includes('how to contact') || lowerQuery.includes('how can i contact') || lowerQuery.includes('contact the developer') || lowerQuery.includes('contact syaiful') || lowerQuery.includes('reach out') || lowerQuery.includes('hire syaiful') || lowerQuery.includes('contact information') || (lowerQuery.includes('hire') && lowerQuery.includes('service'))) {
+      results.push({
+        source: 'contact_direct_en',
+        question: 'Contact & Collaboration',
+        answer: `💼 **Collaboration & Web Development Services**\n\nSyaiful is open for modern web development collaborations and freelance opportunities: responsive web applications, landing pages, and interactive UI systems. Reach out via \`/contact\` or DM on Instagram \`${(knowledgeBase.portalPlatforms || []).find(p => /instagram/i.test(p.platform || ''))?.username || '@saipul16_'}\`.`,
+        relevanceScore: 0.99,
+        matchedWords: queryWords.length,
+        matchType: 'exact',
+        language: 'en',
+        alternatives: {
+          indonesian: '💼 **Kolaborasi & Layanan Pengembangan Web**\n\nSyaiful terbuka untuk kolaborasi pembuatan web dan peluang freelance: aplikasi web responsif, landing page, dan sistem UI interaktif. Hubungi lewat `/contact` atau DM Instagram `@saipul16_`.'
+        }
+      });
     } else if (lowerQuery.includes('what project') || lowerQuery.includes('featured project') || lowerQuery.includes('portfolio project') || (lowerQuery.includes('project') && (lowerQuery.includes('syaiful') || lowerQuery.includes('develop') || lowerQuery.includes('create') || lowerQuery.includes('web')))) {
       results.push({
         source: 'project_direct_en',
@@ -301,7 +317,7 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
           indonesian: '🚀 **Proyek Web Unggulan Syaiful**\n\nSyaiful telah merancang dan membangun 22+ aplikasi web modern menggunakan teknologi web modern (React, Tailwind CSS, Supabase, dan Node.js). Anda dapat menjelajahi etalase interaktif di halaman `/projects`.'
         }
       });
-    } else if (lowerQuery.includes('tech stack') || lowerQuery.includes('specialization') || lowerQuery.includes('skills') || (lowerQuery.includes('skill') && (isEnTarget || lowerQuery.includes('syaiful') || lowerQuery.includes('technical') || lowerQuery.includes('your')))) {
+    } else if (!/\bsoft\s*skills?\b/i.test(lowerQuery) && (lowerQuery.includes('tech stack') || lowerQuery.includes('specialization') || (isEnTarget && (lowerQuery.includes('skills') || (lowerQuery.includes('skill') && (lowerQuery.includes('syaiful') || lowerQuery.includes('technical') || lowerQuery.includes('your'))))))) {
       results.push({
         source: 'specialization_direct_en',
         question: 'Specialization & Tech Stack',
@@ -329,19 +345,6 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
         language: 'en',
         alternatives: {
           indonesian: '🏆 **Sertifikasi Resmi Syaiful**\n\nSyaiful memiliki sertifikasi terakreditasi dari lembaga ternama (Dicoding Academy, Course Networking, dll) yang memvalidasi keahlian dalam rekayasa frontend, arsitektur web, dan clean code.'
-        }
-      });
-    } else if (lowerQuery.includes('how to contact') || lowerQuery.includes('hire syaiful') || lowerQuery.includes('contact information') || (lowerQuery.includes('hire') && lowerQuery.includes('service'))) {
-      results.push({
-        source: 'contact_direct_en',
-        question: 'Contact & Collaboration',
-        answer: `💼 **Collaboration & Web Development Services**\n\nSyaiful is open for modern web development collaborations and freelance opportunities: responsive web applications, landing pages, and interactive UI systems. Reach out via \`/contact\` or DM on Instagram \`${(knowledgeBase.portalPlatforms || []).find(p => /instagram/i.test(p.platform || ''))?.username || '@saipul16_'}\`.`,
-        relevanceScore: 0.99,
-        matchedWords: queryWords.length,
-        matchType: 'exact',
-        language: 'en',
-        alternatives: {
-          indonesian: '💼 **Kolaborasi & Layanan Pengembangan Web**\n\nSyaiful terbuka untuk kolaborasi pembuatan web dan peluang freelance: aplikasi web responsif, landing page, dan sistem UI interaktif. Hubungi lewat `/contact` atau DM Instagram `@saipul16_`.'
         }
       });
     } else if (lowerQuery.includes('what language') || lowerQuery.includes('languages spoken') || lowerQuery.includes('languages does syaiful speak')) {
@@ -1759,19 +1762,19 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
   }
 
   // 3b. Search Spesifik Entitas Bahasa / Teknologi Tertentu dari /bahasa
-  if (allLangList.length > 0) {
+  const hasLanguageProfileContext = /\b(syaiful|saipul|mukmin|kamu|anda|mahir|kemahiran|penguasaan|tingkat|level|bahasa|skill|skills|keahlian|tools|framework|stack|kuasai|dikuasai|bisa|profil|detail|pakai|menggunakan|proyek|project|aplikasi|sertifikat|sertifikasi)\b/i.test(lowerQuery);
+  const isGeneralTaskOrFactQuery = /\b(presiden|ibukota|warna|langit|mengapa|kenapa|buatkan|buatin|tuliskan|bikin\s+fungsi|contoh\s+kode|bagaimana\s+cara\s+kerja|cara\s+kerja|perbedaan|jelaskan\s+perbedaan)\b/i.test(lowerQuery);
+
+  if (allLangList.length > 0 && !isGeneralTaskOrFactQuery && (hasLanguageProfileContext || queryWords.length <= 3)) {
     for (const item of allLangList) {
       const nameLower = (item.nama || item.name || '').toLowerCase();
       const slugLower = (item.slug || '').toLowerCase();
 
-      // Match jika query menyebutkan nama bahasa/teknologi secara presisi (hindari false-positive substring untuk nama/slug pendek <= 2 karakter)
+      // Match selalu memakai batas kata (word boundary) agar "git" tidak cocok di dalam "langit"
       const isWordBoundaryMatch = (term) => {
         if (!term) return false;
-        if (term.length <= 2) {
-          const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          return new RegExp(`(?:^|[\\s.,!?;'"])` + escaped + `(?:$|[\\s.,!?;'"])`, 'i').test(lowerQuery);
-        }
-        return lowerQuery.includes(term);
+        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?:^|[\\s.,!?;'"/-])` + escaped + `(?:$|[\\s.,!?;'"/-])`, 'i').test(lowerQuery);
       };
 
       const isMatched =
@@ -2645,6 +2648,11 @@ export function getUniversalKnowledgeEntries(kb) {
 function searchWithSynonyms(query, knowledgeBase, options = {}) {
   const results = [];
   const lowerQuery = query.toLowerCase().trim();
+
+  // Pertanyaan pengetahuan umum murni tidak boleh dibajak entri portofolio
+  // (mis. "Kenapa langit berwarna biru?" -> entri foto "Langit & Laut").
+  if (isGeneralKnowledgeQuestion(lowerQuery)) return results;
+
   const keywords = lowerQuery.split(/\s+/).filter(w => w.length > 2 && !INDONESIAN_STOPWORDS.has(w));
   if (keywords.length === 0) return results;
 
@@ -2700,6 +2708,11 @@ function searchWithSynonyms(query, knowledgeBase, options = {}) {
 function searchFuzzyMatch(query, knowledgeBase, threshold = 0.5) {
   const results = [];
   const lowerQuery = query.toLowerCase().trim();
+
+  // Pertanyaan pengetahuan umum murni tidak boleh dibajak entri portofolio
+  // (mis. "Kenapa langit berwarna biru?" -> entri foto "Langit & Laut").
+  if (isGeneralKnowledgeQuestion(lowerQuery)) return results;
+
   const queryWords = lowerQuery.split(/\s+/).filter(w => w.length > 2 && !INDONESIAN_STOPWORDS.has(w));
   if (queryWords.length === 0) return results;
 
@@ -2709,19 +2722,28 @@ function searchFuzzyMatch(query, knowledgeBase, threshold = 0.5) {
     // 1. Cek similaritas string judul
     const titleSim = calculateSimilarity(lowerQuery, entry.title.toLowerCase());
 
-    // 2. Cek similaritas kata per kata (word-level similarity)
+    // 2. Cek similaritas kata per kata (word-level similarity, abaikan stopwords)
     let bestWordSim = 0;
-    const entryWords = entry.title.toLowerCase().split(/\s+/);
+    let strongWordMatches = 0;
+    const entryWords = entry.title
+      .toLowerCase()
+      .replace(/[^\w\s]/g, ' ')
+      .split(/\s+/)
+      .filter(w => w.length > 2 && !INDONESIAN_STOPWORDS.has(w));
     for (const qWord of queryWords) {
+      let qBest = 0;
       for (const eWord of entryWords) {
         if (Math.abs(qWord.length - eWord.length) <= 2) {
           const sim = calculateSimilarity(qWord, eWord);
-          if (sim > bestWordSim) bestWordSim = sim;
+          if (sim > qBest) qBest = sim;
         }
       }
+      if (qBest > bestWordSim) bestWordSim = qBest;
+      if (qBest >= 0.72) strongWordMatches++;
     }
 
-    const similarity = Math.max(titleSim, bestWordSim * 0.9);
+    const passesMultiWordGuard = queryWords.length < 2 || titleSim >= 0.55 || strongWordMatches >= 2 || bestWordSim >= 0.85;
+    const similarity = passesMultiWordGuard ? Math.max(titleSim, bestWordSim * 0.9) : titleSim;
 
     if (similarity >= threshold) {
       results.push({

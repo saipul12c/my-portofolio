@@ -76,7 +76,7 @@ export default function AnalyticsTab({ posts = [] }) {
           <p className="text-xs text-gray-400 mt-1">
             {summary.hasTrackedEvents
               ? `Menampilkan ${summary.trackedEventsCount} event kunjungan terekam secara real-time.`
-              : 'Menampilkan estimasi metrik dari statistik artikel (event kunjungan real-time akan terekam otomatis saat artikel dibuka).'}
+              : 'Belum ada event kunjungan terekam. Grafik perangkat, referrer, dan tren harian akan terisi otomatis saat artikel dibuka pembaca.'}
           </p>
         </div>
         <button
@@ -160,25 +160,31 @@ export default function AnalyticsTab({ posts = [] }) {
         <div className="p-5 rounded-2xl bg-slate-900/60 border border-white/10">
           <h3 className="text-sm font-semibold text-white mb-4">Distribusi Perangkat</h3>
           <div className="h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={summary.deviceBreakdown}
-                  dataKey="value"
-                  nameKey="name"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={45}
-                  outerRadius={70}
-                  paddingAngle={4}
-                >
-                  {summary.deviceBreakdown.map((_, idx) => (
-                    <Cell key={idx} fill={DEVICE_COLORS[idx % DEVICE_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }} />
-              </PieChart>
-            </ResponsiveContainer>
+            {summary.deviceBreakdown.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-center text-xs text-gray-500 px-4">
+                Belum ada data perangkat tersimpan.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={summary.deviceBreakdown}
+                    dataKey="value"
+                    nameKey="name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={45}
+                    outerRadius={70}
+                    paddingAngle={4}
+                  >
+                    {summary.deviceBreakdown.map((_, idx) => (
+                      <Cell key={idx} fill={DEVICE_COLORS[idx % DEVICE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
           </div>
           <div className="space-y-2 mt-2">
             {summary.deviceBreakdown.map((d, idx) => {
@@ -207,15 +213,21 @@ export default function AnalyticsTab({ posts = [] }) {
             Sumber Trafik (Referrer)
           </h3>
           <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={summary.referrerBreakdown} layout="vertical">
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                <XAxis type="number" stroke="#64748b" fontSize={11} />
-                <YAxis dataKey="name" type="category" stroke="#94a3b8" fontSize={11} width={105} />
-                <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }} />
-                <Bar dataKey="visits" name="Kunjungan" fill="#3b82f6" radius={[0, 6, 6, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {summary.referrerBreakdown.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-center text-xs text-gray-500 px-4">
+                Belum ada data sumber trafik tersimpan.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={summary.referrerBreakdown} layout="vertical">
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis type="number" stroke="#64748b" fontSize={11} />
+                  <YAxis dataKey="name" type="category" stroke="#94a3b8" fontSize={11} width={105} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '12px', fontSize: '12px' }} />
+                  <Bar dataKey="visits" name="Kunjungan" fill="#3b82f6" radius={[0, 6, 6, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 

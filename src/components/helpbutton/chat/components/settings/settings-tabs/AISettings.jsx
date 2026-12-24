@@ -181,16 +181,16 @@ export function AISettings({ settings, handleSave }) {
 
         <div className="flex items-center justify-between p-3 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
           <div className="flex items-center gap-2">
-            <Brain size={16} className="text-[var(--saipul-accent)]" />
+            <Sparkles size={16} className="text-[var(--saipul-accent)]" />
             <div>
-              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Model Generatif Lokal (beta)</span>
-              <p className="text-xs text-[var(--saipul-text-secondary)]">Unduh model bahasa kecil (±200 MB) untuk membantu menjawab di luar templat. Berjalan 100% di perangkat; nonaktif secara default.</p>
+              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Mode Kreatif</span>
+              <p className="text-xs text-[var(--saipul-text-secondary)]">Eksplorasi jawaban lebih luas dan variatif di luar templat baku</p>
             </div>
           </div>
           <ToggleSwitch
-            checked={settings.enableLocalLLM}
-            onChange={(value) => handleSave("enableLocalLLM", value)}
-            id="enableLocalLLM"
+            checked={settings.creativeMode}
+            onChange={(value) => handleSave("creativeMode", value)}
+            id="creativeMode"
           />
         </div>
 
@@ -198,14 +198,14 @@ export function AISettings({ settings, handleSave }) {
           <div className="flex items-center gap-2">
             <Brain size={16} className="text-[var(--saipul-accent)]" />
             <div>
-              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Pemahaman Gambar (beta)</span>
-              <p className="text-xs text-[var(--saipul-text-secondary)]">Caption otomatis untuk gambar yang diunggah via model lokal (unduhan pertama ±100 MB). Nonaktif secara default.</p>
+              <span className="text-sm font-medium text-[var(--saipul-text-primary)]">Pelatihan Otomatis (Auto-Training)</span>
+              <p className="text-xs text-[var(--saipul-text-secondary)]">Belajar dari interaksi secara lokal sesuai pemicu & ambang keyakinan yang tersimpan</p>
             </div>
           </div>
           <ToggleSwitch
-            checked={settings.enableVision}
-            onChange={(value) => handleSave("enableVision", value)}
-            id="enableVision"
+            checked={settings.autoTraining}
+            onChange={(value) => handleSave("autoTraining", value)}
+            id="autoTraining"
           />
         </div>
       </div>

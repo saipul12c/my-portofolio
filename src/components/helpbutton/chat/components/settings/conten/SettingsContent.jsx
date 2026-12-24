@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Download, RefreshCw, ExternalLink } from "lucide-react";
 import { CHATBOT_VERSION, AI_DOCS_PATH } from '../../../config';
@@ -25,6 +25,29 @@ export function SettingsContent({
   totalKBCategories,
   knowledgeStats,
 }) {
+  const [capturingKey, setCapturingKey] = useState(null);
+
+  // Key-capture for shortcuts tab: next keydown becomes the combo; Escape cancels.
+  useEffect(() => {
+    if (!capturingKey) return;
+    const handler = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') { setCapturingKey(null); return; }
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const parts = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.shiftKey) parts.push('Shift');
+      if (e.altKey) parts.push('Alt');
+      const keyName = e.key === ' ' ? 'Space' : (e.key && e.key.length === 1 ? e.key.toUpperCase() : e.key);
+      parts.push(keyName);
+      handleSave('shortcuts', { ...(settings.shortcuts || {}), [capturingKey]: parts.join('+') });
+      setCapturingKey(null);
+    };
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
+  }, [capturingKey, settings.shortcuts, handleSave]);
+
   const tabLabels = {
     umum: 'Tampilan & Suara',
     ai: 'Gaya & Karakter AI',
@@ -82,23 +105,27 @@ export function SettingsContent({
                 { key: 'export', label: 'Ekspor percakapan' },
                 { key: 'openSettings', label: 'Buka pengaturan' },
                 { key: 'focusInput', label: 'Fokus ke kotak input' },
-                { key: 'regenerate', label: 'Ulangi respons terakhir' }
+                { key: 'regenerate', label: 'Ulangi respons terakhir' },
+                { key: 'openUpload', label: 'Buka unggah berkas' },
+                { key: 'toggleSpeech', label: 'Aktif/nonaktifkan suara' }
               ].map(item => (
                 <div key={item.key} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
                   <span className="text-[var(--saipul-text-secondary)] text-xs sm:text-sm">
                     {item.label}
                   </span>
-                  <input
-                    type="text"
-                    value={shortcuts[item.key] || ''}
-                    onChange={(e) => handleSave('shortcuts', { ...(settings.shortcuts || {}), [item.key]: e.target.value })}
-                    className="w-full sm:w-44 bg-[var(--saipul-bg-input)] border border-[var(--saipul-border)] rounded px-2.5 py-1 text-xs text-[var(--saipul-text-primary)] font-mono text-center outline-none focus:ring-1 focus:ring-[var(--saipul-accent)]"
-                  />
+                  <button
+                    type="button"
+                    aria-label={`${item.label}: ${shortcuts[item.key] || ''}. Klik lalu tekan kombinasi tombol.`}
+                    onClick={() => setCapturingKey(item.key)}
+                    className={`w-full sm:w-44 bg-[var(--saipul-bg-input)] border rounded px-2.5 py-1 text-xs text-[var(--saipul-text-primary)] font-mono text-center outline-none focus:ring-1 focus:ring-[var(--saipul-accent)] ${capturingKey === item.key ? 'border-[var(--saipul-accent)] animate-pulse' : 'border-[var(--saipul-border)]'}`}
+                  >
+                    {capturingKey === item.key ? 'Tekan kombinasi… (Esc batal)' : (shortcuts[item.key] || '—')}
+                  </button>
                 </div>
               ))}
             </div>
             <div className="text-xs text-[var(--saipul-text-muted)]">
-              Contoh format: <code>Ctrl+Enter</code> atau <code>Ctrl+K</code>.
+              Klik pintasan lalu tekan kombinasi tombol, misalnya <code>Ctrl+Enter</code> atau <code>Ctrl+K</code>. Tekan <code>Esc</code> untuk membatalkan.
             </div>
           </div>
         );
@@ -118,7 +145,8 @@ export function SettingsContent({
     getFileIcon,
     uploadProgress,
     isUploading,
-    settings.shortcuts
+    settings.shortcuts,
+    capturingKey
   ]);
 
   const isLiveCS = settings?.settingsContext === 'live-cs';

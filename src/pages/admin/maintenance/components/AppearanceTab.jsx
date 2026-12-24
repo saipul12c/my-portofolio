@@ -51,6 +51,7 @@ export default function AppearanceTab({
   onDiscardDraft,
 }) {
   const [newMessage, setNewMessage] = useState('');
+  const [messageLang, setMessageLang] = useState('id');
   const [newStepLabel, setNewStepLabel] = useState('');
   const [newCta, setNewCta] = useState({ label: '', url: '', style: 'secondary' });
   const [showSplitPreview, setShowSplitPreview] = useState(false);
@@ -90,32 +91,41 @@ export default function AppearanceTab({
     }));
   };
 
+  // Editor pesan status mendukung dua bahasa: "messages" (utama/ID) dan "messagesEn".
+  const messageField = messageLang === 'en' ? 'messagesEn' : 'messages';
+  const activeMessages = draftConfig[messageField] || [];
+
   const handleAddMessage = () => {
     const cleaned = newMessage.trim();
     if (!cleaned) return;
     setDraftConfig((prev) => ({
       ...prev,
-      messages: [...(prev.messages || []), cleaned],
+      [messageField]: [...(prev[messageField] || []), cleaned],
     }));
     setNewMessage('');
   };
 
   const handleUpdateMessage = (index, val) => {
     setDraftConfig((prev) => {
-      const next = [...(prev.messages || [])];
+      const next = [...(prev[messageField] || [])];
       next[index] = val;
-      return { ...prev, messages: next };
+      return { ...prev, [messageField]: next };
     });
   };
 
   const handleDeleteMessage = (index) => {
     setDraftConfig((prev) => ({
       ...prev,
-      messages: (prev.messages || []).filter((_, i) => i !== index),
+      [messageField]: (prev[messageField] || []).filter((_, i) => i !== index),
     }));
   };
 
   const handleResetMessages = () => {
+    if (messageLang === 'en') {
+      // Salin daftar pesan Indonesia sebagai titik awal terjemahan.
+      updateField('messagesEn', [...(draftConfig.messages || [])]);
+      return;
+    }
     const defaults = Array.isArray(maintenanceData?.messages) ? maintenanceData.messages : [];
     updateField('messages', [...defaults]);
   };
@@ -739,22 +749,47 @@ export default function AppearanceTab({
             </div>
             <div>
               <h3 className="text-base font-bold text-white">
-                Pesan Status Berputar ({(draftConfig.messages || []).length})
+                Pesan Status Berputar ({activeMessages.length})
               </h3>
               <p className="text-xs text-gray-400">
-                Pesan yang berganti otomatis setiap 5 detik di halaman Maintenance.
+                Pesan yang berganti otomatis setiap 5 detik di halaman Maintenance
+                ({messageLang === 'en' ? 'versi Inggris' : 'versi utama/Indonesia'}).
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleResetMessages}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Default JSON</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-xl bg-slate-950 border border-white/10 p-1">
+              {[
+                { id: 'id', label: 'ID' },
+                { id: 'en', label: 'EN' },
+              ].map((lang) => (
+                <button
+                  key={lang.id}
+                  type="button"
+                  onClick={() => {
+                    setMessageLang(lang.id);
+                    setNewMessage('');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold uppercase cursor-pointer transition-colors ${
+                    messageLang === lang.id
+                      ? 'bg-teal-500 text-slate-950'
+                      : 'text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={handleResetMessages}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-300 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{messageLang === 'en' ? 'Salin dari ID' : 'Reset Default JSON'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex gap-2">
@@ -762,7 +797,11 @@ export default function AppearanceTab({
             type="text"
             value={newMessage}
             onChange={(e) => setNewMessage(e.target.value)}
-            placeholder="Tambah pesan status baru..."
+            placeholder={
+              messageLang === 'en'
+                ? 'Add a new English status message...'
+                : 'Tambah pesan status baru...'
+            }
             className="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-teal-400"
           />
           <button
@@ -776,7 +815,7 @@ export default function AppearanceTab({
         </div>
 
         <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-          {(draftConfig.messages || []).map((msg, idx) => (
+          {activeMessages.map((msg, idx) => (
             <div key={idx} className="flex items-center gap-2">
               <span className="text-[11px] font-mono text-gray-500 w-6 text-right">{idx + 1}.</span>
               <input
@@ -788,7 +827,7 @@ export default function AppearanceTab({
               <button
                 type="button"
                 disabled={idx === 0}
-                onClick={() => moveDraftArrayItem('messages', idx, -1)}
+                onClick={() => moveDraftArrayItem(messageField, idx, -1)}
                 className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 disabled:opacity-30 cursor-pointer"
                 aria-label="Naikkan pesan"
               >
@@ -796,8 +835,8 @@ export default function AppearanceTab({
               </button>
               <button
                 type="button"
-                disabled={idx === (draftConfig.messages || []).length - 1}
-                onClick={() => moveDraftArrayItem('messages', idx, 1)}
+                disabled={idx === activeMessages.length - 1}
+                onClick={() => moveDraftArrayItem(messageField, idx, 1)}
                 className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 border border-white/10 disabled:opacity-30 cursor-pointer"
                 aria-label="Turunkan pesan"
               >

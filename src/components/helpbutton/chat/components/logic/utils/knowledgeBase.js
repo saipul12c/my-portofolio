@@ -1,5 +1,6 @@
 import { smartKBQuery } from './smartKBQuery.js';
 import { processDeepNeuralQuery, formatNeuralAnswer } from '../../../../../../utils/ai/neural/deepNeuralPipeline.js';
+import { isGeneralKnowledgeQuestion } from '../../../../../../utils/ai/nlpCore.js';
 
 /**
  * Query knowledge base dengan improved error handling dan data validation
@@ -95,6 +96,9 @@ export function getKnowledgeResponse(userInput, safeKnowledgeBase, settings) {
     for (const source of knowledgeSources) {
       try {
         if (Array.isArray(source.data) && source.data.length > 0) {
+          // Pertanyaan pengetahuan umum murni tidak boleh dibajak nama entitas
+          // (mis. "Siapa presiden pertama Indonesia?" -> kartu "Bahasa Indonesia").
+          if (isGeneralKnowledgeQuestion(input)) continue;
           for (const item of source.data) {
             try {
               // Check by name or title or slug

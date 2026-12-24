@@ -1268,8 +1268,8 @@
           ]
         },
         "performance": {
-          "accuracy": "90-95% language detection accuracy",
-          "response_time": "<250ms dengan bilingual processing",
+          "accuracy": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+          "response_time": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
           "translation_quality": "85% natural translation score",
           "vocabulary": "5,000+ kata per bahasa"
         }
@@ -1411,7 +1411,7 @@
         "language_detection_speed": "20-50ms",
         "bilingual_response_time": "100-200ms",
         "end_to_end_response": "600-900ms",
-        "accuracy_rate": "90-95%",
+        "accuracy_rate": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
         "memory_footprint": "~1.5MB dataset"
       },
       "lighthouseScore": {
@@ -1670,7 +1670,7 @@
       {
         "date": "2026-11-16",
         "version": "1.20.0",
-        "changes": "Unifikasi & harmonisasi palet warna Dark Cosmic Glass di seluruh 50+ rute dan 328 file JSX (eliminasi total lompatan latar putih/terang pada Contact, Auth, Help Commitment, Live Auth, dan Sub-halaman), Penambahan class='dark' permanen di html index.html & sinkronisasi token CSS :root di index.css (--color-gray-900 ke #0f172a), Redesain penuh halaman Seminar Proposal (/akademik/sempro) dengan video background, glow orbs cyan/teal/blue, dan kartu tahapan glassmorphism, Redesain form Autentikasi (Login, Register, Profile) dan Contact Form ke dark glass card (bg-slate-900/80 border-white/10), Harmonisasi background Help Version, Version Detail, Gallery, Hobbies, Portal, AI Docs, dan Streaming bebas dari garis batas patahan visual dengan Footer, Migrasi penuh 100% Tailwind CSS v4 murni (@tailwindcss/vite), Penghapusan file CSS warisan (src/App.css, discond-theme.css, Readme.md), Eliminasi 180+ baris CSS mati di src/index.css, Standarisasi komponen Komoniti/Discord ke utility classes murni, Sentralisasi seluruh file data JSON ke src/data/, Restrukturisasi rute akademik ke src/pages/akademik/sarjana/, Upgrade SaipulAI ke v8.0.0 dengan endpoint Public REST API (/api/saipul) dan Web Client SDK (public/saipul-sdk.js), Fitur Explainable AI (XAI) & Actionable Quick Chips pada chat message, Kurasi pengaturan chatbot menjadi 4 tab fungsional 100%, Integrasi utilitas AI terpadu (nlpCore, knowledgeBase, sessionMemory), Konfigurasi serverless Vite middleware dan Express server (npm run api:server).",
+        "changes": "Unifikasi & harmonisasi palet warna Dark Cosmic Glass di seluruh 50+ rute dan 328 file JSX (eliminasi total lompatan latar putih/terang pada Contact, Auth, Help Commitment, Live Auth, dan Sub-halaman), Penambahan class='dark' permanen di html index.html & sinkronisasi token CSS :root di index.css (--color-gray-900 ke #0f172a), Redesain penuh halaman Seminar Proposal (/akademik/sempro) dengan video background, glow orbs cyan/teal/blue, dan kartu tahapan glassmorphism, Redesain form Autentikasi (Login, Register, Profile) dan Contact Form ke dark glass card (bg-slate-900/80 border-white/10), Harmonisasi background Help Version, Version Detail, Gallery, Hobbies, Portal, AI Docs, dan Streaming bebas dari garis batas patahan visual dengan Footer, Migrasi penuh 100% Tailwind CSS v4 murni (@tailwindcss/vite), Penghapusan file CSS warisan (src/App.css, discond-theme.css, Readme.md), Eliminasi 180+ baris CSS mati di src/index.css, Standarisasi komponen Komoniti/Discord ke utility classes murni, Sentralisasi seluruh file data JSON ke src/data/, Restrukturisasi rute akademik ke src/pages/akademik/sarjana/, Upgrade SaipulAI ke v8.0.0 dengan endpoint Public REST API (/api/saipul) dan Web Client SDK (public/saipul-sdk.js), Fitur Explainable AI (XAI) & Actionable Quick Chips pada chat message, Kurasi pengaturan chatbot menjadi 4 tab fungsional 100%, Integrasi utilitas AI terpadu (nlpCore, knowledgeBase, sessionMemory), Konfigurasi serverless Vite middleware dan server HTTP Node.js mandiri tanpa framework (npm run api:server).",
         "type": "major"
       }
     ],
@@ -1726,7 +1726,7 @@
       },
       {
         "subtitle": "Kurasi Pengaturan Chatbot (4 Tab Fungsional 100%)",
-        "details": "Penyederhanaan sistem live chat dari 8 tab menjadi 4 tab (Tampilan & Suara, Gaya & Karakter AI, Privasi & Data, Pintasan Keyboard) serta eliminasi opsi semu/dummy untuk mencegah error localStorage."
+        "details": "Penyederhanaan sistem live chat dari 8 tab menjadi 4 tab (Tampilan & Suara, Gaya & Karakter AI, Privasi & Data, Pintasan Keyboard) serta penghapusan sebagian opsi konfigurasi lama yang tidak terpakai dari DEFAULT_SETTINGS (yang terpakai tetap dipertahankan) untuk mengurangi risiko error localStorage."
       },
       {
         "subtitle": "Sentralisasi Utilitas AI Lintas Modul (Unified NLP Core)",
@@ -1760,7 +1760,7 @@
           "features": [
             "Endpoint mandiri /api/saipul tanpa dependensi framework internal",
             "Integrasi Vite Dev & Preview Server middleware (saipulApiPlugin)",
-            "Server Node.js Express mandiri (npm run api:server)",
+            "Server HTTP Node.js mandiri tanpa framework (npm run api:server)",
             "In-memory sliding-window rate limiting (30 request/menit per IP)",
             "Deteksi dan sanitasi data sensitif PII (NIK, Kartu Kredit, Akun/Password, CVV)",
             "Zero credential exposure - bebas dari kebocoran token privat",
@@ -1802,15 +1802,15 @@
             "Tab Gaya & Karakter AI: Nada respons, kecepatan ketikan, dan ingatan multi-turn",
             "Tab Privasi & Data: Mode Incognito, auto-save, ekspor JSON, dan reset memori",
             "Tab Pintasan Keyboard: Konfigurasi kustom keyboard shortcuts",
-            "Eliminasi total opsi palsu (Hardware Acceleration, Battery Saver, Cache 250MB, uploader dummy)",
+            "Sebagian opsi konfigurasi lama yang tidak terpakai dihapus dari DEFAULT_SETTINGS; yang terpakai tetap dipertahankan (termasuk penyesuaian uploader)",
             "Mitigasi risiko QuotaExceededError pada localStorage browser"
           ]
         }
       },
       "performance": {
-        "bundleSize": "~350KB (137KB gzip) dari sebelumnya ~11.5MB",
-        "responseTime": "<250ms waktu respons rata-rata",
-        "securityScore": "99.9% PII sanitization accuracy",
+        "bundleSize": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+        "responseTime": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+        "securityScore": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
         "rateLimitThreshold": "30 req/min per IP"
       }
     },
@@ -1853,7 +1853,7 @@
         "improvements": [
           "Endpoint /api/saipul dengan rate-limiting in-memory dan sanitasi PII otomatis",
           "File Web SDK universal di public/saipul-sdk.js",
-          "Middleware Vite dev/preview server dan Express server (npm run api:server)",
+          "Middleware Vite dev/preview server dan server HTTP Node.js mandiri tanpa framework (npm run api:server)",
           "Halaman dokumentasi interaktif ApiDocs di AI Docs (/help/docs/ai)"
         ],
         "impact": "SaipulAI kini dapat diintegrasikan ke website eksternal secara mandiri tanpa membocorkan kredensial internal."
@@ -1903,9 +1903,9 @@
         "memoryUsage": "Penurunan konsumsi localStorage secara drastis"
       },
       "aiSystem": {
-        "apiLatency": "<80ms untuk inferensi lokal, <250ms end-to-end",
-        "bundleSize": "~350KB (~137KB gzip) dari 11.5MB",
-        "piiDetectionAccuracy": "99.9% pencegahan kebocoran data sensitif",
+        "apiLatency": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+        "bundleSize": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
+        "piiDetectionAccuracy": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
         "rateLimitAccuracy": "100% perlindungan terhadap spam request"
       },
       "lighthouseScore": {

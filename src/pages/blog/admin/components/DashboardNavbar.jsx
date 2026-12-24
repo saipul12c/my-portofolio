@@ -9,7 +9,8 @@ import {
   FileText,
   Edit3,
   Calendar,
-  CheckCircle2
+  CheckCircle2,
+  Bell
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../../../../lib/supabaseClient';
 import { getAdminSession } from '../services/blogAdminAuth';
@@ -21,16 +22,20 @@ export default function DashboardNavbar({
   onRefresh,
   posts = [],
   onEditPost,
-  lastUpdatedTime
+  lastUpdatedTime,
+  notifications = [],
+  onNavigateTab
 }) {
   const adminSession = getAdminSession();
   const isCloudAuth = Boolean(isSupabaseConfigured && adminSession?.authMode === 'supabase');
   const syncMode = !isSupabaseConfigured ? 'local' : (isCloudAuth ? 'cloud' : 'readonly');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [query, setQuery] = useState('');
   const searchInputRef = useRef(null);
   const searchBoxRef = useRef(null);
+  const notifBoxRef = useRef(null);
 
   // Keyboard shortcut Ctrl+K or Cmd+K to focus search
   useEffect(() => {
@@ -47,11 +52,14 @@ export default function DashboardNavbar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Click outside to close search dropdown
+  // Click outside to close search & notification dropdown
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
         setSearchOpen(false);
+      }
+      if (notifBoxRef.current && !notifBoxRef.current.contains(e.target)) {
+        setNotifOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -194,8 +202,57 @@ export default function DashboardNavbar({
         )}
       </div>
 
-      {/* Kanan: Refresh, Status Database, Buat Post, Link Publik */}
+      {/* Kanan: Notifikasi, Refresh, Status Database, Buat Post, Link Publik */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Lonceng Notifikasi Ringkas */}
+        <div className="relative" ref={notifBoxRef}>
+          <button
+            onClick={() => setNotifOpen(o => !o)}
+            className="relative p-2 rounded-xl text-gray-400 hover:text-cyan-300 hover:bg-white/5 border border-white/5 transition-all cursor-pointer"
+            title="Notifikasi Dashboard"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {notifications.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-0.5 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {notifications.length}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 top-full mt-2 w-72 bg-slate-900/95 backdrop-blur-2xl border border-cyan-500/30 rounded-2xl shadow-2xl overflow-hidden z-50">
+              <div className="p-2.5 bg-slate-950/70 text-[11px] font-medium text-gray-400 flex items-center justify-between">
+                <span>Notifikasi</span>
+                <span className="text-[10px] text-cyan-400">{notifications.length} item</span>
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="p-4 text-center text-xs text-gray-400">Tidak ada notifikasi baru.</div>
+              ) : (
+                <div className="max-h-72 overflow-y-auto divide-y divide-white/5">
+                  {notifications.map(n => (
+                    <button
+                      key={n.id}
+                      onClick={() => {
+                        onNavigateTab?.(n.tab);
+                        setNotifOpen(false);
+                      }}
+                      className="w-full text-left p-3 hover:bg-cyan-500/10 transition-colors flex items-start gap-2.5 cursor-pointer"
+                    >
+                      <span className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                        n.severity === 'danger' ? 'bg-red-400'
+                          : n.severity === 'warning' ? 'bg-amber-400'
+                            : n.severity === 'info' ? 'bg-cyan-400' : 'bg-gray-500'
+                      }`} />
+                      <span className="text-xs text-gray-200">{n.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* Tombol Refresh Data */}
         <button
           onClick={handleManualRefresh}

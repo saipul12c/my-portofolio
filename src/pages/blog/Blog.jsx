@@ -18,6 +18,7 @@ import BlogGrid from "./components/BlogGrid";
 import BlogPagination from "./components/BlogPagination";
 import BlogPopup from "./components/BlogPopup";
 import SEO from "../../components/SEO";
+import AdSlot from "../../components/ads/AdSlot";
 
 export default function Blog() {
   const [blogList, setBlogList] = useState([]);
@@ -338,6 +339,8 @@ export default function Blog() {
             />
           </div>
         )}
+
+        <AdSlot placement="blog-inline" className="mt-10" />
 
         {/* Article Detail Popup */}
         <BlogPopup

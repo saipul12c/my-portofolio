@@ -22,6 +22,9 @@ const canSyncCloudWrite = async () => {
 const STORAGE_POSTS_KEY = 'blog_custom_posts';
 const STORAGE_CATEGORIES_KEY = 'blog_custom_categories';
 const STORAGE_COMMENTS_KEY = 'blog_admin_all_comments';
+const STORAGE_TRASH_KEY = 'blog_deleted_posts';
+const AUTO_BACKUP_PREFIX = 'blog_auto_backup_';
+const AUTO_BACKUP_MAX = 7;
 
 // 📚 Data bawaan awal (Seed Data Berisi Konten Berkualitas)
 export const DEFAULT_SEED_POSTS = [
@@ -233,23 +236,64 @@ export const calculateReadTime = (content) => {
 };
 
 /**
+ * Baca artikel mentah dari localStorage (tanpa seed & tanpa hidrasi metrik).
+ */
+const readStoredPosts = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_POSTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Satu sumber kebenaran untuk penerbitan artikel terjadwal yang sudah jatuh tempo.
+ * Dipakai oleh pembacaan data (agar blog publik langsung konsisten) sekaligus oleh
+ * scheduler dashboard, sehingga logikanya tidak pernah menyimpang.
+ */
+const applyDueScheduledPosts = (posts = []) => {
+  const now = Date.now();
+  const today = new Date().toISOString().split('T')[0];
+  const duePosts = [];
+
+  const updated = posts.map(p => {
+    if (p.status !== 'scheduled' || !p.scheduledAt) return p;
+    const targetTime = new Date(p.scheduledAt).getTime();
+    if (Number.isNaN(targetTime) || targetTime > now) return p;
+
+    duePosts.push(p);
+    return { ...p, status: 'published', date: today, updatedAt: today };
+  });
+
+  return { posts: updated, duePosts };
+};
+
+/**
  * 1. Ambil Semua Artikel untuk Admin (Published + Drafts)
  */
 export const getAdminPosts = async () => {
   let posts = [];
 
   // 1. Cek LocalStorage terlebih dahulu (Instant responsiveness)
+  let hasStoredPosts = false;
   try {
     const raw = localStorage.getItem(STORAGE_POSTS_KEY);
-    if (raw) {
-      posts = JSON.parse(raw);
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        posts = parsed;
+        hasStoredPosts = true;
+      }
     }
   } catch (e) {
     console.warn('Error reading local posts:', e);
   }
 
-  // Jika masih kosong sama sekali, inisialisasi dengan Seed Posts
-  if (!Array.isArray(posts) || posts.length === 0) {
+  // Inisialisasi seed hanya saat belum pernah ada data tersimpan.
+  // Jika admin sengaja menghapus semua artikel, daftar kosong tidak boleh ter-seed ulang.
+  if (!hasStoredPosts) {
     posts = [...DEFAULT_SEED_POSTS];
     try {
       localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(posts));
@@ -321,22 +365,9 @@ export const getAdminPosts = async () => {
   }
 
   // ⚡ Auto-Publisher: Periksa apakah ada artikel terjadwal yang sudah waktunya terbit
-  const now = new Date();
-  let hasAutoPublished = false;
-  posts = posts.map(p => {
-    if (p.status === 'scheduled' && p.scheduledAt && new Date(p.scheduledAt) <= now) {
-      hasAutoPublished = true;
-      return {
-        ...p,
-        status: 'published',
-        date: new Date().toISOString().split('T')[0],
-        updatedAt: new Date().toISOString().split('T')[0]
-      };
-    }
-    return p;
-  });
-
-  if (hasAutoPublished) {
+  const autoPublishResult = applyDueScheduledPosts(posts);
+  posts = autoPublishResult.posts;
+  if (autoPublishResult.duePosts.length > 0) {
     try {
       localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(posts));
     } catch {
@@ -370,6 +401,50 @@ export const getAdminPosts = async () => {
 export const getPublicPosts = async () => {
   const all = await getAdminPosts();
   return all.filter(p => p.status === 'published');
+};
+
+/**
+ * Sinkronkan satu artikel ke Supabase (hanya jika sesi admin Supabase aktif).
+ * Dipakai oleh createPost dan restore dari sampah agar tidak ada duplikasi payload.
+ */
+const insertPostToCloud = async (post) => {
+  if (!(await canSyncCloudWrite())) return;
+
+  const { error } = await supabase.from('blog_posts').insert({
+    slug: post.slug,
+    title: post.title,
+    meta_title: post.metaTitle,
+    meta_description: post.metaDescription,
+    excerpt: post.excerpt,
+    content: post.content,
+    author: post.author,
+    author_avatar: post.authorAvatar,
+    author_bio: post.authorBio,
+    author_link: post.authorLink,
+    date: post.date,
+    updated_at: post.updatedAt,
+    status: post.status,
+    thumbnail: post.thumbnail,
+    image_full: post.imageFull,
+    category: post.category,
+    tags: post.tags,
+    read_time: post.readTime,
+    word_count: post.wordCount,
+    reading_level: post.readingLevel,
+    views: post.views,
+    likes: post.likes,
+    shares: post.shares,
+    rating: post.rating,
+    total_ratings: post.totalRatings,
+    featured: post.featured,
+    cover_video: post.coverVideo || null,
+    gallery: Array.isArray(post.gallery) ? post.gallery : []
+  });
+
+  if (error) {
+    console.warn('⚠️ Gagal simpan post ke Supabase:', error.message);
+    throw new Error(`Tersimpan di lokal, namun gagal sinkron ke Supabase: ${error.message}`);
+  }
 };
 
 /**
@@ -447,42 +522,7 @@ export const createPost = async (postData) => {
   });
 
   // 2. Simpan ke Supabase hanya jika sesi Admin Supabase terautentikasi
-  if (await canSyncCloudWrite()) {
-    const { error } = await supabase.from('blog_posts').insert({
-      slug: newPost.slug,
-      title: newPost.title,
-      meta_title: newPost.metaTitle,
-      meta_description: newPost.metaDescription,
-      excerpt: newPost.excerpt,
-      content: newPost.content,
-      author: newPost.author,
-      author_avatar: newPost.authorAvatar,
-      author_bio: newPost.authorBio,
-      author_link: newPost.authorLink,
-      date: newPost.date,
-      updated_at: newPost.updatedAt,
-      status: newPost.status,
-      thumbnail: newPost.thumbnail,
-      image_full: newPost.imageFull,
-      category: newPost.category,
-      tags: newPost.tags,
-      read_time: newPost.readTime,
-      word_count: newPost.wordCount,
-      reading_level: newPost.readingLevel,
-      views: newPost.views,
-      likes: newPost.likes,
-      shares: newPost.shares,
-      rating: newPost.rating,
-      total_ratings: newPost.totalRatings,
-      featured: newPost.featured,
-      cover_video: newPost.coverVideo || null,
-      gallery: Array.isArray(newPost.gallery) ? newPost.gallery : []
-    });
-    if (error) {
-      console.warn('⚠️ Gagal simpan post ke Supabase:', error.message);
-      throw new Error(`Tersimpan di lokal, namun gagal sinkron ke Supabase: ${error.message}`);
-    }
-  }
+  await insertPostToCloud(newPost);
 
   return newPost;
 };
@@ -582,12 +622,82 @@ export const updatePost = async (identifier, updatedFields) => {
 };
 
 /**
+ * 5a. Sampah (Trash) - hapus lunak agar artikel bisa dipulihkan
+ */
+export const getTrashedPosts = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_TRASH_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveTrashedPosts = (list) => {
+  try {
+    localStorage.setItem(STORAGE_TRASH_KEY, JSON.stringify(list));
+  } catch {
+    // ignore quota errors
+  }
+};
+
+const archiveToTrash = (post, reason = 'manual') => {
+  if (!post) return;
+  const trash = getTrashedPosts().filter(t => t.id !== post.id);
+  trash.unshift({ ...post, deletedAt: new Date().toISOString(), deleteReason: reason });
+  saveTrashedPosts(trash.slice(0, 100));
+};
+
+export const restoreTrashedPost = async (identifier) => {
+  const trash = getTrashedPosts();
+  const target = trash.find(p => p.id === identifier || p.slug === identifier);
+  if (!target) throw new Error('Artikel tidak ditemukan di sampah.');
+
+  const postData = { ...target };
+  delete postData.deletedAt;
+  delete postData.deleteReason;
+  const posts = await getAdminPosts();
+
+  let slug = postData.slug;
+  if (posts.some(p => p.slug === slug)) {
+    slug = `${slug}-pulih-${Date.now().toString().slice(-4)}`;
+  }
+
+  const restored = {
+    ...postData,
+    slug,
+    url: `/blog/${slug}`,
+    updatedAt: new Date().toISOString().split('T')[0]
+  };
+
+  localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify([restored, ...posts]));
+  saveTrashedPosts(trash.filter(p => p.id !== target.id));
+
+  await insertPostToCloud(restored);
+  return restored;
+};
+
+export const deleteTrashedPostPermanently = (identifier) => {
+  const trash = getTrashedPosts();
+  saveTrashedPosts(trash.filter(p => p.id !== identifier && p.slug !== identifier));
+  return true;
+};
+
+export const emptyTrash = () => {
+  saveTrashedPosts([]);
+  return true;
+};
+
+/**
  * 5. Hapus Artikel (Delete)
  */
 export const deletePost = async (identifier) => {
   const posts = await getAdminPosts();
   const target = posts.find(p => p.id === identifier || p.slug === identifier);
   if (!target) return false;
+
+  archiveToTrash(target, 'single');
 
   const filtered = posts.filter(p => p.id !== identifier && p.slug !== identifier);
   localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(filtered));
@@ -631,25 +741,6 @@ export const duplicatePost = async (identifier) => {
   };
 
   return await createPost(duplicatedData);
-};
-
-/**
- * 6b. Pulihkan Versi Revisi Sebelumnya (Restore Revision)
- */
-export const restorePostRevision = async (identifier, revisionId) => {
-  const posts = await getAdminPosts();
-  const post = posts.find(p => p.id === identifier || p.slug === identifier);
-  if (!post) throw new Error('Artikel tidak ditemukan.');
-
-  const targetRevision = (post.revisions || []).find(r => r.id === revisionId);
-  if (!targetRevision) throw new Error('Riwayat revisi tidak ditemukan.');
-
-  return await updatePost(identifier, {
-    title: targetRevision.title,
-    content: targetRevision.content,
-    excerpt: targetRevision.excerpt || post.excerpt,
-    revisionSummary: `Dipulihkan dari revisi: ${new Date(targetRevision.savedAt).toLocaleString('id-ID')}`
-  });
 };
 
 /**
@@ -978,15 +1069,20 @@ export const getOverallBlogStats = async () => {
     count: posts.filter(p => p.category?.toLowerCase() === cat.name.toLowerCase()).length
   }));
 
-  // Metrik grafik tren 6 bulan terakhir
-  const monthlyData = [
-    { month: 'Okt', views: Math.round(totalViews * 0.12), posts: 1 },
-    { month: 'Nov', views: Math.round(totalViews * 0.18), posts: 2 },
-    { month: 'Des', views: Math.round(totalViews * 0.22), posts: 1 },
-    { month: 'Jan', views: Math.round(totalViews * 0.35), posts: 3 },
-    { month: 'Feb', views: Math.round(totalViews * 0.55), posts: 4 },
-    { month: 'Mar', views: totalViews, posts: totalPosts }
-  ];
+  // Metrik grafik tren 6 bulan terakhir - dihitung dari tanggal terbit artikel nyata
+  const monthLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const now = new Date();
+  const monthlyData = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const prefix = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const monthPosts = posts.filter(p => String(p.date || '').startsWith(prefix));
+    monthlyData.push({
+      month: monthLabels[d.getMonth()],
+      views: monthPosts.reduce((sum, p) => sum + (Number(p.views) || 0), 0),
+      posts: monthPosts.length
+    });
+  }
 
   return {
     totalPosts,
@@ -1071,6 +1167,69 @@ export const resetBlogToSeed = () => {
 };
 
 /**
+ * 12b. Cadangan Otomatis Harian (rotasi 7 snapshot terakhir)
+ */
+const listAutoBackupKeys = () => {
+  try {
+    return Object.keys(localStorage)
+      .filter(k => k.startsWith(AUTO_BACKUP_PREFIX))
+      .sort();
+  } catch {
+    return [];
+  }
+};
+
+export const runAutoBackupIfDue = async () => {
+  try {
+    const todayKey = AUTO_BACKUP_PREFIX + new Date().toISOString().split('T')[0];
+    const keys = listAutoBackupKeys();
+    if (keys.includes(todayKey)) return null;
+
+    const snapshot = {
+      version: '1.0-auto',
+      exportDate: new Date().toISOString(),
+      posts: await getAdminPosts(),
+      comments: await getAllComments(),
+      categories: getAdminCategories()
+    };
+    localStorage.setItem(todayKey, JSON.stringify(snapshot));
+
+    // Rotasi: simpan hanya AUTO_BACKUP_MAX snapshot terbaru
+    const allKeys = listAutoBackupKeys();
+    allKeys.slice(0, Math.max(0, allKeys.length - AUTO_BACKUP_MAX)).forEach(k => localStorage.removeItem(k));
+
+    return todayKey;
+  } catch {
+    return null;
+  }
+};
+
+export const getAutoBackups = () =>
+  listAutoBackupKeys()
+    .reverse()
+    .map(key => {
+      const raw = localStorage.getItem(key) || '';
+      return {
+        key,
+        date: key.replace(AUTO_BACKUP_PREFIX, ''),
+        sizeKb: Number(((raw.length * 2) / 1024).toFixed(1))
+      };
+    });
+
+export const downloadAutoBackup = (key) => {
+  const raw = localStorage.getItem(key);
+  if (!raw) return false;
+  const blob = new Blob([raw], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `auto-backup-${key.replace(AUTO_BACKUP_PREFIX, '')}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  return true;
+};
+
+/**
  * 13. Operasi Massal (Bulk / Batch Actions)
  */
 export const bulkDeletePosts = async (identifiers = []) => {
@@ -1080,6 +1239,8 @@ export const bulkDeletePosts = async (identifiers = []) => {
   
   const toDelete = posts.filter(p => idSet.has(String(p.id)) || idSet.has(String(p.slug)));
   const remaining = posts.filter(p => !idSet.has(String(p.id)) && !idSet.has(String(p.slug)));
+
+  toDelete.forEach(p => archiveToTrash(p, 'bulk'));
 
   localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(remaining));
 
@@ -1156,6 +1317,84 @@ export const bulkUpdatePostCategory = async (identifiers = [], newCategory) => {
       if (error) {
         console.warn('Gagal bulk update category ke Supabase:', error.message);
         throw new Error(`Tersimpan di lokal, namun gagal bulk update kategori di Supabase: ${error.message}`);
+      }
+    }
+  }
+
+  return count;
+};
+
+/**
+ * 13b. Tambah Tagar Massal (bulk add tags)
+ */
+export const bulkAddPostTags = async (identifiers = [], tagsToAdd = []) => {
+  if (!Array.isArray(identifiers) || identifiers.length === 0) return 0;
+  const cleanTags = (Array.isArray(tagsToAdd) ? tagsToAdd : String(tagsToAdd || '').split(','))
+    .map(t => String(t || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (cleanTags.length === 0) return 0;
+
+  const posts = await getAdminPosts();
+  const idSet = new Set(identifiers.map(String));
+  let count = 0;
+  const changed = [];
+
+  const updated = posts.map(p => {
+    if (idSet.has(String(p.id)) || idSet.has(String(p.slug))) {
+      const currentTags = Array.isArray(p.tags) ? p.tags : [];
+      const merged = Array.from(new Set([...currentTags, ...cleanTags]));
+      if (merged.length !== currentTags.length) count++;
+      changed.push({ slug: p.slug, tags: merged });
+      return { ...p, tags: merged, updatedAt: new Date().toISOString().split('T')[0] };
+    }
+    return p;
+  });
+
+  localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(updated));
+
+  if (await canSyncCloudWrite()) {
+    for (const item of changed) {
+      const { error } = await supabase.from('blog_posts').update({ tags: item.tags }).eq('slug', item.slug);
+      if (error) {
+        console.warn('Gagal bulk tag update ke Supabase:', error.message);
+        throw new Error(`Tersimpan di lokal, namun gagal sinkron tag ke Supabase: ${error.message}`);
+      }
+    }
+  }
+
+  return count;
+};
+
+/**
+ * 13c. Ubah Penulis Massal (bulk change author)
+ */
+export const bulkUpdatePostAuthor = async (identifiers = [], newAuthor) => {
+  if (!Array.isArray(identifiers) || identifiers.length === 0 || !String(newAuthor || '').trim()) return 0;
+  const posts = await getAdminPosts();
+  const idSet = new Set(identifiers.map(String));
+  let count = 0;
+
+  const updated = posts.map(p => {
+    if (idSet.has(String(p.id)) || idSet.has(String(p.slug))) {
+      count++;
+      return {
+        ...p,
+        author: String(newAuthor).trim(),
+        updatedAt: new Date().toISOString().split('T')[0]
+      };
+    }
+    return p;
+  });
+
+  localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(updated));
+
+  if (await canSyncCloudWrite()) {
+    const slugs = posts.filter(p => idSet.has(String(p.id)) || idSet.has(String(p.slug))).map(p => p.slug);
+    if (slugs.length > 0) {
+      const { error } = await supabase.from('blog_posts').update({ author: String(newAuthor).trim() }).in('slug', slugs);
+      if (error) {
+        console.warn('Gagal bulk update author ke Supabase:', error.message);
+        throw new Error(`Tersimpan di lokal, namun gagal sinkron penulis ke Supabase: ${error.message}`);
       }
     }
   }
@@ -1245,33 +1484,17 @@ export const deleteQuickIdea = (id) => {
  * Memeriksa artikel berstatus 'scheduled' yang waktunya sudah tiba dan menerbitkannya otomatis.
  */
 export const runScheduledAutoPublish = async () => {
-  const posts = await getAdminPosts();
-  const now = Date.now();
-  const duePosts = posts.filter(p => {
-    if (p.status !== 'scheduled' || !p.scheduledAt) return false;
-    const targetTime = new Date(p.scheduledAt).getTime();
-    return !Number.isNaN(targetTime) && targetTime <= now;
-  });
+  // Baca data mentah (bukan getAdminPosts) karena pembacaan data juga menerbitkan
+  // artikel jatuh tempo secara in-memory; scheduler ini yang menuliskannya + sinkron ke cloud.
+  const stored = readStoredPosts();
+  if (stored.length === 0) return [];
 
+  const { posts: updatedPosts, duePosts } = applyDueScheduledPosts(stored);
   if (duePosts.length === 0) return [];
-
-  const today = new Date().toISOString().split('T')[0];
-  const dueIds = new Set(duePosts.map(p => p.id || p.slug));
-
-  const updatedPosts = posts.map(p => {
-    if (dueIds.has(p.id || p.slug)) {
-      return {
-        ...p,
-        status: 'published',
-        date: today,
-        updatedAt: today
-      };
-    }
-    return p;
-  });
 
   localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(updatedPosts));
 
+  const today = new Date().toISOString().split('T')[0];
   if (await canSyncCloudWrite()) {
     const slugs = duePosts.map(p => p.slug).filter(Boolean);
     if (slugs.length > 0) {

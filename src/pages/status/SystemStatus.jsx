@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import SEO from '../../components/SEO';
@@ -26,6 +26,7 @@ import { useMaintenance } from '../../context/useMaintenance';
 import {
   MAINTENANCE_PAGE_CATALOG,
   isDynamicBypassPath,
+  resolveWindowOccurrence,
 } from '../../config/maintenanceRoutes';
 
 const STATUS_FILTERS = [
@@ -55,6 +56,68 @@ export default function SystemStatus() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [expandedRouteKey, setExpandedRouteKey] = useState(null);
+
+  // Live ping SaipulAI: bukan sekadar config flag — benar-benar memanggil /api/saipul.
+  const [saipulPing, setSaipulPing] = useState({
+    state: 'idle', // idle | loading | online | offline
+    latencyMs: null,
+    version: null,
+    lastChecked: null,
+  });
+
+  const pingSaipul = useCallback(async () => {
+    setSaipulPing((prev) => ({ ...prev, state: 'loading' }));
+    const startedAt = Date.now();
+    try {
+      const res = await fetch('/api/saipul', { signal: AbortSignal.timeout(5000) });
+      const latencyMs = Date.now() - startedAt;
+      let version = null;
+      try {
+        const data = await res.json();
+        version = data?.version || data?.data?.version || null;
+      } catch {
+        // respons non-JSON: tetap anggap terjangkau bila HTTP ok
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setSaipulPing({ state: 'online', latencyMs, version, lastChecked: new Date().toISOString() });
+    } catch {
+      setSaipulPing((prev) => ({
+        ...prev,
+        state: 'offline',
+        latencyMs: null,
+        version: null,
+        lastChecked: new Date().toISOString(),
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    pingSaipul();
+  }, [pingSaipul]);
+
+  // Ringkasan analytics lokal browser ini saja (dibaca defensif, hanya jumlah).
+  const localAnalyticsSummary = useMemo(() => {
+    try {
+      const readCount = (key) => {
+        try {
+          const raw = window.localStorage?.getItem(key);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed.length;
+          if (parsed && typeof parsed === 'object') return Object.keys(parsed).length;
+          return null;
+        } catch {
+          return null;
+        }
+      };
+      const metrics = readCount('saipul_response_metrics');
+      const events = readCount('saipul_analytics_events');
+      if (metrics === null && events === null) return null;
+      return { metrics, events };
+    } catch {
+      return null;
+    }
+  }, []);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -198,6 +261,20 @@ export default function SystemStatus() {
         ok: !readOnly.authRegistrationDisabled && !readOnly.authLoginDisabled,
         offText: 'Ditutup Sebagian/Penuh',
       },
+      {
+        label: 'Interaksi Komunitas (/discord)',
+        detail: 'Kirim pesan dan DM komunitas',
+        icon: Lock,
+        ok: !readOnly.communityDisabled,
+        offText: 'Read-Only',
+      },
+      {
+        label: 'Interaksi Streaming (/streming)',
+        detail: 'Like dan komentar video',
+        icon: Lock,
+        ok: !readOnly.streamingDisabled,
+        offText: 'Read-Only',
+      },
     ];
   }, [config, liveChatMaintenance]);
 
@@ -213,11 +290,22 @@ export default function SystemStatus() {
 
   const upcomingWindows = useMemo(() => {
     const now = Date.now();
-    return (Array.isArray(config?.scheduledWindows) ? config.scheduledWindows : []).filter((w) => {
-      if (!w || w.status === 'cancelled' || w.status === 'completed') return false;
-      const endMs = new Date(w.endAt).getTime();
-      return Number.isNaN(endMs) || endMs > now;
-    });
+    return (Array.isArray(config?.scheduledWindows) ? config.scheduledWindows : [])
+      .filter((w) => {
+        if (!w || w.status === 'cancelled' || w.status === 'completed') return false;
+        const occ = resolveWindowOccurrence(w, now);
+        return !occ || occ.endMs > now;
+      })
+      .map((w) => {
+        const occ = resolveWindowOccurrence(w, now);
+        return occ
+          ? {
+              ...w,
+              startAt: new Date(occ.startMs).toISOString(),
+              endAt: new Date(occ.endMs).toISOString(),
+            }
+          : w;
+      });
   }, [config?.scheduledWindows]);
 
   const resetFilters = () => {
@@ -589,7 +677,7 @@ export default function SystemStatus() {
                         ) : (
                           <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
                         )}
-                        <span>{svc.ok ? 'Online' : svc.offText}</span>
+                        <span>{svc.ok ? (svc.label === 'Chatbot SaipulAI' ? (saipulPing.state === 'online' ? 'Online (live)' : saipulPing.state === 'offline' ? 'Tidak terjangkau' : 'Memeriksa...') : 'Online') : svc.offText}</span>
                       </span>
                     </div>
                   );
@@ -597,6 +685,42 @@ export default function SystemStatus() {
               </div>
             ))}
           </div>
+        </section>
+
+        {/* Live SaipulAI ping (/api/saipul) + ringkasan analytics lokal browser */}
+        <section aria-label="Status langsung SaipulAI" className="rounded-xl border border-slate-800 bg-slate-900 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-50">Chatbot SaipulAI — Pemeriksaan Langsung</h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {saipulPing.state === 'online'
+                  ? `Terjangkau via /api/saipul${saipulPing.version ? ` • versi ${saipulPing.version}` : ''}${saipulPing.latencyMs !== null ? ` • ${saipulPing.latencyMs} ms` : ''}`
+                  : saipulPing.state === 'offline'
+                    ? 'Tidak dapat dijangkau dari browser ini (endpoint /api/saipul tidak merespons — umum di konteks dev/statis tanpa server API).'
+                    : 'Memeriksa endpoint /api/saipul...'}
+                {config?.chatbotEnabled === false ? ' • Chatbot dinonaktifkan di konfigurasi.' : ''}
+                {saipulPing.lastChecked ? ` • Terakhir diperiksa ${new Date(saipulPing.lastChecked).toLocaleString('id-ID')}` : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={pingSaipul}
+              disabled={saipulPing.state === 'loading'}
+              className="inline-flex items-center gap-2 min-h-[36px] px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-100 disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${saipulPing.state === 'loading' ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>Periksa ulang</span>
+            </button>
+          </div>
+          {localAnalyticsSummary && (
+            <p className="text-xs text-slate-400 border-t border-slate-800 pt-3">
+              Data lokal browser ini:{' '}
+              {localAnalyticsSummary.metrics !== null ? `${localAnalyticsSummary.metrics} catatan saipul_response_metrics` : null}
+              {localAnalyticsSummary.metrics !== null && localAnalyticsSummary.events !== null ? ' • ' : null}
+              {localAnalyticsSummary.events !== null ? `${localAnalyticsSummary.events} event saipul_analytics_events` : null}
+              {' '}(hanya tersimpan di perangkat ini, bukan telemetri server).
+            </p>
+          )}
         </section>
 
         {/* Section 3: Scheduled Windows & Recent Incident Timeline */}

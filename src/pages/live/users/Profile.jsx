@@ -28,6 +28,9 @@ import {
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import { useAchievements, ACHIEVEMENTS } from '../hooks/useAchievements';
 import SEO from '../../../components/SEO';
+import { compressImageToWebP } from '../utils/imageCompressor';
+import { PersonalTagsManager } from '../components/NotificationCenter';
+import { ROLE_PERMISSION_DEFAULTS, NAME_STYLE_PRESETS } from '../utils/roleUtils';
 
 const Profile = () => {
   const navigate = useNavigate();
@@ -38,7 +41,14 @@ const Profile = () => {
 
   const { userAchievements: achievements, loadAchievements } = useAchievements();
   const [isEditing, setIsEditing] = useState(false);
-  const [editForm, setEditForm] = useState({ nama: '', bio: '' });
+  const [editForm, setEditForm] = useState({ nama: '', bio: '', customStatus: '' });
+  const [avatarFile, setAvatarFile] = useState(null);
+  const [avatarPreview, setAvatarPreview] = useState('');
+  const [tags, setTags] = useState([]);
+  const [mfaFactors, setMfaFactors] = useState([]);
+  const [mfaEnrollData, setMfaEnrollData] = useState(null);
+  const [mfaVerifyCode, setMfaVerifyCode] = useState('');
+  const [mfaBusy, setMfaBusy] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
 
   useEffect(() => {
@@ -104,10 +114,16 @@ const Profile = () => {
               messageCount: parseInt(u.message_count) || 0,
               joinDate: u.tanggal_daftar || u.created_at || 'N/A',
               status: u.status || 'aktif',
-              bio: u.bio || 'Enter a sophisticated status update...'
+              bio: u.bio || 'Enter a sophisticated status update...',
+              avatarUrl: u.avatar_url || null,
+              customStatus: u.custom_status || '',
+              nameStyle: u.name_style || '',
+              aiDisabled: Boolean(u.ai_disabled)
             };
             setProfileUser(profile);
-            setEditForm({ nama: profile.nama, bio: profile.bio });
+            setEditForm({ nama: profile.nama, bio: profile.bio, customStatus: profile.customStatus, nameStyle: profile.nameStyle || '' });
+            const { data: tagRows } = await supabase.from('tags').select('*').eq('user_id', u.id).order('created_at', { ascending: true });
+            if (Array.isArray(tagRows)) setTags(tagRows);
             if (authUser && authUser.id === u.id) {
               setCurrentUser(profile);
             }
@@ -130,13 +146,31 @@ const Profile = () => {
         setTimeout(() => setMessage({ type: '', text: '' }), 3000);
         return;
       }
+      let avatarUrl = profileUser.avatarUrl || null;
+      if (avatarFile) {
+        const compressed = await compressImageToWebP(avatarFile, 256, 256, 0.82);
+        const ext = (compressed.name.split('.').pop() || 'webp').toLowerCase().replace(/[^a-z0-9]/g, '') || 'webp';
+        const avatarPath = `${profileUser.id}/avatar-${Date.now()}.${ext}`;
+        const { error: uploadError } = await supabase.storage
+          .from('live_discussion_media')
+          .upload(avatarPath, compressed, { contentType: compressed.type || 'image/webp', upsert: true });
+        if (uploadError) throw uploadError;
+        avatarUrl = supabase.storage.from('live_discussion_media').getPublicUrl(avatarPath).data.publicUrl;
+      }
+
+      const canStyle = ['PREMIUM', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN'].includes(profileUser.role);
       const { error } = await supabase.from('users').update({
         nama: editForm.nama,
-        bio: editForm.bio
+        bio: editForm.bio,
+        custom_status: editForm.customStatus || '',
+        name_style: canStyle ? (editForm.nameStyle || '') : (profileUser.nameStyle || ''),
+        avatar_url: avatarUrl
       }).eq('id', profileUser.id);
 
       if (!error) {
-        setProfileUser(p => ({ ...p, ...editForm }));
+        setProfileUser(p => ({ ...p, nama: editForm.nama, bio: editForm.bio, customStatus: editForm.customStatus || '', nameStyle: canStyle ? (editForm.nameStyle || '') : p.nameStyle, avatarUrl }));
+        setAvatarFile(null);
+        setAvatarPreview('');
         setMessage({ type: 'success', text: 'Identity Synced' });
         setTimeout(() => setMessage({ type: '', text: '' }), 3000);
         setIsEditing(false);
@@ -156,6 +190,121 @@ const Profile = () => {
       VERIFIED: 'from-yellow-500 to-amber-500'
     };
     return colors[role] || 'from-gray-500 to-gray-400';
+  };
+
+  const handleAddTag = async (rawTag) => {
+    const tagName = rawTag.replace(/^#/, '').trim().slice(0, 30);
+    if (!tagName || !profileUser?.id) return false;
+    const tagCap = ROLE_PERMISSION_DEFAULTS[profileUser.role]?.maxTags ?? 3;
+    if (tags.length >= tagCap) {
+      setMessage({ type: 'error', text: `Batas tag personal tercapai (${tagCap} untuk role ${profileUser.role}).` });
+      return false;
+    }
+    const isDuplicate = tags.some((t) => String(t.tag_name || t.name || '').toLowerCase() === tagName.toLowerCase());
+    if (isDuplicate) {
+      setMessage({ type: 'error', text: 'Tag tersebut sudah ada.' });
+      return false;
+    }
+    const { data, error } = await supabase.from('tags').insert({ user_id: profileUser.id, tag_name: tagName }).select().maybeSingle();
+    if (error) {
+      setMessage({ type: 'error', text: 'Gagal menambah tag: ' + error.message });
+      return false;
+    }
+    if (data) setTags(prev => [...prev, data]);
+    return true;
+  };
+
+  const handleRemoveTag = async (idx) => {
+    const tag = tags[idx];
+    if (!tag?.id) return;
+    const { error } = await supabase.from('tags').delete().eq('id', tag.id);
+    if (error) {
+      setMessage({ type: 'error', text: 'Gagal menghapus tag: ' + error.message });
+      return;
+    }
+    setTags(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const loadMfaFactors = async () => {
+    if (!supabase?.auth?.mfa) return;
+    try {
+      const { data, error } = await supabase.auth.mfa.listFactors();
+      if (!error && data?.totp) setMfaFactors(data.totp);
+    } catch { /* abaikan */ }
+  };
+
+  useEffect(() => {
+    if (currentUser?.id && profileUser?.id && String(currentUser.id) === String(profileUser.id)) {
+      loadMfaFactors();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser?.id, profileUser?.id]);
+
+  const handleEnrollMfa = async () => {
+    if (!supabase?.auth?.mfa) return;
+    setMfaBusy(true);
+    try {
+      const { data, error } = await supabase.auth.mfa.enroll({
+        factorType: 'totp',
+        friendlyName: `Live Discussion ${currentUser?.email || profileUser?.email || ''}`,
+      });
+      if (error) throw error;
+      setMfaEnrollData(data);
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Gagal memulai pendaftaran 2FA.' });
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleVerifyEnrollMfa = async (e) => {
+    e.preventDefault();
+    if (!mfaEnrollData?.id || mfaVerifyCode.trim().length < 6) return;
+    setMfaBusy(true);
+    try {
+      const { data: challenge, error: chErr } = await supabase.auth.mfa.challenge({ factorId: mfaEnrollData.id });
+      if (chErr) throw chErr;
+      const { error: verErr } = await supabase.auth.mfa.verify({
+        factorId: mfaEnrollData.id,
+        challengeId: challenge.id,
+        code: mfaVerifyCode.trim(),
+      });
+      if (verErr) throw verErr;
+      setMfaEnrollData(null);
+      setMfaVerifyCode('');
+      await loadMfaFactors();
+      setMessage({ type: 'success', text: '2FA berhasil diaktifkan pada akun Anda.' });
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Kode OTP tidak valid.' });
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleUnenrollMfa = async (factorId) => {
+    if (!supabase?.auth?.mfa) return;
+    setMfaBusy(true);
+    try {
+      const { error } = await supabase.auth.mfa.unenroll({ factorId });
+      if (error) throw error;
+      await loadMfaFactors();
+      setMessage({ type: 'success', text: 'Faktor 2FA dihapus.' });
+    } catch (err) {
+      setMessage({ type: 'error', text: err?.message || 'Gagal menghapus 2FA.' });
+    } finally {
+      setMfaBusy(false);
+    }
+  };
+
+  const handleToggleAiDisabled = async () => {
+    const next = !profileUser.aiDisabled;
+    const { error } = await supabase.from('users').update({ ai_disabled: next }).eq('id', profileUser.id);
+    if (error) {
+      setMessage({ type: 'error', text: 'Gagal mengubah pengaturan AI: ' + error.message });
+      return;
+    }
+    setProfileUser((p) => ({ ...p, aiDisabled: next }));
+    setMessage({ type: 'success', text: next ? 'AI dinonaktifkan untuk akun Anda.' : 'AI diaktifkan kembali untuk akun Anda.' });
   };
 
   const handleLogout = async () => {
@@ -238,7 +387,11 @@ const Profile = () => {
                 <div className="relative">
                   <div className={`w-40 h-40 rounded-[3rem] bg-gradient-to-br ${getRoleColor(profileUser.role)} p-1 shadow-2xl rotate-3`}>
                     <div className="w-full h-full rounded-[2.8rem] bg-[#020617] flex items-center justify-center text-4xl font-black italic text-white -rotate-3 overflow-hidden group-hover:scale-105 transition-transform">
-                      {profileUser.nama?.[0] || 'U'}
+                      {(avatarPreview || profileUser.avatarUrl) ? (
+                        <img src={avatarPreview || profileUser.avatarUrl} alt={profileUser.nama || ''} className="w-full h-full object-cover" />
+                      ) : (
+                        profileUser.nama?.[0] || 'U'
+                      )}
                     </div>
                   </div>
                   <div className="absolute -bottom-4 -right-4 p-4 rounded-2xl bg-cyan-500 text-white shadow-xl rotate-12">
@@ -264,16 +417,54 @@ const Profile = () => {
                       </div>
                     </div>
                     <p className="text-[11px] font-bold text-white/30 uppercase tracking-[0.3em]">Joined: {new Date(profileUser.joinDate).toLocaleDateString()}</p>
+                      {profileUser.customStatus && (
+                        <p className="text-sm text-white/50 italic">“{profileUser.customStatus}”</p>
+                      )}
                   </div>
 
                   <div className="max-w-xl">
                     {isEditing ? (
-                      <textarea
-                        value={editForm.bio}
-                        onChange={e => setEditForm({ ...editForm, bio: e.target.value })}
-                        className="w-full h-24 p-4 bg-black/20 border border-white/5 rounded-2xl text-white/70 font-medium text-sm focus:border-cyan-500/30 outline-none resize-none"
-                        placeholder="Define your existence..."
-                      />
+                      <>
+                        <textarea
+                          value={editForm.bio}
+                          onChange={e => setEditForm({ ...editForm, bio: e.target.value })}
+                          className="w-full h-24 p-4 bg-black/20 border border-white/5 rounded-2xl text-white/70 font-medium text-sm focus:border-cyan-500/30 outline-none resize-none"
+                          placeholder="Define your existence..."
+                        />
+                        <input
+                          value={editForm.customStatus || ''}
+                          onChange={(e) => setEditForm(f => ({ ...f, customStatus: e.target.value }))}
+                          maxLength={100}
+                          placeholder="Status kustom (opsional)"
+                          className="w-full mt-3 px-4 py-3 bg-black/20 border border-white/5 rounded-2xl text-white/70 font-medium text-sm focus:border-cyan-500/30 outline-none"
+                        />
+                        {['PREMIUM', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN'].includes(profileUser.role) && (
+                          <select
+                            value={editForm.nameStyle || ''}
+                            onChange={(e) => setEditForm(f => ({ ...f, nameStyle: e.target.value }))}
+                            aria-label="Gaya nama (Premium+)"
+                            className="w-full mt-3 px-4 py-3 bg-black/20 border border-white/5 rounded-2xl text-white/70 font-medium text-sm focus:border-cyan-500/30 outline-none"
+                          >
+                            {NAME_STYLE_PRESETS.map((preset) => (
+                              <option key={preset.id || 'none'} value={preset.id}>{preset.label}</option>
+                            ))}
+                          </select>
+                        )}
+                        <label className="block mt-3 text-xs text-white/40">
+                          Foto profil baru
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="block mt-1.5 text-xs text-white/50 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-cyan-500/15 file:text-cyan-300 file:font-bold"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (!f) return;
+                              setAvatarFile(f);
+                              setAvatarPreview(URL.createObjectURL(f));
+                            }}
+                          />
+                        </label>
+                      </>
                     ) : (
                       <p className="text-white/60 font-medium leading-relaxed italic">"{profileUser.bio}"</p>
                     )}
@@ -349,8 +540,79 @@ const Profile = () => {
               </div>
             </div>
 
+            {currentUser?.id && profileUser?.id && String(currentUser.id) === String(profileUser.id) && (
+              <div className="bg-white/[0.02] backdrop-blur-2xl border border-white/5 p-10 rounded-[3rem] space-y-5">
+                <h3 className="text-xl font-black text-white italic uppercase tracking-tighter">Keamanan 2FA</h3>
+                {mfaFactors.length > 0 ? (
+                  <div className="space-y-2">
+                    {mfaFactors.map((f) => (
+                      <div key={f.id} className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 text-xs">
+                        <div>
+                          <p className="font-semibold text-white">{f.friendly_name || 'Authenticator TOTP'}</p>
+                          <p className="text-emerald-300 text-[11px]">Status: {f.status}</p>
+                        </div>
+                        <button type="button" disabled={mfaBusy} onClick={() => handleUnenrollMfa(f.id)} className="px-3 py-1.5 rounded-lg bg-red-500/15 text-red-300 font-semibold hover:bg-red-500/25 disabled:opacity-50">
+                          Hapus
+                        </button>
+                      </div>
+                    ))}
+                    <p className="text-[11px] text-white/40">Login berikutnya wajib memasukkan kode dari aplikasi authenticator.</p>
+                  </div>
+                ) : mfaEnrollData ? (
+                  <form onSubmit={handleVerifyEnrollMfa} className="space-y-3">
+                    <p className="text-xs text-white/50">Pindai QR pada aplikasi authenticator, lalu masukkan 6 digit kode.</p>
+                    {mfaEnrollData.totp?.qr_code && (
+                      <img src={mfaEnrollData.totp.qr_code} alt="QR pendaftaran 2FA" width={168} height={168} className="bg-white p-2 rounded-xl mx-auto" />
+                    )}
+                    <div className="flex gap-2">
+                      <input type="text" inputMode="numeric" maxLength={6} value={mfaVerifyCode} onChange={(e) => setMfaVerifyCode(e.target.value.replace(/\D/g, ''))} placeholder="6 digit OTP" aria-label="Kode OTP pendaftaran 2FA" className="flex-1 px-3 py-2.5 rounded-xl bg-black/20 border border-white/10 text-sm text-white focus:outline-none focus:border-cyan-500/40" />
+                      <button type="submit" disabled={mfaBusy || mfaVerifyCode.trim().length < 6} className="px-4 py-2.5 rounded-xl bg-cyan-500 text-white text-xs font-bold disabled:opacity-50">Verifikasi</button>
+                    </div>
+                    <button type="button" onClick={() => { setMfaEnrollData(null); setMfaVerifyCode(''); }} className="text-xs text-white/40 hover:text-white">Batalkan pendaftaran</button>
+                  </form>
+                ) : (
+                  <div className="space-y-3">
+                    <p className="text-xs text-white/50">Aktifkan verifikasi dua faktor (TOTP) agar login akun Anda memerlukan kode authenticator selain password.</p>
+                    <button type="button" disabled={mfaBusy} onClick={handleEnrollMfa} className="px-5 py-3 rounded-2xl bg-cyan-500 text-white text-[11px] font-black uppercase tracking-widest hover:bg-cyan-400 disabled:opacity-50">
+                      Aktifkan 2FA
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {currentUser?.id && profileUser?.id && String(currentUser.id) === String(profileUser.id) && (
+              <div className="bg-white/[0.02] backdrop-blur-2xl border border-white/5 p-10 rounded-[3rem] space-y-3">
+                <h3 className="text-xl font-black text-white italic uppercase tracking-tighter">Asisten AI</h3>
+                <p className="text-xs text-white/50">
+                  {profileUser.aiDisabled
+                    ? 'Saipul AI tidak akan merespons mention @saipul dari akun Anda.'
+                    : 'Saipul AI aktif: mention @saipul/@ai dari akun Anda akan dijawab di room.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleToggleAiDisabled}
+                  className={`px-5 py-3 rounded-2xl text-[11px] font-black uppercase tracking-widest transition-colors ${profileUser.aiDisabled ? 'bg-cyan-500 text-white hover:bg-cyan-400' : 'bg-red-500/15 text-red-300 border border-red-500/30 hover:bg-red-500/25'}`}
+                >
+                  {profileUser.aiDisabled ? 'Aktifkan AI untuk Akun Saya' : 'Nonaktifkan AI untuk Akun Saya'}
+                </button>
+              </div>
+            )}
+
             <div className="bg-white/[0.02] backdrop-blur-2xl border border-white/5 p-10 rounded-[3rem] space-y-6">
               <h3 className="text-xl font-black text-white italic uppercase tracking-tighter">Operations</h3>
+              {/* Personal tags: tampil untuk semua, bisa diedit pemilik profil */}
+              <div className="mt-6 -mx-2">
+                {currentUser?.id === profileUser.id ? (
+                  <PersonalTagsManager tags={tags} onAddTag={handleAddTag} onRemoveTag={handleRemoveTag} />
+                ) : tags.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {tags.map((t) => (
+                      <span key={t.id} className="px-3 py-1.5 rounded-full bg-cyan-500/10 border border-cyan-500/20 text-cyan-300 text-xs font-bold">#{t.tag_name || t.name}</span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
               <div className="grid gap-3">
                 {currentUser?.email === profileUser.email && (
                   <button 

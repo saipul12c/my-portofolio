@@ -13,6 +13,7 @@ import { getMediaPoster } from "./utils/mediaEmbed";
 
 import { Sparkles } from "lucide-react";
 import SEO from "../../components/SEO";
+import AdSlot from "../../components/ads/AdSlot";
 
 const loadShortModal = () => import("./gallery/modals/GalleryShortModal");
 const loadMediaModal = () => import("./gallery/modals/GalleryMediaModal");
@@ -207,6 +208,8 @@ export default function Gallery() {
         onSelect={handleSelectMedia}
         onPrefetchModal={prefetchMediaModal}
       />
+
+      <AdSlot placement="gallery-inline" containerClassName="w-full max-w-5xl mx-auto my-16" />
 
       <GalleryRelatedContent />
       <GalleryNavigator />

@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import Modal from '../ui/Modal';
 import api from '../../lib/api';
 import { io } from 'socket.io-client';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 
 export default function DMModal({ dmId, onClose }) {
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const isCommunityReadOnly = useReadOnlyControl('communityDisabled');
 
   useEffect(() => {
     let mounted = true;
@@ -40,7 +42,7 @@ export default function DMModal({ dmId, onClose }) {
   }, [dmId]);
 
   const post = async () => {
-    if (!text.trim()) return;
+    if (isCommunityReadOnly || !text.trim()) return;
     setSending(true);
     try {
       await api.dm.messages.post(dmId, { content: text.trim() });
@@ -72,8 +74,20 @@ export default function DMModal({ dmId, onClose }) {
         </div>
 
         <div className="flex items-center gap-2">
-          <input value={text} onChange={(e) => setText(e.target.value)} className="flex-1 bg-[#40444b] rounded px-3 py-2 text-white" placeholder="Ketik pesan..." />
-          <button onClick={post} disabled={sending || !text.trim()} className="px-3 py-2 bg-cyan-600 text-white rounded">{sending ? 'Mengirim...' : 'Kirim'}</button>
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            disabled={isCommunityReadOnly}
+            className="flex-1 bg-[#40444b] rounded px-3 py-2 text-white disabled:opacity-60"
+            placeholder={isCommunityReadOnly ? 'Interaksi dinonaktifkan sementara' : 'Ketik pesan...'}
+          />
+          <button
+            onClick={post}
+            disabled={isCommunityReadOnly || sending || !text.trim()}
+            className="px-3 py-2 bg-cyan-600 text-white rounded disabled:opacity-50"
+          >
+            {sending ? 'Mengirim...' : 'Kirim'}
+          </button>
         </div>
       </div>
     </Modal>

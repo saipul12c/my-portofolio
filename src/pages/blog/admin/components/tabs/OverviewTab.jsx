@@ -93,36 +93,46 @@ export default function OverviewTab({
     });
   };
 
-  // Metrik chart disesuaikan dengan periode
+  // Metrik chart dari data nyata: views artikel dikelompokkan menurut tanggal terbit
   const chartData = useMemo(() => {
-    const baseViews = stats?.totalViews || 2000;
+    const list = Array.isArray(posts) ? posts : [];
+    const viewsBetween = (start, end) =>
+      list
+        .filter(p => {
+          const t = new Date(p.date || 0).getTime();
+          return !Number.isNaN(t) && t >= start && t < end;
+        })
+        .reduce((sum, p) => sum + (Number(p.views) || 0), 0);
+
     if (chartPeriod === '7d') {
-      return [
-        { month: 'Sen', views: Math.round(baseViews * 0.12), shares: 14 },
-        { month: 'Sel', views: Math.round(baseViews * 0.15), shares: 19 },
-        { month: 'Rab', views: Math.round(baseViews * 0.14), shares: 17 },
-        { month: 'Kam', views: Math.round(baseViews * 0.22), shares: 25 },
-        { month: 'Jum', views: Math.round(baseViews * 0.18), shares: 21 },
-        { month: 'Sab', views: Math.round(baseViews * 0.28), shares: 36 },
-        { month: 'Min', views: Math.round(baseViews * 0.32), shares: 42 }
-      ];
-    } else if (chartPeriod === '30d') {
-      return [
-        { month: 'Mgg 1', views: Math.round(baseViews * 0.20), shares: 30 },
-        { month: 'Mgg 2', views: Math.round(baseViews * 0.35), shares: 52 },
-        { month: 'Mgg 3', views: Math.round(baseViews * 0.60), shares: 84 },
-        { month: 'Mgg 4', views: Math.round(baseViews * 0.95), shares: 130 }
-      ];
+      const buckets = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        d.setDate(d.getDate() - i);
+        const start = d.getTime();
+        const end = start + 24 * 60 * 60 * 1000;
+        buckets.push({
+          month: d.toLocaleDateString('id-ID', { weekday: 'short' }),
+          views: viewsBetween(start, end)
+        });
+      }
+      return buckets;
     }
-    return stats?.monthlyData || [
-      { month: 'Okt', views: 320 },
-      { month: 'Nov', views: 580 },
-      { month: 'Des', views: 820 },
-      { month: 'Jan', views: 1240 },
-      { month: 'Feb', views: 1890 },
-      { month: 'Mar', views: 2450 }
-    ];
-  }, [chartPeriod, stats]);
+
+    if (chartPeriod === '30d') {
+      const buckets = [];
+      const now = Date.now();
+      for (let i = 3; i >= 0; i--) {
+        const end = now - i * 7 * 24 * 60 * 60 * 1000;
+        const start = end - 7 * 24 * 60 * 60 * 1000;
+        buckets.push({ month: `Mgg ${4 - i}`, views: viewsBetween(start, end) });
+      }
+      return buckets;
+    }
+
+    return stats?.monthlyData || [];
+  }, [chartPeriod, stats, posts]);
 
   const statCards = [
     {
@@ -268,7 +278,7 @@ export default function OverviewTab({
                 <TrendingUp className="w-4 h-4 text-cyan-400" />
                 Tren Pertumbuhan Tayangan & Kunjungan
               </h3>
-              <p className="text-[11px] text-gray-400 mt-0.5">Metrik aktivitas dan jangkauan audiens blog</p>
+              <p className="text-[11px] text-gray-400 mt-0.5">Tayangan artikel berdasarkan tanggal terbit (data nyata)</p>
             </div>
 
             {/* Filter Periode Grafik */}

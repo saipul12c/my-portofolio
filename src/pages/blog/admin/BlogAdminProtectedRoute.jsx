@@ -100,7 +100,7 @@ export default function BlogAdminProtectedRoute({ children }) {
   }
 
   if (!isAuth) {
-    return <Navigate to="/blog-admin/login" state={{ from: location.pathname }} replace />;
+    return <Navigate to="/blog-admin/login" state={{ from: location.pathname + location.search }} replace />;
   }
 
   return children;

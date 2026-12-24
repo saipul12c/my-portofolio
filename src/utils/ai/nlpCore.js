@@ -135,11 +135,31 @@ export const extractKeywords = (text = '') => {
   return [...new Set(keywords)];
 };
 
+// Penanda pertanyaan pengetahuan umum / tugas generik yang tidak boleh dibajak
+// oleh entri nama entitas portofolio (mis. "Indonesia" pada kartu bahasa).
+const GENERAL_KNOWLEDGE_PATTERN = /\b(presiden|wakil presiden|ibukota|ibu kota|kenapa|mengapa|sejarah|dimana|di mana|kapan|warna|langit|planet|gravitasi|fotosintesis|hukum|teori|rumus|dunia|piala dunia|kurs|saham|cuaca|olahraga|film|resep)\b/i;
+
+// Konteks yang menandakan query memang tentang portofolio/Syaiful/SaipulAI.
+const PORTFOLIO_CONTEXT_PATTERN = /\b(syaiful|saipul|mukmin|portofolio|portfolio|profil|profile|kamu|anda|bot|saipulai|website|web ini|halaman|kontak|contact|hobi|skill|keahlian|sertifikat|bahasa pemrograman|tech stack|proyek|project|aplikasi)\b/i;
+
+/**
+ * True bila query adalah pertanyaan pengetahuan umum murni (bukan tentang
+ * portofolio/Syaiful/SaipulAI). Dipakai untuk mencegah pencarian entitas KB
+ * membajak jawaban, contoh: "Siapa presiden pertama Indonesia?" tidak boleh
+ * dijawab dengan kartu "Bahasa Indonesia".
+ */
+export const isGeneralKnowledgeQuestion = (text = '') => {
+  const query = String(text || '').toLowerCase();
+  if (!query) return false;
+  return GENERAL_KNOWLEDGE_PATTERN.test(query) && !PORTFOLIO_CONTEXT_PATTERN.test(query);
+};
+
 export default {
   STOP_WORDS,
   SYNONYM_MAP,
   cleanText,
   tokenize,
-  extractKeywords
+  extractKeywords,
+  isGeneralKnowledgeQuestion
 };
 
