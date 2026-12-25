@@ -129,6 +129,35 @@ export const INTERNAL_TOOLS = [
     image: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=900&q=80"
   },
   {
+    id: "undangan-nikah-digital",
+    title: "Undangan Pernikahan Digital",
+    subtitle: "Interactive Wedding Invitation Template",
+    description: "Template undangan pernikahan digital ringan dan interaktif dengan layar amplop pembuka, personalisasi nama tamu lewat URL (?to=), hitung mundur, simpan kalender (.ics), RSVP & buku ucapan lokal, amplop digital, serta panel kustomisasi data.",
+    category: "media",
+    categoryLabel: "Media & Hiburan",
+    path: "/undangan",
+    isInternal: true,
+    icon: "Heart",
+    emoji: "💌",
+    themeGradient: "from-emerald-800 via-emerald-700 to-amber-700",
+    glowColor: "rgba(184, 137, 43, 0.35)",
+    badge: "Baru",
+    badgeColor: "bg-emerald-500/20 text-emerald-300 border-emerald-500/30",
+    status: "Aktif",
+    rating: 4.9,
+    releaseYear: "2026",
+    techStack: ["React", "Tailwind CSS", "Web Audio API", "LocalStorage"],
+    keyFeatures: [
+      "Layar pembuka personal (?to=Nama+Tamu) & generator link tamu",
+      "Hitung mundur langsung & unduh pengingat kalender (.ics)",
+      "Profil mempelai, jadwal acara, peta lokasi, dan linimasa cerita",
+      "RSVP, buku ucapan dengan filter, dan reaksi cepat tamu",
+      "Amplop digital & panel kustomisasi template tanpa edit kode"
+    ],
+    highlights: "Super ringan tanpa file MP3, gambar berat, maupun library animasi ekstra",
+    image: "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=900&q=80"
+  },
+  {
     id: "pesan-buat-kamu",
     title: "Pesan Spesial & Mini Game",
     subtitle: "Interactive Love Letter & Memory Game",

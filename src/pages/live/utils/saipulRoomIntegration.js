@@ -317,7 +317,10 @@ export const summarizeMessages = (messages = [], { keywordLimit = 60, scoredLimi
     .map(([name, count]) => `${name} (${count} pesan)`);
 
   // Ekstraksi topik & kata kunci nyata menggunakan NLP Core
-  const sampleContents = messages.slice(-keywordLimit).map(m => m.content).filter(Boolean);
+  const sampleContents = messages
+    .slice(-keywordLimit)
+    .map(m => (typeof m?.content === 'string' ? m.content : ''))
+    .filter(Boolean);
   const codeMentions = sampleContents.filter(c => c.includes('```') || /\b(code|bug|error|api|react)\b/i.test(c)).length;
   const questionMentions = sampleContents.filter(c => c.includes('?') || /\b(bagaimana|kenapa|apa|gimana)\b/i.test(c)).length;
 
@@ -335,7 +338,7 @@ export const summarizeMessages = (messages = [], { keywordLimit = 60, scoredLimi
   // Extractive Summarization: pilih 2 pesan paling representatif berdasarkan bobot kata kunci
   const scoredMessages = messages
     .slice(-scoredLimit)
-    .filter(m => m.content && m.content.trim().length > 12)
+    .filter(m => typeof m?.content === 'string' && m.content.trim().length > 12)
     .map(m => {
       const kws = extractKeywords(m.content);
       const score = kws.reduce((sum, kw) => sum + (keywordFreq[kw] || 0), 0);

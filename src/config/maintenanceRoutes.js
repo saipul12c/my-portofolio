@@ -9,6 +9,86 @@ export const MAINTENANCE_ADMIN_LOGIN_PATH = '/internal/ctrl-m9x/login';
 export const MAINTENANCE_ADMIN_DASHBOARD_PATH = '/internal/ctrl-m9x/dashboard';
 export const SYSTEM_STATUS_PATH = '/status';
 
+export const DEFAULT_COMING_SOON_REDIRECTS = [
+  {
+    id: 'cs-discord',
+    path: '/discord',
+    target: '/coming-soon/discond',
+    label: 'Discord Community',
+    enabled: true,
+    allowRoleBypass: true,
+    allowTokenBypass: true,
+  },
+  {
+    id: 'cs-discord-profile',
+    path: '/discord/profile',
+    target: '/coming-soon/discond',
+    label: 'Discord Profile',
+    enabled: true,
+    allowRoleBypass: true,
+    allowTokenBypass: true,
+  },
+  {
+    id: 'cs-komunitas',
+    path: '/komunitas',
+    target: '/coming-soon/komunitas-id',
+    label: 'Komunitas',
+    enabled: true,
+    allowRoleBypass: true,
+    allowTokenBypass: true,
+  },
+  {
+    id: 'cs-streming',
+    path: '/streming',
+    target: '/coming-soon',
+    label: 'Streaming Video',
+    enabled: true,
+    allowRoleBypass: true,
+    allowTokenBypass: true,
+  },
+  {
+    id: 'cs-login',
+    path: '/login',
+    target: '/coming-soon',
+    label: 'Login',
+    enabled: true,
+    allowRoleBypass: true,
+    allowTokenBypass: true,
+  },
+  {
+    id: 'cs-register',
+    path: '/register',
+    target: '/coming-soon',
+    label: 'Register',
+    enabled: true,
+    allowRoleBypass: true,
+    allowTokenBypass: true,
+  },
+];
+
+export function resolveComingSoonRedirect(pathname = '/', config = null) {
+  const normalized = normalizeRoutePath(pathname);
+  if (isStaticBypassPath(normalized)) return null;
+
+  const rules = Array.isArray(config?.comingSoonRedirects)
+    ? config.comingSoonRedirects
+    : DEFAULT_COMING_SOON_REDIRECTS;
+
+  for (const rule of rules) {
+    if (!rule || rule.enabled === false) continue;
+    const rulePath = normalizeRoutePath(rule.path);
+    if (!rulePath || rulePath === '/') continue;
+    if (normalized === rulePath) {
+      return {
+        ...rule,
+        path: rulePath,
+        target: typeof rule.target === 'string' && rule.target.trim() ? rule.target.trim() : '/coming-soon',
+      };
+    }
+  }
+  return null;
+}
+
 export const MAINTENANCE_BYPASS_PREFIXES = [
   '/internal/ctrl-m9x',
   '/blog-admin',

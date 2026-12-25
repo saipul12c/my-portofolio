@@ -5,42 +5,120 @@
       "title": "Web Development",
       "description": "Menciptakan aplikasi web interaktif dan responsif menggunakan teknologi modern seperti React, Tailwind CSS, dan JavaScript",
       "emoji": "🌐",
-      "skills": ["React", "JavaScript", "CSS", "UI Design"]
+      "skills": [
+        "React",
+        "JavaScript",
+        "CSS",
+        "UI Design"
+      ]
     },
     {
       "id": 2,
       "title": "UI/UX Design",
       "description": "Merancang antarmuka pengguna yang intuitif dan pengalaman pengguna yang menyenangkan melalui prototyping dan iterasi desain",
       "emoji": "🎨",
-      "skills": ["Figma", "Prototyping", "User Research", "Design Systems"]
+      "skills": [
+        "Figma",
+        "Prototyping",
+        "User Research",
+        "Design Systems"
+      ]
     },
     {
       "id": 3,
       "title": "Fotografi Digital",
       "description": "Mengabadikan momen berharga dan menciptakan visual yang menarik melalui fotografi digital profesional",
       "emoji": "📸",
-      "skills": ["Composition", "Lighting", "Post-processing", "Visual Storytelling"]
+      "skills": [
+        "Composition",
+        "Lighting",
+        "Post-processing",
+        "Visual Storytelling"
+      ]
     },
     {
       "id": 4,
       "title": "Media Pembelajaran Interaktif",
       "description": "Mengembangkan platform dan konten pembelajaran yang inovatif dan engaging untuk generasi digital",
       "emoji": "📚",
-      "skills": ["Educational Design", "Interactive Content", "Accessibility", "Engagement"]
+      "skills": [
+        "Educational Design",
+        "Interactive Content",
+        "Accessibility",
+        "Engagement"
+      ]
     },
     {
       "id": 5,
       "title": "Teknologi AI & Machine Learning",
       "description": "Mempelajari dan mengimplementasikan teknologi AI serta machine learning untuk solusi inovatif",
       "emoji": "🤖",
-      "skills": ["Machine Learning", "Neural Networks", "Data Analysis", "AI Ethics"]
+      "skills": [
+        "Machine Learning",
+        "Neural Networks",
+        "Data Analysis",
+        "AI Ethics"
+      ]
     },
     {
       "id": 6,
       "title": "Edukasi & Mentoring",
       "description": "Membimbing dan menginspirasi generasi muda untuk mengembangkan kemampuan teknologi dan kreativitas mereka",
       "emoji": "👨‍🏫",
-      "skills": ["Teaching", "Mentorship", "Curriculum Design", "Student Engagement"]
+      "skills": [
+        "Teaching",
+        "Mentorship",
+        "Curriculum Design",
+        "Student Engagement"
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Videografi & Storytelling",
+      "description": "Memproduksi dan menyunting video dokumenter maupun konten edukasi dengan alur cerita visual yang kuat dan informatif",
+      "emoji": "🎬",
+      "skills": [
+        "Video Editing",
+        "Storyboarding",
+        "Color Grading",
+        "Audio Mixing"
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Desain Grafis & Tipografi",
+      "description": "Merancang poster, infografis edukatif, dan identitas visual dengan memperhatikan komposisi, kontras warna, dan tipografi modern",
+      "emoji": "🖌️",
+      "skills": [
+        "Typography",
+        "Infographics",
+        "Visual Hierarchy",
+        "Branding"
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Menulis Blog Edukasi",
+      "description": "Membagikan refleksi pendidikan, panduan pengembangan web, dan wawasan teknologi digital melalui artikel terstruktur",
+      "emoji": "✍️",
+      "skills": [
+        "Technical Writing",
+        "Research",
+        "Digital Literacy",
+        "Content Strategy"
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Eksplorasi Open-Source & Arsitektur Sistem",
+      "description": "Mempelajari praktik terbaik pengembangan perangkat lunak modern, performa browser, serta membangun tools interaktif untuk komunitas",
+      "emoji": "🛠️",
+      "skills": [
+        "Open Source",
+        "Git",
+        "Performance Optimization",
+        "System Architecture"
+      ]
     }
   ]
 }

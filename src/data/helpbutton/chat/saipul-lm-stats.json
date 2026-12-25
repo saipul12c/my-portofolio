@@ -1,0 +1,71 @@
+{
+  "trainedAt": "2026-12-25T10:00:25.516Z",
+  "elapsedSeconds": 148.46,
+  "model": "SaipulLM-Hybrid-BPE-v1",
+  "architecture": "BPE Tokenizer + Neural Context LM (tanh + softmax + backprop) + Interpolated 4-gram / Reference Cache LM",
+  "vocabSize": 1600,
+  "mergeRules": 1502,
+  "parameterCount": 122608,
+  "contextWindow": 5,
+  "embedDim": 24,
+  "hiddenDim": 48,
+  "epochs": 6,
+  "samplesTrained": 54000,
+  "corpusDocuments": 1134,
+  "corpusTokens": 55650,
+  "ngramContexts": 103666,
+  "finalTrainLoss": 5.4411,
+  "finalTrainPerplexity": 230.7,
+  "finalValLoss": 5.8681,
+  "finalValPerplexity": 353.58,
+  "lossHistory": [
+    {
+      "epoch": 1,
+      "loss": 6.4244,
+      "perplexity": 616.71,
+      "valLoss": 7.1854,
+      "valPerplexity": 1319.98,
+      "lr": 0.03
+    },
+    {
+      "epoch": 2,
+      "loss": 7.4124,
+      "perplexity": 1656.44,
+      "valLoss": 7.8256,
+      "valPerplexity": 2503.78,
+      "lr": 0.0276
+    },
+    {
+      "epoch": 3,
+      "loss": 6.9993,
+      "perplexity": 1095.81,
+      "valLoss": 7.2092,
+      "valPerplexity": 1351.87,
+      "lr": 0.0212
+    },
+    {
+      "epoch": 4,
+      "loss": 6.3693,
+      "perplexity": 583.65,
+      "valLoss": 6.5035,
+      "valPerplexity": 667.44,
+      "lr": 0.0133
+    },
+    {
+      "epoch": 5,
+      "loss": 5.7527,
+      "perplexity": 315.02,
+      "valLoss": 6.0401,
+      "valPerplexity": 419.92,
+      "lr": 0.0069
+    },
+    {
+      "epoch": 6,
+      "loss": 5.4411,
+      "perplexity": 230.7,
+      "valLoss": 5.8681,
+      "valPerplexity": 353.58,
+      "lr": 0.0045
+    }
+  ]
+}

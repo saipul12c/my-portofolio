@@ -5,9 +5,12 @@ import confetti from 'canvas-confetti';
 import getIconComponent from '../../config/iconMapper';
 import { containerVariants, itemVariants } from '../../utils/animations';
 import { playClick, playSuccess } from '../../utils/soundEffects';
+import { useSocialMedia } from '../../../../context/useSocialMedia';
 
 const CommunityPage = ({ currentConfig }) => {
   const [rsvpEvents, setRsvpEvents] = useState({});
+  const { getLinkByPlatform } = useSocialMedia();
+  const discordUrl = getLinkByPlatform('discord')?.url || 'https://discord.gg';
   const isCyan = currentConfig.themeColor === 'cyan';
   const communityData = currentConfig.pages?.community;
 
@@ -70,7 +73,7 @@ const CommunityPage = ({ currentConfig }) => {
           </div>
 
           <a
-            href="https://discord.gg"
+            href={discordUrl}
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => playClick()}

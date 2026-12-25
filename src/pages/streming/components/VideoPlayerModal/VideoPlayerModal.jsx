@@ -1,40 +1,49 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { 
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import {
   X, Play, Pause, SkipBack, SkipForward, Volume2, VolumeX,
-  Settings, Maximize, Minimize, CheckCircle, ThumbsUp, Share2, 
-  Download, MoreVertical, Sliders, Captions, Repeat, 
-  Clock, Bookmark, UserPlus, Flag, Heart, ChevronRight,
-  Send, ThumbsDown, ExternalLink, RotateCcw
+  Maximize, Minimize, CheckCircle2, ThumbsUp, ThumbsDown,
+  Share2, Download, Bookmark, BookmarkCheck, Settings, Film
 } from 'lucide-react';
 import CommentSection from '../CommentSection/CommentSection';
-import api from '../../lib/api';
-import { likedVideos } from '../../utils/storage';
 import useVideoPlayer from '../../hooks/useVideoPlayer';
+import { PLAYBACK_SPEEDS } from '../../utils/constants';
 import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 
-const VideoPlayerModal = ({ video, isOpen, onClose, onLike }) => {
+const VideoPlayerModal = ({
+  video,
+  isOpen,
+  onClose,
+  allVideos = [],
+  settings = {},
+  isLiked = false,
+  isDisliked = false,
+  isSaved = false,
+  isSubscribed = false,
+  onSelectVideo,
+  onToggleLike,
+  onToggleDislike,
+  onToggleWatchLater,
+  onToggleSubscribe,
+  onShare
+}) => {
   const videoRef = useRef(null);
-  const containerRef = useRef(null);
+  const playerWrapRef = useRef(null);
   const isStreamingReadOnly = useReadOnlyControl('streamingDisabled');
-  const [showSettings, setShowSettings] = useState(false);
-  const [liked, setLiked] = useState(false);
-  const [disliked, setDisliked] = useState(false);
-  const [likesCount, setLikesCount] = useState(video.likes || 0);
-  const [subscribed, setSubscribed] = useState(false);
-  const [saved, setSaved] = useState(false);
+
   const [showDescription, setShowDescription] = useState(false);
-  const [activeTab, setActiveTab] = useState('comments');
-  const [playbackSpeed, setPlaybackSpeed] = useState(1);
-  const [selectedQuality, setSelectedQuality] = useState('1080p');
-  
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+  const [commentCount, setCommentCount] = useState(Number(video?.comments || 0));
+
   const {
     isPlaying,
     currentTime,
     duration,
     volume,
     isMuted,
+    playbackSpeed,
+    isFullscreen,
     showControls,
-    
+    hasError,
     togglePlay,
     seek,
     skip,
@@ -43,15 +52,43 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onLike }) => {
     changeSpeed,
     toggleFullscreen,
     formatTime,
-    setShowControls
-  } = useVideoPlayer(videoRef);
+    revealControls
+  } = useVideoPlayer(videoRef, settings.volume ?? 80, settings.playbackSpeed ?? 1);
 
-  // Handle keyboard shortcuts
+  // Reset modal UI state when switching to another video
   useEffect(() => {
-    const handleKeyPress = (e) => {
-      if (!isOpen) return;
-      
-      switch (e.key) {
+    setShowDescription(false);
+    setShowSpeedMenu(false);
+    setCommentCount(Number(video?.comments || 0));
+    if (videoRef.current) {
+      videoRef.current.currentTime = 0;
+      if (settings.autoplay !== false && video?.videoUrl) {
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  }, [video?.id, video?.videoUrl, video?.comments, settings.autoplay]);
+
+  // Keyboard shortcuts (ignored while typing inside form controls)
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (showSpeedMenu) {
+          setShowSpeedMenu(false);
+        } else {
+          onClose();
+        }
+        return;
+      }
+
+      if (settings.keyboardShortcuts === false) return;
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable) {
+        return;
+      }
+
+      switch (e.key.toLowerCase()) {
         case ' ':
         case 'k':
           e.preventDefault();
@@ -71,437 +108,472 @@ const VideoPlayerModal = ({ video, isOpen, onClose, onLike }) => {
           break;
         case 'f':
           e.preventDefault();
-          toggleFullscreen();
+          toggleFullscreen(playerWrapRef.current);
           break;
-        case 'c':
-          e.preventDefault();
-          // Toggle captions
-          break;
-        case 'Escape':
-          e.preventDefault();
-          onClose();
-          break;
-        case 'ArrowLeft':
+        case 'arrowleft':
           e.preventDefault();
           skip(-5);
           break;
-        case 'ArrowRight':
+        case 'arrowright':
           e.preventDefault();
           skip(5);
           break;
-        case 'ArrowUp':
+        case 'arrowup':
           e.preventDefault();
           updateVolume(Math.min(100, volume + 10));
           break;
-        case 'ArrowDown':
+        case 'arrowdown':
           e.preventDefault();
           updateVolume(Math.max(0, volume - 10));
+          break;
+        default:
           break;
       }
     };
 
-    window.addEventListener('keydown', handleKeyPress);
-    return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [isOpen, togglePlay, skip, toggleMute, toggleFullscreen, updateVolume, volume, onClose]);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    isOpen,
+    onClose,
+    showSpeedMenu,
+    settings.keyboardShortcuts,
+    togglePlay,
+    skip,
+    toggleMute,
+    toggleFullscreen,
+    updateVolume,
+    volume
+  ]);
 
-  if (!isOpen) return null;
+  const relatedVideos = useMemo(() => {
+    if (!video) return [];
+    const currentCats = Array.isArray(video.category) ? video.category : (video.category ? [video.category] : []);
+    const others = allVideos.filter((v) => String(v.id) !== String(video.id));
+    if (currentCats.length === 0) return others.slice(0, 12);
+    const matching = others.filter((v) => {
+      const cats = Array.isArray(v.category) ? v.category : (v.category ? [v.category] : []);
+      return cats.some((c) => currentCats.includes(c));
+    });
+    const rest = others.filter((v) => !matching.includes(v));
+    return [...matching, ...rest].slice(0, 12);
+  }, [allVideos, video]);
 
-  const handleLike = () => {
-    if (isStreamingReadOnly) return;
-    const next = !liked;
-    setLiked(next);
-    if (disliked && next) setDisliked(false);
-    try {
-      // persist via helper storage
-      likedVideos.toggle({ id: video.id, title: video.title });
-      const nowLiked = likedVideos.isLiked(video.id);
-      setLikesCount(prev => nowLiked ? (Number(prev || 0) + 1) : Math.max(0, Number(prev || 0) - 1));
-      // Optional: persist to backend (non-fatal)
-      api.videos.like(video.id, nowLiked).catch(() => {});
-      // Notify parent (so parent can sync its `videos` list)
-      if (typeof onLike === 'function') onLike('like', video, nowLiked);
-    } catch (err) {
-      console.error('Like error', err);
-    }
-  };
-
-  const handleDislike = () => {
-    setDisliked(!disliked);
-    if (liked) setLiked(false);
-  };
-
-  const handleSave = () => {
-    setSaved(!saved);
-    // Save to watch later or playlist
-  };
-
-  const handleSubscribe = () => {
-    setSubscribed(!subscribed);
-  };
+  if (!isOpen || !video) return null;
 
   const handleDownload = () => {
-    // Implement download functionality
+    if (!video.videoUrl) return;
     const link = document.createElement('a');
     link.href = video.videoUrl;
-    link.download = `${video.title}.mp4`;
+    link.download = `${video.title || 'video'}.mp4`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
+  const handleLikeClick = () => {
+    if (isStreamingReadOnly) return;
+    onToggleLike(video);
+  };
+
+  const handleDislikeClick = () => {
+    if (isStreamingReadOnly) return;
+    if (typeof onToggleDislike === 'function') {
+      onToggleDislike(video);
+    }
+  };
+
+  const channelInitial = String(video.channel || 'C').charAt(0).toUpperCase();
+  const likesDisplay = Number(video.likes || 0);
+
   return (
-    <div className="fixed inset-0 bg-black/95 z-50 flex flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-gray-800">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950 text-white flex flex-col overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Pemutar video: ${video.title || 'Video'}`}
+    >
+      {/* Top bar */}
+      <div className="h-14 px-4 lg:px-6 border-b border-slate-800 flex items-center justify-between gap-4 shrink-0 bg-slate-950">
         <button
+          type="button"
           onClick={onClose}
-          className="flex items-center gap-3 text-gray-400 hover:text-white transition-colors"
+          className="inline-flex items-center gap-2 text-sm text-slate-300 hover:text-white transition-colors"
         >
-          <X size={24} />
-          <span className="hidden sm:inline">Back to browsing</span>
+          <X size={20} aria-hidden="true" />
+          <span>Kembali</span>
         </button>
-        
-        <div className="flex items-center gap-4">
-          <button className="px-3 py-2 bg-gray-800 hover:bg-gray-700 rounded-full transition-colors flex items-center gap-2">
-            <ExternalLink size={18} />
-            <span className="hidden sm:inline">Open in app</span>
-          </button>
-          <button className="w-10 h-10 bg-gray-800 rounded-full flex items-center justify-center hover:bg-gray-700">
-            <MoreVertical size={20} />
-          </button>
-        </div>
+        <p className="text-sm font-medium text-slate-300 truncate max-w-[60vw]">
+          {video.title}
+        </p>
+        <div className="w-16 hidden sm:block" aria-hidden="true" />
       </div>
 
-      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-        {/* Video Player */}
-        <div className="flex-1 flex flex-col">
-          <div 
-            ref={containerRef}
-            className="relative flex-1 bg-black"
-            onMouseMove={() => setShowControls(true)}
-            onMouseLeave={() => {
-              if (isPlaying) {
-                setTimeout(() => setShowControls(false), 2000);
-              }
-            }}
-          >
-            <video
-              ref={videoRef}
-              src={video.videoUrl}
-              className="w-full h-full object-contain"
-              onClick={togglePlay}
-            />
-
-            {/* Video Controls Overlay */}
-            <div className={`absolute inset-0 bg-gradient-to-t from-black/90 via-transparent to-transparent transition-opacity duration-300 ${
-              showControls ? 'opacity-100' : 'opacity-0'
-            }`}>
-              {/* Top Controls */}
-              <div className="absolute top-4 left-4 right-4 flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                  <button 
-                    onClick={onClose}
-                    className="w-10 h-10 bg-black/60 rounded-full flex items-center justify-center hover:bg-black/80"
-                  >
-                    <X size={20} />
-                  </button>
-                  <div className="text-white">
-                    <h3 className="font-semibold line-clamp-1">{video.title}</h3>
-                    <p className="text-sm text-gray-300">{video.channel}</p>
-                  </div>
-                </div>
-                
-                <div className="flex items-center gap-2">
-                  <button className="w-10 h-10 bg-black/60 rounded-full flex items-center justify-center hover:bg-black/80">
-                    <Settings size={20} />
-                  </button>
-                  <button 
-                    onClick={toggleFullscreen}
-                    className="w-10 h-10 bg-black/60 rounded-full flex items-center justify-center hover:bg-black/80"
-                  >
-                    <Maximize size={20} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Center Play Button */}
-              <div className="absolute inset-0 flex items-center justify-center">
-                <button 
+      {/* Main scrollable watch layout */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="max-w-[1440px] mx-auto px-4 lg:px-6 py-5 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-6">
+          {/* Left: Player + Metadata + Comments */}
+          <div className="min-w-0 space-y-5">
+            {/* Player stage */}
+            <div
+              ref={playerWrapRef}
+              onMouseMove={revealControls}
+              className="relative w-full aspect-video bg-black rounded-xl overflow-hidden border border-slate-800"
+            >
+              {video.videoUrl && !hasError ? (
+                <video
+                  ref={videoRef}
+                  src={video.videoUrl}
+                  poster={video.thumbnail || undefined}
+                  playsInline
                   onClick={togglePlay}
-                  className="w-20 h-20 bg-black/50 rounded-full flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
+                  className="w-full h-full object-contain cursor-pointer"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-slate-400 p-6 text-center">
+                  <Film size={36} aria-hidden="true" />
+                  <p className="text-sm font-medium text-white">Video tidak dapat diputar</p>
+                  <p className="text-xs text-slate-400">
+                    {video.videoUrl ? 'Sumber video gagal dimuat atau format tidak didukung.' : 'Tautan sumber video belum tersedia.'}
+                  </p>
+                </div>
+              )}
+
+              {/* Custom controls overlay */}
+              {video.videoUrl && !hasError && (
+                <div
+                  className={`absolute inset-x-0 bottom-0 p-3 sm:p-4 bg-gradient-to-t from-black/90 via-black/50 to-transparent transition-opacity duration-200 ${
+                    showControls || !isPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
+                  }`}
                 >
-                  {isPlaying ? (
-                    <Pause size={40} fill="white" />
-                  ) : (
-                    <Play size={40} fill="white" />
-                  )}
-                </button>
-              </div>
-
-              {/* Bottom Controls */}
-              <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/90 to-transparent">
-                {/* Progress Bar */}
-                <div className="mb-4">
-                  <input
-                    type="range"
-                    min="0"
-                    max={duration || 100}
-                    value={currentTime}
-                    onChange={(e) => seek(parseFloat(e.target.value))}
-                    className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-red-600"
-                  />
-                  <div className="flex justify-between text-sm text-gray-300 mt-1">
-                    <span>{formatTime(currentTime)}</span>
-                    <span>{formatTime(duration)}</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <button 
-                      onClick={togglePlay}
-                      className="w-10 h-10 hover:bg-white/10 rounded-full flex items-center justify-center"
-                    >
-                      {isPlaying ? <Pause size={24} /> : <Play size={24} fill="white" />}
-                    </button>
-                    
-                    <button 
-                      onClick={() => skip(-10)}
-                      className="flex items-center gap-1 text-gray-300 hover:text-white"
-                    >
-                      <SkipBack size={20} />
-                      <span className="text-sm">10s</span>
-                    </button>
-                    
-                    <button 
-                      onClick={() => skip(10)}
-                      className="flex items-center gap-1 text-gray-300 hover:text-white"
-                    >
-                      <span className="text-sm">10s</span>
-                      <SkipForward size={20} />
-                    </button>
-
-                    <div className="flex items-center gap-2">
-                      <button 
-                        onClick={toggleMute}
-                        className="w-8 h-8 hover:bg-white/10 rounded-full flex items-center justify-center"
-                      >
-                        {isMuted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-                      </button>
-                      <input
-                        type="range"
-                        min="0"
-                        max="100"
-                        value={isMuted ? 0 : volume}
-                        onChange={(e) => updateVolume(parseInt(e.target.value))}
-                        className="w-24 accent-white"
-                      />
-                    </div>
-
-                    <div className="text-sm">
-                      {playbackSpeed}x
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-4">
-                    <button 
-                      onClick={() => setShowSettings(!showSettings)}
-                      className="w-10 h-10 hover:bg-white/10 rounded-full flex items-center justify-center"
-                    >
-                      <Settings size={20} />
-                    </button>
-                    <button 
-                      onClick={toggleFullscreen}
-                      className="w-10 h-10 hover:bg-white/10 rounded-full flex items-center justify-center"
-                    >
-                      <Maximize size={20} />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Settings Menu */}
-            {showSettings && (
-              <div className="absolute bottom-20 right-4 bg-gray-900 rounded-lg p-4 w-64 shadow-2xl z-50">
-                <div className="mb-4">
-                  <h4 className="font-semibold mb-2">Playback speed</h4>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[0.5, 0.75, 1, 1.25, 1.5, 2].map(speed => (
-                      <button
-                        key={speed}
-                        onClick={() => {
-                          changeSpeed(speed);
-                          setPlaybackSpeed(speed);
-                        }}
-                        className={`py-2 rounded ${playbackSpeed === speed ? 'bg-red-600' : 'bg-gray-800 hover:bg-gray-700'}`}
-                      >
-                        {speed}x
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                
-                <div>
-                  <h4 className="font-semibold mb-2">Quality</h4>
-                  <div className="space-y-1">
-                    {video.quality?.map(quality => (
-                      <button
-                        key={quality}
-                        onClick={() => setSelectedQuality(quality)}
-                        className={`w-full text-left px-3 py-2 rounded ${selectedQuality === quality ? 'bg-red-600' : 'hover:bg-gray-800'}`}
-                      >
-                        {quality}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Video Info Panel */}
-          <div className="p-6 overflow-y-auto flex-1">
-            <div className="max-w-4xl">
-              <h1 className="text-2xl font-bold mb-4">{video.title}</h1>
-              
-              <div className="flex items-center justify-between mb-6">
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center gap-3">
-                    <img 
-                      src={video.channelLogo} 
-                      alt={video.channel}
-                      className="w-10 h-10 rounded-full"
-                      loading="lazy"
+                  {/* Seek bar */}
+                  <div className="mb-2">
+                    <label htmlFor="video-seek" className="sr-only">
+                      Posisi waktu video
+                    </label>
+                    <input
+                      id="video-seek"
+                      type="range"
+                      min="0"
+                      max={duration || 100}
+                      step="0.1"
+                      value={currentTime}
+                      onChange={(e) => seek(parseFloat(e.target.value))}
+                      className="w-full h-1.5 accent-cyan-400 cursor-pointer"
                     />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold">{video.channel}</span>
-                        {video.verified && (
-                          <CheckCircle className="w-4 h-4 text-blue-500" />
-                        )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      <button
+                        type="button"
+                        onClick={togglePlay}
+                        aria-label={isPlaying ? 'Jeda video' : 'Putar video'}
+                        className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/15"
+                      >
+                        {isPlaying ? <Pause size={18} aria-hidden="true" /> : <Play size={18} fill="currentColor" aria-hidden="true" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => skip(-10)}
+                        aria-label="Mundur 10 detik"
+                        className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/15"
+                      >
+                        <SkipBack size={17} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => skip(10)}
+                        aria-label="Maju 10 detik"
+                        className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/15"
+                      >
+                        <SkipForward size={17} aria-hidden="true" />
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={toggleMute}
+                          aria-label={isMuted ? 'Nyalakan suara' : 'Bisukan suara'}
+                          className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/15"
+                        >
+                          {isMuted ? <VolumeX size={17} aria-hidden="true" /> : <Volume2 size={17} aria-hidden="true" />}
+                        </button>
+                        <label htmlFor="video-volume" className="sr-only">Volume</label>
+                        <input
+                          id="video-volume"
+                          type="range"
+                          min="0"
+                          max="100"
+                          value={isMuted ? 0 : volume}
+                          onChange={(e) => updateVolume(parseInt(e.target.value, 10))}
+                          className="w-16 sm:w-24 accent-cyan-400 cursor-pointer"
+                        />
                       </div>
-                      <span className="text-sm text-gray-400">{video.subscribers} subscribers</span>
+
+                      <span className="text-xs text-slate-200 tabular-nums ml-1">
+                        {formatTime(currentTime)} / {formatTime(duration)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowSpeedMenu((prev) => !prev)}
+                        aria-label="Kecepatan putar"
+                        aria-expanded={showSpeedMenu}
+                        className="h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 hover:bg-white/15"
+                      >
+                        <Settings size={15} aria-hidden="true" />
+                        <span>{playbackSpeed}x</span>
+                      </button>
+
+                      {showSpeedMenu && (
+                        <div className="absolute bottom-11 right-10 w-36 rounded-lg bg-slate-900 border border-slate-700 p-1 shadow-xl z-20">
+                          {PLAYBACK_SPEEDS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => {
+                                changeSpeed(opt.value);
+                                setShowSpeedMenu(false);
+                              }}
+                              className={`w-full px-3 py-1.5 rounded text-left text-xs ${
+                                playbackSpeed === opt.value
+                                  ? 'bg-cyan-500 text-slate-950 font-semibold'
+                                  : 'text-slate-200 hover:bg-slate-800'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => toggleFullscreen(playerWrapRef.current)}
+                        aria-label={isFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                        className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/15"
+                      >
+                        {isFullscreen ? <Minimize size={17} aria-hidden="true" /> : <Maximize size={17} aria-hidden="true" />}
+                      </button>
                     </div>
                   </div>
-                  <button 
-                    onClick={handleSubscribe}
-                    className={`px-6 py-2 rounded-full font-semibold transition-colors ${
-                      subscribed 
-                        ? 'bg-gray-700 hover:bg-gray-600' 
-                        : 'bg-white text-black hover:bg-gray-200'
-                    }`}
-                  >
-                    {subscribed ? 'Subscribed ✓' : 'Subscribe'}
-                  </button>
                 </div>
-
-                <div className="flex items-center gap-2">
-                  {/* Like/Dislike */}
-                  <div className="flex items-center bg-gray-800 rounded-full overflow-hidden">
-                    <button 
-                      onClick={handleLike}
-                      disabled={isStreamingReadOnly}
-                      title={isStreamingReadOnly ? 'Interaksi streaming dinonaktifkan sementara' : 'Suka'}
-                      className={`px-4 py-2 flex items-center gap-2 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${liked ? 'text-blue-400 bg-blue-400/10' : 'hover:bg-gray-700'}`}
-                    >
-                      <ThumbsUp size={20} />
-                      <span>{Number(likesCount || 0).toLocaleString()}</span>
-                    </button>
-                    <div className="w-px h-6 bg-gray-700"></div>
-                    <button 
-                      onClick={handleDislike}
-                      className={`px-4 py-2 transition-colors ${disliked ? 'text-blue-400 bg-blue-400/10' : 'hover:bg-gray-700'}`}
-                    >
-                      <ThumbsDown size={20} />
-                    </button>
-                  </div>
-
-                  <button 
-                    onClick={handleSave}
-                    className={`px-4 py-2 rounded-full flex items-center gap-2 transition-colors ${saved ? 'bg-blue-600' : 'bg-gray-800 hover:bg-gray-700'}`}
-                  >
-                    <Bookmark size={20} />
-                    <span>Save</span>
-                  </button>
-
-                  <button 
-                    onClick={handleDownload}
-                    className="px-4 py-2 bg-gray-800 rounded-full flex items-center gap-2 hover:bg-gray-700 transition-colors"
-                  >
-                    <Download size={20} />
-                    <span>Download</span>
-                  </button>
-
-                  <button className="w-10 h-10 bg-gray-800 rounded-full flex items-center justify-center hover:bg-gray-700 transition-colors">
-                    <MoreVertical size={20} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Description */}
-              <div className="bg-gray-900 rounded-xl p-4 mb-6">
-                <div className="flex items-center gap-2 mb-3">
-                  <span className="font-semibold">{video.views}</span>
-                  <span className="w-1 h-1 bg-gray-600 rounded-full"></span>
-                  <span>{video.uploadTime}</span>
-                </div>
-                <p className={`text-gray-300 ${!showDescription && 'line-clamp-3'}`}>
-                  {video.description}
-                </p>
-                <button 
-                  onClick={() => setShowDescription(!showDescription)}
-                  className="text-sm font-semibold text-blue-400 hover:text-blue-300 transition-colors mt-2"
-                >
-                  {showDescription ? 'Show less' : 'Show more'}
-                </button>
-                
-                {/* Tags */}
-                {video.tags && (
-                  <div className="flex flex-wrap gap-2 mt-4">
-                    {video.tags.map((tag, index) => (
-                      <span key={index} className="px-3 py-1 bg-gray-800 text-blue-400 text-sm rounded-full hover:bg-gray-700 cursor-pointer">
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Tabs */}
-              <div className="flex items-center gap-6 border-b border-gray-800 mb-6">
-                <button 
-                  onClick={() => setActiveTab('comments')}
-                  className={`pb-3 font-semibold ${activeTab === 'comments' ? 'text-white border-b-2 border-white' : 'text-gray-400'}`}
-                >
-                  {video.comments.toLocaleString()} Comments
-                </button>
-                <button 
-                  onClick={() => setActiveTab('related')}
-                  className={`pb-3 font-semibold ${activeTab === 'related' ? 'text-white border-b-2 border-white' : 'text-gray-400'}`}
-                >
-                  Related Videos
-                </button>
-                <button 
-                  onClick={() => setActiveTab('chapters')}
-                  className={`pb-3 font-semibold ${activeTab === 'chapters' ? 'text-white border-b-2 border-white' : 'text-gray-400'}`}
-                >
-                  Chapters
-                </button>
-              </div>
-
-              {/* Tab Content */}
-              {activeTab === 'comments' && (
-                <CommentSection videoId={video.id} />
               )}
             </div>
-          </div>
-        </div>
 
-        {/* Related Videos Sidebar */}
-        <div className="w-full md:w-96 border-t md:border-t-0 md:border-l border-gray-800 overflow-y-auto p-4 md:p-6">
-          <h3 className="font-semibold text-lg mb-4">Up next</h3>
-          {/* Related videos list would go here */}
+            {/* Video title & action row */}
+            <div className="space-y-4">
+              <h1 className="text-xl sm:text-2xl font-bold leading-snug text-white">
+                {video.title}
+              </h1>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  {video.channelLogo ? (
+                    <img
+                      src={video.channelLogo}
+                      alt={video.channel || 'Channel'}
+                      className="w-10 h-10 rounded-full object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-sm font-semibold shrink-0">
+                      {channelInitial}
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-sm truncate">{video.channel || 'Channel'}</span>
+                      {video.verified && <CheckCircle2 size={14} className="text-cyan-400 shrink-0" aria-label="Terverifikasi" />}
+                    </div>
+                    {video.subscribers && (
+                      <p className="text-xs text-slate-400">{video.subscribers} subscriber</p>
+                    )}
+                  </div>
+                  {video.channel && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleSubscribe(video.channel)}
+                      className={`ml-2 h-9 px-4 rounded-lg text-xs font-semibold transition-colors shrink-0 ${
+                        isSubscribed
+                          ? 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                          : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                      }`}
+                    >
+                      {isSubscribed ? 'Diikuti' : 'Ikuti'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex items-center rounded-lg overflow-hidden border border-slate-700 bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={handleLikeClick}
+                      disabled={isStreamingReadOnly}
+                      aria-pressed={isLiked}
+                      className={`h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                        isLiked ? 'text-cyan-400 bg-cyan-500/15' : 'text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      <ThumbsUp size={15} aria-hidden="true" />
+                      <span className="tabular-nums">{likesDisplay.toLocaleString('id-ID')}</span>
+                    </button>
+                    <span className="w-px h-5 bg-slate-700" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={handleDislikeClick}
+                      disabled={isStreamingReadOnly}
+                      aria-label="Tidak suka"
+                      aria-pressed={isDisliked}
+                      className={`h-9 px-3 inline-flex items-center transition-colors disabled:opacity-40 ${
+                        isDisliked ? 'text-rose-400 bg-rose-500/15' : 'text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      <ThumbsDown size={15} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleWatchLater(video)}
+                    aria-pressed={isSaved}
+                    className={`h-9 px-3.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 transition-colors ${
+                      isSaved
+                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
+                        : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {isSaved ? <BookmarkCheck size={15} aria-hidden="true" /> : <Bookmark size={15} aria-hidden="true" />}
+                    <span>{isSaved ? 'Tersimpan' : 'Simpan'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onShare(video)}
+                    className="h-9 px-3.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Share2 size={15} aria-hidden="true" />
+                    <span>Bagikan</span>
+                  </button>
+
+                  {video.videoUrl && (
+                    <button
+                      type="button"
+                      onClick={handleDownload}
+                      className="h-9 px-3.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <Download size={15} aria-hidden="true" />
+                      <span>Unduh</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Description box */}
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4 space-y-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-slate-300">
+                {video.views && <span>{video.views}</span>}
+                {video.uploadTime && <span>{video.uploadTime}</span>}
+                {video.duration && <span>Durasi {video.duration}</span>}
+              </div>
+              {video.description ? (
+                <>
+                  <p className={`text-sm text-slate-200 whitespace-pre-wrap ${showDescription ? '' : 'line-clamp-3'}`}>
+                    {video.description}
+                  </p>
+                  {video.description.length > 160 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDescription((prev) => !prev)}
+                      className="text-xs font-semibold text-cyan-400 hover:text-cyan-300"
+                    >
+                      {showDescription ? 'Tampilkan lebih sedikit' : 'Selengkapnya'}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-slate-400">Tidak ada deskripsi untuk video ini.</p>
+              )}
+
+              {Array.isArray(video.tags) && video.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {video.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2.5 py-0.5 rounded-md text-xs bg-slate-800 text-slate-300"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Comments section */}
+            <div className="pt-2 border-t border-slate-800">
+              <CommentSection
+                videoId={video.id}
+                onCountChange={(count) => setCommentCount(count)}
+              />
+              <span className="sr-only">{commentCount} komentar</span>
+            </div>
+          </div>
+
+          {/* Right: Up next list */}
+          <aside className="space-y-3" aria-label="Video berikutnya">
+            <h2 className="text-sm font-semibold text-white">Video Berikutnya</h2>
+            {relatedVideos.length === 0 ? (
+              <div className="p-4 rounded-xl border border-slate-800 bg-slate-900/50 text-xs text-slate-400">
+                Belum ada video lain untuk diputar.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {relatedVideos.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectVideo(item)}
+                    className="w-full flex gap-3 p-2 rounded-xl text-left hover:bg-slate-900 border border-transparent hover:border-slate-800 transition-colors"
+                  >
+                    <div className="relative w-36 aspect-video rounded-lg overflow-hidden bg-slate-800 shrink-0">
+                      {item.thumbnail ? (
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title || 'Thumbnail video'}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-500">
+                          <Film size={18} aria-hidden="true" />
+                        </div>
+                      )}
+                      {item.duration && (
+                        <span className="absolute bottom-1 right-1 bg-black/80 text-white text-[10px] px-1.5 py-0.5 rounded tabular-nums">
+                          {item.duration}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-xs font-semibold text-white line-clamp-2 leading-snug">
+                        {item.title}
+                      </h3>
+                      <p className="mt-1 text-[11px] text-slate-400 truncate">
+                        {item.channel || 'Channel'}
+                      </p>
+                      {item.views && (
+                        <p className="text-[11px] text-slate-500 truncate">{item.views}</p>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </aside>
         </div>
       </div>
     </div>

@@ -3,9 +3,14 @@
     "title": "SaipulAI — Dokumentasi & Panduan",
     "version": "8.0.0",
     "config_location": "src/components/helpbutton/chat/config.js",
-    "last_update": "2026-11-15"
+    "last_update": "2026-12-25"
   },
   "change_log_sesi_terakhir": [
+    {
+      "date": "2026-12-25",
+      "version": "8.0.0",
+      "description": "Kurasi & perbaikan data SaipulAI: membersihkan kunci duplikat dan typo di AI-base.json serta faqs.json, memperbaiki jawaban remote AC/agar-agar yang kurang akurat, menyinkronkan statistik dokumen (riwayat 91 versi, 36 file dataset JSON), serta menambahkan puluhan pengetahuan baru lintas topik (Web Dev/React/Vite/Tailwind/Supabase, AI/NLP modern, Pendidikan Digital & Pedagogi, Fotografi/UI-UX, Produktivitas, dan Keamanan Digital)."
+    },
     {
       "date": "2026-11-15",
       "version": "8.0.0",
@@ -34,18 +39,21 @@
   ],
   "statistik_versi_saat_ini": {
     "total_fitur": "58+",
-    "knowledge_base_files": "7 file",
+    "knowledge_base_files": "36 file dataset JSON (2 file chat inti di src/data/helpbutton/chat/)",
     "ukuran_bundle": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
     "waktu_respons": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
-    "total_versi_dokumentasi": "88 versi",
-    "rentang_waktu": "2024-05-15 hingga 2025-01-05",
+    "total_versi_dokumentasi": "91 versi",
+    "rentang_waktu": "2024-05-15 hingga 2026-12-25",
     "rata_rata_release": "5.1 hari per versi",
     "bahasa_didukung": [
       "Indonesia",
       "English"
     ],
     "akurasi_deteksi_bahasa": "belum diukur otomatis; lihat test/BENCHMARK_REPORT.md",
-    "metrik_evaluasi_respon": "6 kategori"
+    "metrik_evaluasi_respon": "6 kategori",
+    "total_entri_ai_base": 796,
+    "total_entri_faq": 229,
+    "total_entri_hobi_chat": 10
   },
   "informasi_sebelumnya": {
     "masalah_diperbaiki": [

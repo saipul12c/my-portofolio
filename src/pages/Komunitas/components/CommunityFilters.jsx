@@ -1,123 +1,246 @@
-import { motion } from "framer-motion";
-import { Search, Filter, Plus } from 'lucide-react';
+import { Search, X, LayoutGrid, List, RotateCcw } from 'lucide-react';
 
 const CommunityFilters = ({
   searchTerm,
   onSearchChange,
+  onClearSearch,
   selectedCategory,
   onCategoryFilter,
   showActiveOnly,
   onActiveOnlyChange,
   sortBy,
-  onSortByChange,
   sortOrder,
-  onSortOrderChange,
+  onSortChange,
   categories,
-  onAddCommunity
+  categoryCounts,
+  viewMode,
+  onViewModeChange,
+  totalResults,
+  totalAll,
+  hasActiveFilters,
+  onResetFilters,
 }) => {
+  const sortValue = `${sortBy}:${sortOrder}`;
+
+  const handleSortSelect = (e) => {
+    const [nextBy, nextOrder] = e.target.value.split(':');
+    onSortChange(nextBy, nextOrder);
+  };
+
   return (
-    <motion.section
-      className="max-w-6xl mx-auto w-full py-8"
-      initial={{ opacity: 0, y: 60 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.8 }}
-      viewport={{ once: true }}
+    <section
+      className="border-b border-[var(--theme-border)] bg-[var(--theme-surface)]"
+      aria-label="Pencarian dan filter komunitas"
     >
-      <div className="bg-white/5 border border-white/20 backdrop-blur-xl rounded-2xl p-6 mb-6">
-        <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
-          <div className="flex-1 w-full">
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-5 w-5" />
-              <input
-                type="text"
-                placeholder="Cari komunitas..."
-                value={searchTerm}
-                onChange={onSearchChange}
-                className="w-full pl-10 pr-4 py-3 bg-white/5 border border-gray-600 rounded-xl focus:ring-2 focus:ring-cyan-500 focus:border-transparent text-white placeholder-gray-400"
-              />
-            </div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-3">
+        {/* Top control row */}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          {/* Search */}
+          <div className="relative flex-1 min-w-0">
+            <Search
+              className="w-4 h-4 text-[var(--theme-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <label htmlFor="komunitas-search" className="sr-only">
+              Cari komunitas berdasarkan nama, deskripsi, atau lokasi
+            </label>
+            <input
+              id="komunitas-search"
+              type="search"
+              placeholder="Cari nama, topik, atau kota..."
+              value={searchTerm}
+              onChange={onSearchChange}
+              className="w-full h-11 pl-10 pr-10 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border-strong)] text-sm text-[var(--theme-text)] placeholder:text-[var(--theme-text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent)] focus:border-transparent transition-colors"
+            />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={onClearSearch}
+                aria-label="Hapus kata kunci pencarian"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-wrap gap-3 items-center">
-            {/* Category Filter */}
-            <div className="flex items-center space-x-2">
-              <Filter className="h-5 w-5 text-gray-400" />
+          {/* Right controls */}
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+            {/* Category select */}
+            <div className="flex-1 sm:flex-none min-w-[140px]">
+              <label htmlFor="komunitas-category-select" className="sr-only">
+                Filter kategori
+              </label>
               <select
+                id="komunitas-category-select"
                 value={selectedCategory}
                 onChange={(e) => onCategoryFilter(e.target.value)}
-                className="bg-white/5 border border-gray-600 rounded-xl px-3 py-2 focus:ring-2 focus:ring-cyan-500 focus:border-transparent text-white"
+                className="w-full h-11 px-3 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border-strong)] text-sm text-[var(--theme-text)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent)] focus:border-transparent transition-colors"
               >
-                <option value="">Semua Kategori</option>
-                {categories.map(category => (
-                  <option key={category} value={category}>{category}</option>
+                <option value="" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Semua Kategori
+                </option>
+                {categories.map((category) => (
+                  <option
+                    key={category}
+                    value={category}
+                    className="bg-[var(--theme-surface)] text-[var(--theme-text)]"
+                  >
+                    {category}
+                  </option>
                 ))}
               </select>
             </div>
 
-            {/* Active Only Toggle */}
-            <label className="flex items-center space-x-2 cursor-pointer">
+            {/* Sort select */}
+            <div className="flex-1 sm:flex-none min-w-[155px]">
+              <label htmlFor="komunitas-sort-select" className="sr-only">
+                Urutkan komunitas
+              </label>
+              <select
+                id="komunitas-sort-select"
+                value={sortValue}
+                onChange={handleSortSelect}
+                className="w-full h-11 px-3 rounded-lg bg-[var(--theme-bg)] border border-[var(--theme-border-strong)] text-sm text-[var(--theme-text)] focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent)] focus:border-transparent transition-colors"
+              >
+                <option value="name:asc" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Nama: A - Z
+                </option>
+                <option value="name:desc" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Nama: Z - A
+                </option>
+                <option value="members:desc" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Anggota Terbanyak
+                </option>
+                <option value="members:asc" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Anggota Tersedikit
+                </option>
+                <option value="created_at:desc" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Terbaru Ditambahkan
+                </option>
+                <option value="created_at:asc" className="bg-[var(--theme-surface)] text-[var(--theme-text)]">
+                  Terlama Ditambahkan
+                </option>
+              </select>
+            </div>
+
+            {/* Active only toggle */}
+            <label
+              htmlFor="komunitas-active-only"
+              className="inline-flex items-center gap-2 h-11 px-3.5 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-bg)] text-sm text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors whitespace-nowrap select-none"
+            >
               <input
+                id="komunitas-active-only"
                 type="checkbox"
                 checked={showActiveOnly}
                 onChange={(e) => onActiveOnlyChange(e.target.checked)}
-                className="rounded border-gray-600 bg-white/5 text-cyan-600 focus:ring-cyan-500"
+                className="w-4 h-4 rounded border-[var(--theme-border-strong)] accent-[var(--theme-accent)]"
               />
-              <span className="text-sm text-gray-300">Aktif Saja</span>
+              <span>Aktif saja</span>
             </label>
 
-            {/* Sort Options */}
-            <select
-              value={sortBy}
-              onChange={(e) => onSortByChange(e.target.value)}
-              className="bg-white/5 border border-gray-600 rounded-xl px-3 py-2 focus:ring-2 focus:ring-cyan-500 focus:border-transparent text-white"
+            {/* View mode toggle */}
+            <div
+              className="inline-flex items-center p-1 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-bg)] h-11 shrink-0"
+              role="group"
+              aria-label="Mode tampilan"
             >
-              <option value="name">Sortir Nama</option>
-              <option value="members">Sortir Anggota</option>
-              <option value="created_at">Sortir Tanggal</option>
-            </select>
-
-            <select
-              value={sortOrder}
-              onChange={(e) => onSortOrderChange(e.target.value)}
-              className="bg-white/5 border border-gray-600 rounded-xl px-3 py-2 focus:ring-2 focus:ring-cyan-500 focus:border-transparent text-white"
-            >
-              <option value="asc">A-Z</option>
-              <option value="desc">Z-A</option>
-            </select>
-
-            {/* Add Button */}
-            <motion.button
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={onAddCommunity}
-              className="bg-gradient-to-r from-cyan-500 to-blue-600 text-white px-6 py-3 rounded-xl hover:opacity-90 transition-all flex items-center space-x-2 shadow-lg hover:shadow-cyan-500/50"
-            >
-              <Plus className="h-5 w-5" />
-              <span>Tambah Komunitas</span>
-            </motion.button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('grid')}
+                aria-label="Tampilan kartu"
+                aria-pressed={viewMode === 'grid'}
+                className={`h-9 w-9 inline-flex items-center justify-center rounded-md transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)]'
+                    : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onViewModeChange('list')}
+                aria-label="Tampilan daftar"
+                aria-pressed={viewMode === 'list'}
+                className={`h-9 w-9 inline-flex items-center justify-center rounded-md transition-colors ${
+                  viewMode === 'list'
+                    ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)]'
+                    : 'text-[var(--theme-text-muted)] hover:text-[var(--theme-text)]'
+                }`}
+              >
+                <List className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Quick Category Filters */}
-        <div className="flex flex-wrap gap-2 mt-4">
-          {categories.slice(0, 6).map(category => (
-            <motion.button
-              key={category}
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              onClick={() => onCategoryFilter(category)}
-              className={`px-3 py-2 rounded-xl text-sm font-medium transition-colors ${
-                selectedCategory === category
-                  ? 'bg-cyan-600 text-white shadow-lg shadow-cyan-500/50'
-                  : 'bg-white/5 text-gray-300 hover:bg-white/10 border border-white/20'
-              }`}
+        {/* Bottom row: quick category tabs + result summary */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          {categories.length > 0 ? (
+            <div
+              className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5 -mx-1 px-1"
+              role="tablist"
+              aria-label="Kategori komunitas"
             >
-              {category}
-            </motion.button>
-          ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selectedCategory === ''}
+                onClick={() => onCategoryFilter('')}
+                className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors shrink-0 border ${
+                  selectedCategory === ''
+                    ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] border-[var(--theme-accent)]/40'
+                    : 'bg-transparent text-[var(--theme-text-muted)] border-transparent hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)]'
+                }`}
+              >
+                Semua
+                <span className="ml-1.5 tabular-nums opacity-75">{totalAll}</span>
+              </button>
+              {categories.map((category) => {
+                const isSelected = selectedCategory === category;
+                const count = categoryCounts?.[category] ?? 0;
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    onClick={() => onCategoryFilter(isSelected ? '' : category)}
+                    className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap transition-colors shrink-0 border ${
+                      isSelected
+                        ? 'bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] border-[var(--theme-accent)]/40'
+                        : 'bg-transparent text-[var(--theme-text-muted)] border-transparent hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)]'
+                    }`}
+                  >
+                    {category}
+                    <span className="ml-1.5 tabular-nums opacity-75">{count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex items-center gap-3 text-xs text-[var(--theme-text-muted)] shrink-0">
+            <span className="tabular-nums">
+              Menampilkan <strong className="font-semibold text-[var(--theme-text)]">{totalResults}</strong> dari {totalAll} komunitas
+            </span>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="inline-flex items-center gap-1 text-[var(--theme-accent-text)] hover:underline font-medium"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                Reset
+              </button>
+            )}
+          </div>
         </div>
       </div>
-    </motion.section>
+    </section>
   );
 };
 

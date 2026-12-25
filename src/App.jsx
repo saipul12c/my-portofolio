@@ -11,6 +11,7 @@ import { ErrorProvider } from "./context/ErrorContext";
 import UpdateNotification from "./components/UpdateNotification";
 import MaintenanceNotification from "./components/MaintenanceNotification";
 import { AdsProvider } from "./context/AdsContext";
+import { SocialMediaProvider } from "./context/SocialMediaContext";
 import AdSlot from "./components/ads/AdSlot";
 
 
@@ -44,6 +45,7 @@ const SystemStatus = lazy(() => import("./pages/status/SystemStatus"));
 const Qodam = lazy(() => import("./pages/website/qodam/Qodam.jsx"));
 const Zodiak = lazy(() => import("./pages/website/zodiak/Zodiak.jsx"));
 const BuatKamu = lazy(() => import("./pages/website/seru/BuatKamu.jsx"));
+const UndanganNikah = lazy(() => import("./pages/website/undangan/UndanganNikah.jsx"));
 const DaftarListApp = lazy(() => import("./pages/daftarlistApp/DaftarListApp.jsx"));
 const AppDetailPage = lazy(() => import("./pages/daftarlistApp/AppDetailPage.jsx"));
 
@@ -193,7 +195,9 @@ const DefaultLayout = ({ children }) => {
     "/internal/ctrl-m9x",
     "/503",
     "/year-end",
-    "/buat-kamu"
+    "/buat-kamu",
+    "/undangan",
+    "/undangan-nikah"
   ];
 
   // If the pathname begins with any of these, hide header/footer (case-insensitive)
@@ -317,6 +321,7 @@ export default function App() {
         <AppAuthProvider>
           <MaintenanceProvider>
             <AdsProvider>
+              <SocialMediaProvider>
               <RecaptchaProvider>
               <CommunityProvider>
                 <div className="flex flex-col min-h-screen bg-[var(--color-gray-900)] text-white selection:bg-cyan-400/30 selection:text-cyan-200">
@@ -355,15 +360,9 @@ export default function App() {
                         </div>
                       }>
                         <Routes>
-                          {/* Redirects: direct certain paths to /coming-soon
-                  Disabled temporarily to re-enable development for these routes.
-                  Previous redirect lines are kept here (commented) so nothing is deleted. */}
-                          <Route path="/discord" element={<Navigate to="/coming-soon/discond" replace />} />
-                          <Route path="/discord/profile" element={<Navigate to="/coming-soon/discond" replace />} />
-                          <Route path="/komunitas" element={<Navigate to="/coming-soon/komunitas-id" replace />} />
-                          <Route path="/streming" element={<Navigate to="/coming-soon" replace />} />
-                          <Route path="/login" element={<Navigate to="/coming-soon" replace />} />
-                          <Route path="/register" element={<Navigate to="/coming-soon" replace />} />
+                          {/* Redirect Coming Soon (/discord, /discord/profile, /komunitas, /streming, /login, /register)
+                              sekarang dikelola dinamis melalui /internal/ctrl-m9x/dashboard (tab Akses & Bypass)
+                              dan dieksekusi di MaintenanceGuard sehingga dapat diaktifkan/nonaktifkan serta dibypass. */}
 
                           {/* 🛠️ Modul Admin Maintenance — tersembunyi & dilindungi Supabase Auth */}
                           <Route path={MAINTENANCE_ADMIN_LOGIN_PATH} element={<MaintenanceAdminLogin />} />
@@ -503,6 +502,8 @@ export default function App() {
                                     <Route path="/qodam" element={<Qodam />} />
                                     <Route path="/zodiak" element={<Zodiak />} />
                                     <Route path="/buat-kamu" element={<BuatKamu />} />
+                                    <Route path="/undangan" element={<UndanganNikah />} />
+                                    <Route path="/undangan-nikah" element={<Navigate to="/undangan" replace />} />
                                     <Route path="/apps" element={<DaftarListApp />} />
                                     <Route path="/apps/detail/:id" element={<AppDetailPage />} />
                                     <Route path="/daftar-aplikasi" element={<DaftarListApp />} />
@@ -596,7 +597,8 @@ export default function App() {
                   </motion.div>
                 </div>
               </CommunityProvider>
-            </RecaptchaProvider>
+              </RecaptchaProvider>
+              </SocialMediaProvider>
             </AdsProvider>
           </MaintenanceProvider>
         </AppAuthProvider>

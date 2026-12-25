@@ -195,7 +195,7 @@
     "question": "Siapakah Muhammad Syaiful Mukmin dalam satu kalimat?",
     "answer": "Ia adalah calon pendidik kreatif yang memadukan teknologi, seni, dan nilai kemanusiaan dalam setiap karya dan pembelajarannya."
   },
-    {
+  {
     "question": "Siapakah sebenarnya Muhammad Syaiful Mukmin?",
     "answer": "Ia adalah sosok calon pendidik yang memiliki passion besar terhadap teknologi, kreativitas, dan dunia pendidikan. Ia percaya bahwa pembelajaran modern harus menyentuh aspek visual, interaktif, dan bermakna."
   },
@@ -395,7 +395,7 @@
     "question": "Apa hal yang paling menggambarkan Muhammad Syaiful Mukmin?",
     "answer": "Inovatif, reflektif, dan memiliki semangat belajar tanpa batas."
   },
-    {
+  {
     "question": "Apa peran utama Muhammad Syaiful Mukmin dalam dunia pendidikan?",
     "answer": "Perannya adalah sebagai calon pendidik kreatif yang berupaya menghadirkan pembelajaran yang relevan dengan kebutuhan generasi digital melalui integrasi teknologi dan pendekatan visual."
   },
@@ -591,7 +591,7 @@
     "question": "Apa pesan yang ingin disampaikan Syaiful kepada calon pendidik lain?",
     "answer": "Jangan berhenti belajar, jangan takut mencoba, dan jangan pernah kehilangan empati dalam mengajar."
   },
-    {
+  {
     "question": "Siapa beliau?",
     "answer": "Muhammad Syaiful Mukmin adalah seorang calon pendidik yang memiliki komitmen kuat dalam mengembangkan pembelajaran modern berbasis teknologi. Ia berfokus pada penerapan media digital dan pendekatan kreatif agar proses belajar menjadi lebih interaktif, bermakna, dan relevan dengan generasi saat ini. Dengan semangat belajar sepanjang hayat, ia terus mengasah kemampuan pedagogik, teknologis, dan estetika visual untuk menghadirkan pengalaman belajar yang inspiratif bagi peserta didik."
   },
@@ -690,10 +690,6 @@
   {
     "question": "Apa nilai utama yang ia pegang dalam pendidikan?",
     "answer": "Nilai utama yang ia pegang adalah integritas, empati, dan kreativitas. Ia percaya bahwa pendidik harus menjadi teladan dalam hal moral, intelektual, dan profesionalisme. Nilai-nilai tersebut menjadi landasan dalam setiap karya dan interaksi yang ia bangun di dunia pendidikan."
-  },
-    {
-    "question": "Siapa Muhammad Syaiful Mukmin?",
-    "answer": "Muhammad Syaiful Mukmin adalah seorang calon pendidik muda yang berkomitmen menghadirkan pembelajaran bermakna melalui integrasi teknologi dan kreativitas. Ia percaya bahwa pendidikan bukan sekadar proses transfer ilmu, tetapi perjalanan membangun karakter, nilai, dan makna kehidupan. Dalam setiap karyanya, ia selalu menekankan pentingnya inovasi, empati, dan relevansi dengan perkembangan zaman."
   },
   {
     "question": "Apa latar belakang pendidikannya?",
@@ -878,5 +874,45 @@
   {
     "question": "Bagaimana ia ingin dikenang?",
     "answer": "Ia ingin dikenang sebagai pendidik yang tulus, inovatif, dan berdampak. Seseorang yang tidak hanya mengajar dengan kata, tetapi juga dengan keteladanan dan karya nyata yang terus hidup dalam ingatan siswanya."
+  },
+  {
+    "question": "Apa itu SaipulAI v8.0.0 dan bagaimana cara kerjanya?",
+    "answer": "SaipulAI v8.0.0 adalah asisten AI lokal yang berjalan langsung di browser tanpa wajib memanggil LLM eksternal. Ia menggabungkan pipeline NLP multi-tahap (tokenisasi, analisis leksikal, klasifikasi intent, semantic embedding, TF-IDF, dan Smart KB Query) dengan basis pengetahuan JSON lokal yang terintegrasi. Selain antarmuka chat, tersedia juga REST API (/api/saipul) dan Web SDK (public/saipul-sdk.js)."
+  },
+  {
+    "question": "Apa saja perubahan utama pada pengaturan SaipulAI v8.0.0?",
+    "answer": "Pada v8.0.0, panel pengaturan diringkas dari 8 tab menjadi 4 tab yang 100% fungsional: Tampilan & Suara (tema, aksen, bahasa, serta Text-to-Speech Web Speech API), Gaya & Karakter AI, Privasi & Data (mode privasi, auto-save, ekspor JSON, hapus riwayat), dan Pintasan Keyboard yang dapat dikustomisasi."
+  },
+  {
+    "question": "Apakah percakapan dengan SaipulAI aman dan menjaga privasi?",
+    "answer": "Ya. Secara default pemrosesan berlangsung secara lokal di browser pengguna dengan dukungan mode privasi (privacyMode) serta pendeteksi data sensitif (piiDetector.js) agar pengguna tidak membagikan informasi rahasia seperti NIK, password, OTP, atau nomor kartu."
+  },
+  {
+    "question": "Teknologi apa saja yang digunakan untuk membangun website portofolio ini?",
+    "answer": "Website ini dibangun menggunakan React 19, Vite 7, Tailwind CSS v4, Framer Motion untuk animasi interaktif, React Router untuk navigasi, mathjs untuk kalkulator ilmiah, serta Supabase (PostgreSQL, Auth, Realtime, Storage) untuk fitur dinamis seperti blog, live discussion, dan manajemen komunitas."
+  },
+  {
+    "question": "Apa itu fitur Live Discussion Room di website ini?",
+    "answer": "Live Discussion Room (/Live-Discussion) adalah ruang obrolan komunitas waktu nyata yang terintegrasi dengan presence online, cache lokal Stale-While-Revalidate, moderasi keamanan, serta dukungan balasan cerdas dari SaipulAI."
+  },
+  {
+    "question": "Apa saja isi halaman Akademik dan laporan KKN Desa Kundan?",
+    "answer": "Halaman akademik memuat rekam jejak studi S1 PGMI FTK UIN Antasari Banjarmasin mulai dari kegiatan KKN selama 32 hari di Desa Kundan Haruyan Dayak (termasuk program HARDAY FEST dan pembinaan 4 sekolah), seminar proposal skripsi, sidang munaqasyah, hingga wisuda sarjana."
+  },
+  {
+    "question": "Bagaimana cara menggunakan Public REST API atau Web SDK SaipulAI?",
+    "answer": "Pengembang dapat mengintegrasikan SaipulAI melalui endpoint independen /api/saipul atau menggunakan file client SDK di public/saipul-sdk.js untuk mengirim pertanyaan dan menerima respons terstruktur tanpa membuka kredensial rahasia backend."
+  },
+  {
+    "question": "Apakah halaman Blog dan Galeri selalu diperbarui?",
+    "answer": "Ya. Bagian Blog menyajikan artikel edukatif seputar teknologi, web development, dan pendidikan digital, sedangkan Galeri menampilkan koleksi foto studio 5R, album pagelaran seni angkatan 22, serta dokumentasi video kreatif."
+  },
+  {
+    "question": "Bagaimana cara menghubungi Muhammad Syaiful Mukmin untuk kolaborasi?",
+    "answer": "Anda dapat menghubungi melalui halaman Kontak di website, email resmi yang tercantum di portofolio, atau platform media sosial @saipul16_ seperti Instagram, LinkedIn, Telegram, dan YouTube untuk diskusi proyek, edukasi, maupun kolaborasi kreatif."
+  },
+  {
+    "question": "Apakah SaipulAI bisa melakukan perhitungan matematika?",
+    "answer": "Ya. SaipulAI dilengkapi kalkulator berbasis mathjs yang mampu menghitung operasi aritmetika, aljabar, trigonometri, statistika dasar, hingga kalkulus simbolik/numerik sesuai pengaturan presisi."
   }
 ]

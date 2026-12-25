@@ -3,6 +3,8 @@
  * Layanan manajemen data profil penulis blog (terintegrasi dengan LocalStorage & Supabase).
  */
 
+import { getCachedSocialLinkByPlatform } from '../../../services/socialMediaCore';
+
 const STORAGE_KEY = 'blog_author_profiles_v1';
 
 /**
@@ -118,13 +120,13 @@ export const DEFAULT_PROFILES = {
     location: "Banjarmasin, Kalimantan Selatan",
     company: "Freelance Software Engineer",
     verified: true,
-    email: "uju355@gmail.com",
+    email: getCachedSocialLinkByPlatform('email')?.username || "uju355@gmail.com",
     socialLinks: {
-      linkedin: "https://linkedin.com/in/syaifulmukmin",
-      github: "https://github.com/syaifulmukmin",
-      instagram: "https://instagram.com/syaifulmukmin",
-      twitter: "https://twitter.com/syaifulmukmin",
-      website: "https://syaiful-mukmin.netlify.app/"
+      linkedin: getCachedSocialLinkByPlatform('linkedin')?.url || "",
+      github: getCachedSocialLinkByPlatform('github')?.url || "",
+      instagram: getCachedSocialLinkByPlatform('instagram')?.url || "",
+      twitter: getCachedSocialLinkByPlatform('twitter')?.url || "",
+      website: getCachedSocialLinkByPlatform('website')?.url || "https://syaiful-mukmin.netlify.app/"
     }
   }
 };

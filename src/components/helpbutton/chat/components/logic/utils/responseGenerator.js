@@ -46,6 +46,8 @@ import { getBilingualTranslation } from './lexicalDatabase.js';
 import { quickNLU, detectSarcasmAndIrony, detectLanguage } from './nluProcessing.js';
 import { generateComprehensiveAnswer as generateEnhancedAnswer } from './enhancedKnowledgeBase.js';
 import { generateSmartFallback } from './clarificationSystem.js';
+import { generateReasonedResponse, detectReasoningMode } from './reasoningSynthesizer.js';
+import { generateFreeAnswer, tokenizeText } from '../../../../../../utils/ai/llm/saipulGenerativeEngine.js';
 
 // ===== GREETING & SIMPLE PATTERN RECOGNITION =====
 import { recognizeGreeting } from './greetingRecognizer.js';
@@ -774,8 +776,101 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
   const statsResult = hasStatsIntent ? calculateStatistics(text, safeKnowledgeBase) : null;
   if (statsResult) return { text: (cautionNote ? `${cautionNote}\n\n` : '') + statsResult, source: { type: 'statistics' }, confidence: 0.95 };
 
+  // === Custom BPE Tokenizer & SaipulLM Generative Mode ===
+  const tokenizeMatch = msg.match(/^(?:tokenisasi|tokenize|pecah token|cek token|hitung token)\s*[:-]?\s*(.+)$/i);
+  if (tokenizeMatch && tokenizeMatch[1].trim().length > 0) {
+    try {
+      const target = tokenizeMatch[1].trim();
+      const info = tokenizeText(target, safeKnowledgeBase || {});
+      if (info) {
+        const preview = info.tokens.map((t) => `\`${t}\``).join(' · ');
+        const idsPreview = info.ids.join(', ');
+        return {
+          text: `🔤 **Hasil Tokenisasi BPE (SaipulLM)**\n\n• **Teks:** "${info.text}"\n• **Tokens (${info.tokenCount}):** ${preview}\n• **Token IDs:** \`[${idsPreview}]\`\n• **Rasio Kompresi:** ${info.compressionRatio} karakter/token · **UNK:** ${info.unknownTokens}`,
+          language: activeLang,
+          source: { type: 'bpe_tokenizer', tokenCount: info.tokenCount },
+          confidence: 0.99,
+          emotion: emotionData.primary,
+          character: characterData.character,
+        };
+      }
+    } catch (e) {
+      console.warn('BPE tokenizer command failed:', e);
+    }
+  }
+
+  const genPromptMatch = msg.match(/^(?:generatif|generate|tulis bebas|saipul-?lm|saipullm)\s*[:-]?\s*(.+)$/i);
+  if ((genPromptMatch && genPromptMatch[1].trim().length >= 3) || settings?.generativeMode === true) {
+    try {
+      const promptText = genPromptMatch ? genPromptMatch[1].trim() : msg;
+      const genRes = generateFreeAnswer(promptText, safeKnowledgeBase || {}, {
+        language: activeLang,
+        temperature: settings?.temperature ?? 0.48,
+        maxNewTokens: settings?.maxNewTokens ?? 68,
+      });
+      if (genRes && genRes.text) {
+        return {
+          text: wrapResponseWithEmotion(genRes.text, emotionData, characterData, settings),
+          language: activeLang,
+          source: {
+            type: 'saipul_lm_generative',
+            model: genRes.modelStats?.model || 'SaipulLM-Hybrid-BPE-v1',
+            tokenCount: genRes.tokenCount,
+            perplexity: genRes.perplexity,
+            sources: genRes.sources,
+          },
+          confidence: 0.82,
+          emotion: emotionData.primary,
+          character: characterData.character,
+        };
+      }
+    } catch (e) {
+      console.warn('SaipulLM generation failed:', e);
+    }
+  }
+
   const knowledgeResponse = getKnowledgeResponse(text, safeKnowledgeBase, { ...settings, targetLanguage: activeLang, language: langSetting });
   if (knowledgeResponse) {
+    // Jika pengguna bertanya hubungan/perbandingan multi-konsep dan hasil tunggal bukan exact match tinggi,
+    // utamakan penalaran multi-referensi yang merangkai kalimat baru dari beberapa sumber KB.
+    const reasoningMode = detectReasoningMode(msg);
+    const singleScore = knowledgeResponse.source?.score ?? knowledgeResponse.confidence ?? 0;
+    const isExactSingleHit = knowledgeResponse.source?.matchType === 'exact' && singleScore >= 0.85;
+    if ((reasoningMode === 'comparison' || reasoningMode === 'connection') && !isExactSingleHit && singleScore < 0.9) {
+      try {
+        const reasoned = generateReasonedResponse(msg, safeKnowledgeBase || {}, {
+          language: activeLang,
+          style: settings?.responseStyle,
+          maxResults: 4,
+        });
+        if (reasoned && Array.isArray(reasoned.sources) && reasoned.sources.length >= 2) {
+          let reasonedText = (cautionNote ? `${cautionNote}\n\n` : '') + reasoned.text;
+          if (settings?.responseStyle) {
+            try { reasonedText = applyStyle(reasonedText, settings.responseStyle); } catch { /* ignore */ }
+          }
+          if (queryDynamics.suggestedBridge && !reasonedText.startsWith('Menyambung') && !reasonedText.startsWith('Beralih')) {
+            reasonedText = `${queryDynamics.suggestedBridge}\n\n${reasonedText}`;
+          }
+          const wrapped = wrapResponseWithEmotion(reasonedText, emotionData, characterData, settings);
+          return {
+            text: wrapped,
+            language: activeLang,
+            source: {
+              type: 'reasoning_synthesis',
+              mode: reasoned.mode,
+              sources: reasoned.sources,
+              sharedConcepts: reasoned.sharedConcepts,
+            },
+            confidence: reasoned.confidence,
+            emotion: emotionData.primary,
+            character: characterData.character,
+          };
+        }
+      } catch (e) {
+        console.warn('Multi-source reasoning synthesis failed:', e);
+      }
+    }
+
     // Record successful KB query
     const sourceType = knowledgeResponse.source?.type || 'unknown';
     kbMonitor.recordQuery(text, sourceType.replace('kb_', ''), true);
@@ -1081,8 +1176,45 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     console.error('Data integration internal error:', e);
   }
 
-  // Try RAG: retrieve docs and synthesize, used as a non-invasive enhancement before fallback
+  // Try Grounded Multi-Source Reasoning & RAG synthesis before fallback
   try {
+    const reasonedAnswer = generateReasonedResponse(msg, safeKnowledgeBase || {}, {
+      language: activeLang,
+      style: settings?.responseStyle,
+      maxResults: 4,
+    });
+    if (reasonedAnswer && reasonedAnswer.text) {
+      const factCheck = checkClaimAgainstKB(reasonedAnswer.text, safeKnowledgeBase || {}, {
+        threshold: 0.25,
+        sourceBoosts: { uploadedData: 1.5, AI: 1.2 }
+      });
+      const calibratedConf = factCheck.verified
+        ? Math.min(0.95, Math.max(reasonedAnswer.confidence, factCheck.confidence))
+        : reasonedAnswer.confidence;
+      let base = (cautionNote ? `${cautionNote}\n\n` : '') + reasonedAnswer.text;
+      if (settings?.responseStyle) {
+        try { base = applyStyle(base, settings.responseStyle); } catch { /* ignore */ }
+      }
+      if (queryDynamics.suggestedBridge && !base.startsWith('Menyambung') && !base.startsWith('Beralih')) {
+        base = `${queryDynamics.suggestedBridge}\n\n${base}`;
+      }
+      const wrapped = wrapResponseWithEmotion(base, emotionData, characterData, settings);
+      return {
+        text: wrapped,
+        language: activeLang,
+        source: {
+          type: 'reasoning_synthesis',
+          mode: reasonedAnswer.mode,
+          sources: reasonedAnswer.sources,
+          sharedConcepts: reasonedAnswer.sharedConcepts,
+          factChecked: factCheck.verified,
+        },
+        confidence: calibratedConf,
+        emotion: emotionData.primary,
+        character: characterData.character,
+      };
+    }
+
     const ragCandidates = retrieveCandidates(msg, safeKnowledgeBase || {});
     if (Array.isArray(ragCandidates) && ragCandidates.length > 0) {
       const ragAnswer = synthesizeAnswers(msg, ragCandidates, { style: settings.responseStyle });

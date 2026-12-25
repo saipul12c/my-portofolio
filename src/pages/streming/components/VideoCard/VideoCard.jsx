@@ -1,261 +1,403 @@
-import React, { useState, useEffect } from 'react';
-import api from '../../lib/api';
-import { likedVideos } from '../../utils/storage';
-import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
-import { 
-  Clock, MoreVertical, Play, CheckCircle, Watch, 
-  Save, Download, Share, Flag, ThumbsUp, UserPlus,
-  Eye
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Clock, MoreVertical, Play, CheckCircle2,
+  BookmarkCheck, Share2, Download, ThumbsUp,
+  UserPlus, UserCheck, Eye, Film, Trash2
 } from 'lucide-react';
+import { useReadOnlyControl } from '../../../../hooks/useReadOnlyControl';
 
-const VideoCard = ({ video, onVideoClick, onMenuAction }) => {
-  const [isHovered, setIsHovered] = useState(false);
+const VideoCard = ({
+  video,
+  layout = 'grid',
+  isLiked = false,
+  isSaved = false,
+  isSubscribed = false,
+  onVideoClick,
+  onToggleLike,
+  onToggleWatchLater,
+  onToggleSubscribe,
+  onShare,
+  onRemoveFromHistory,
+  showRemoveHistory = false
+}) => {
+  const [imgError, setImgError] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
-  const [isLiked, setIsLiked] = useState(false);
+  const menuRef = useRef(null);
   const isStreamingReadOnly = useReadOnlyControl('streamingDisabled');
 
   useEffect(() => {
-    try {
-      setIsLiked(likedVideos.isLiked(video.id));
-    } catch {
-      // ignore
-    }
-  }, [video.id]);
+    setImgError(false);
+  }, [video.thumbnail]);
 
-  const handleLikeClick = (e) => {
-    e.stopPropagation();
-    if (isStreamingReadOnly) return;
-    const next = !isLiked;
-    setIsLiked(next);
-    try {
-      likedVideos.toggle({ id: video.id, title: video.title });
-      // Call backend endpoint to persist like/unlike (non-fatal)
-      api.videos.like(video.id, next).catch(() => {});
-    } catch (err) {
-      console.error('Failed toggling like', err);
-    }
-    if (onMenuAction) onMenuAction('like', video, next);
-  };
+  useEffect(() => {
+    setAvatarError(false);
+  }, [video.channelLogo]);
 
-  const handleMenuClick = (action, e) => {
+  useEffect(() => {
+    if (!showMenu) return;
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setShowMenu(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setShowMenu(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [showMenu]);
+
+  const handleDownload = (e) => {
     e.stopPropagation();
     setShowMenu(false);
-    if (onMenuAction) {
-      onMenuAction(action, video);
-    }
+    if (!video.videoUrl) return;
+    const link = document.createElement('a');
+    link.href = video.videoUrl;
+    link.download = `${video.title || 'video'}.mp4`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
-  return (
-    <div 
-      className="group cursor-pointer transition-all duration-200 hover:-translate-y-1"
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => {
-        setIsHovered(false);
-        setShowMenu(false);
-      }}
+  const renderThumbnail = (className) => (
+    <button
+      type="button"
+      onClick={() => onVideoClick(video)}
+      aria-label={`Putar video: ${video.title || 'Video'}`}
+      className={`relative block overflow-hidden rounded-xl text-left group/thumb ${className}`}
+      style={{ backgroundColor: 'var(--theme-surface-elevated)' }}
     >
-      <div className="relative aspect-video rounded-xl overflow-hidden bg-gradient-to-br from-gray-900 to-black mb-3">
-        <div className="relative w-full h-full">
-          <img 
-            src={video.thumbnail} 
-            alt={video.title}
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-            loading="lazy"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+      {video.thumbnail && !imgError ? (
+        <img
+          src={video.thumbnail}
+          alt={video.title || 'Thumbnail video'}
+          onError={() => setImgError(true)}
+          className="w-full h-full object-cover transition-transform duration-300 group-hover/thumb:scale-[1.03]"
+          loading="lazy"
+        />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center" style={{ color: 'var(--theme-text-muted)' }}>
+          <Film size={28} aria-hidden="true" />
         </div>
-        
-        {/* Live Badge */}
-        {video.isLive && (
-          <div className="absolute top-2 left-2 flex items-center gap-1 bg-red-600 text-white text-xs px-2 py-1 rounded-md font-semibold">
-            <div className="w-2 h-2 bg-white rounded-full animate-pulse"></div>
-            LIVE
-          </div>
-        )}
+      )}
 
-        {/* Progress Bar */}
-        {video.progress && video.progress > 0 && (
-          <div className="absolute bottom-0 left-0 right-0 h-1 bg-gray-700">
-            <div 
-              className="h-full bg-red-600" 
-              style={{ width: `${video.progress}%` }}
-            />
-          </div>
-        )}
+      {/* Subtle hover play affordance */}
+      <span
+        className="absolute inset-0 flex items-center justify-center bg-black/30 opacity-0 group-hover/thumb:opacity-100 transition-opacity duration-200"
+        aria-hidden="true"
+      >
+        <span
+          className="w-11 h-11 rounded-full flex items-center justify-center shadow-lg"
+          style={{ backgroundColor: 'var(--theme-accent)', color: '#041219' }}
+        >
+          <Play size={18} fill="currentColor" className="ml-0.5" />
+        </span>
+      </span>
 
-        {/* Duration/Live Viewers */}
-        <div className="absolute bottom-2 right-2 bg-black/90 text-white text-xs px-2 py-1 rounded-md font-medium">
+      {/* Live indicator (only for genuinely live streams) */}
+      {video.isLive && (
+        <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 bg-red-600 text-white text-[11px] font-semibold px-2 py-0.5 rounded-md">
+          LIVE
+        </span>
+      )}
+
+      {/* Duration or live viewer count */}
+      {(video.isLive || video.duration) && (
+        <span className="absolute bottom-2 right-2 bg-black/80 text-white text-xs font-medium px-1.5 py-0.5 rounded-md tabular-nums inline-flex items-center gap-1">
           {video.isLive ? (
-            <div className="flex items-center gap-1">
-              <Eye size={10} />
-              {video.liveViewers?.toLocaleString() || '0'}
-            </div>
-          ) : video.duration}
-        </div>
-        
-        {/* Quick Actions */}
-        <div className={`absolute top-2 right-2 flex flex-col gap-1 transition-all duration-300 ${
-          isHovered ? 'opacity-100 translate-x-0' : 'opacity-0 translate-x-4'
-        }`}>
-          <button 
-            className="w-8 h-8 bg-black/80 rounded-full flex items-center justify-center hover:bg-black"
-            onClick={(e) => handleMenuClick('watchLater', e)}
-          >
-            <Clock size={16} />
-          </button>
-          <button 
-            className="w-8 h-8 bg-black/80 rounded-full flex items-center justify-center hover:bg-black"
+            <>
+              <Eye size={11} aria-hidden="true" />
+              {Number(video.liveViewers || 0).toLocaleString('id-ID')}
+            </>
+          ) : (
+            video.duration
+          )}
+        </span>
+      )}
+
+      {/* Progress bar if watched */}
+      {Number(video.progress) > 0 && (
+        <span className="absolute bottom-0 left-0 right-0 h-1 bg-black/50" aria-hidden="true">
+          <span
+            className="block h-full"
+            style={{
+              width: `${Math.min(100, Number(video.progress))}%`,
+              backgroundColor: 'var(--theme-accent)'
+            }}
+          />
+        </span>
+      )}
+    </button>
+  );
+
+  const renderMenu = () => (
+    <div ref={menuRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          setShowMenu((prev) => !prev);
+        }}
+        aria-label={`Opsi untuk ${video.title || 'video'}`}
+        aria-expanded={showMenu}
+        className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--theme-surface-hover)]"
+        style={{ color: 'var(--theme-text-muted)' }}
+      >
+        <MoreVertical size={16} aria-hidden="true" />
+      </button>
+
+      {showMenu && (
+        <div
+          className="absolute right-0 mt-1 w-56 rounded-xl border shadow-xl py-1.5 z-30"
+          style={{
+            backgroundColor: 'var(--theme-surface)',
+            borderColor: 'var(--theme-border-strong)'
+          }}
+        >
+          <button
+            type="button"
             onClick={(e) => {
               e.stopPropagation();
-              setShowMenu(!showMenu);
+              setShowMenu(false);
+              onToggleWatchLater(video);
             }}
+            className="w-full px-3.5 py-2.5 text-sm flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--theme-surface-hover)]"
+            style={{ color: 'var(--theme-text)' }}
           >
-            <MoreVertical size={16} />
+            {isSaved ? (
+              <BookmarkCheck size={16} style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
+            ) : (
+              <Clock size={16} aria-hidden="true" />
+            )}
+            <span>{isSaved ? 'Hapus dari Tonton Nanti' : 'Simpan ke Tonton Nanti'}</span>
           </button>
-        </div>
 
-        {/* Play Button Overlay */}
-        {isHovered && (
-          <div 
-            className="absolute inset-0 flex items-center justify-center"
-            onClick={() => onVideoClick(video)}
+          <button
+            type="button"
+            disabled={isStreamingReadOnly}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowMenu(false);
+              onToggleLike(video);
+            }}
+            className="w-full px-3.5 py-2.5 text-sm flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--theme-surface-hover)] disabled:opacity-40"
+            style={{ color: 'var(--theme-text)' }}
           >
-            <div className="bg-red-600 p-4 rounded-full transform scale-0 group-hover:scale-100 transition-transform duration-300 shadow-2xl">
-              <Play size={24} fill="white" />
-            </div>
-          </div>
-        )}
-      </div>
+            <ThumbsUp
+              size={16}
+              style={{ color: isLiked ? 'var(--theme-accent-text)' : undefined }}
+              aria-hidden="true"
+            />
+            <span>{isLiked ? 'Batalkan Suka' : 'Sukai Video'}</span>
+          </button>
 
-      <div className="flex gap-3">
-        {/* Channel Avatar */}
-        <div className="relative flex-shrink-0">
-          <img 
-            src={video.channelLogo} 
-            alt={video.channel}
-            className="w-10 h-10 rounded-full hover:ring-2 hover:ring-gray-600 transition-all"
-            loading="lazy"
-          />
-          {video.verified && (
-            <CheckCircle className="absolute -bottom-1 -right-1 w-4 h-4 text-blue-500 bg-white rounded-full" />
+          {video.channel && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowMenu(false);
+                onToggleSubscribe(video.channel);
+              }}
+              className="w-full px-3.5 py-2.5 text-sm flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--theme-surface-hover)]"
+              style={{ color: 'var(--theme-text)' }}
+            >
+              {isSubscribed ? (
+                <UserCheck size={16} style={{ color: 'var(--theme-accent-text)' }} aria-hidden="true" />
+              ) : (
+                <UserPlus size={16} aria-hidden="true" />
+              )}
+              <span className="truncate">{isSubscribed ? `Berhenti ikuti ${video.channel}` : `Ikuti ${video.channel}`}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowMenu(false);
+              onShare(video);
+            }}
+            className="w-full px-3.5 py-2.5 text-sm flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--theme-surface-hover)]"
+            style={{ color: 'var(--theme-text)' }}
+          >
+            <Share2 size={16} aria-hidden="true" />
+            <span>Bagikan / Salin tautan</span>
+          </button>
+
+          {video.videoUrl && (
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="w-full px-3.5 py-2.5 text-sm flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--theme-surface-hover)]"
+              style={{ color: 'var(--theme-text)' }}
+            >
+              <Download size={16} aria-hidden="true" />
+              <span>Unduh video</span>
+            </button>
+          )}
+
+          {showRemoveHistory && onRemoveFromHistory && (
+            <>
+              <div className="my-1 border-t" style={{ borderColor: 'var(--theme-border)' }} />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowMenu(false);
+                  onRemoveFromHistory(video.id);
+                }}
+                className="w-full px-3.5 py-2.5 text-sm flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--theme-danger-soft)]"
+                style={{ color: 'var(--theme-danger)' }}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                <span>Hapus dari riwayat</span>
+              </button>
+            </>
           )}
         </div>
+      )}
+    </div>
+  );
 
-        <div className="flex-1 min-w-0">
-          <h3 className="font-semibold text-white mb-1 line-clamp-2 leading-tight group-hover:text-red-400 transition-colors">
-            {video.title}
-          </h3>
-          <div className="flex items-center gap-1 mb-1">
-            <span className="text-gray-400 text-sm hover:text-white transition-colors cursor-pointer">
-              {video.channel}
+  const channelInitial = String(video.channel || 'C').charAt(0).toUpperCase();
+
+  if (layout === 'list') {
+    return (
+      <article
+        className="flex flex-col sm:flex-row gap-4 p-3 rounded-xl border transition-colors"
+        style={{
+          backgroundColor: 'var(--theme-surface)',
+          borderColor: 'var(--theme-border)'
+        }}
+      >
+        {renderThumbnail('w-full sm:w-64 aspect-video shrink-0')}
+
+        <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <button
+                type="button"
+                onClick={() => onVideoClick(video)}
+                className="text-left font-semibold text-base line-clamp-2 hover:underline"
+                style={{ color: 'var(--theme-text)' }}
+              >
+                {video.title}
+              </button>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+                {video.views && <span>{video.views}</span>}
+                {video.uploadTime && !video.isLive && <span>{video.uploadTime}</span>}
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <ThumbsUp size={12} aria-hidden="true" />
+                  {Number(video.likes || 0).toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+            {renderMenu()}
+          </div>
+
+          <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+            {video.channelLogo && !avatarError ? (
+              <img
+                src={video.channelLogo}
+                alt={video.channel || 'Channel'}
+                onError={() => setAvatarError(true)}
+                className="w-6 h-6 rounded-full object-cover shrink-0"
+                loading="lazy"
+              />
+            ) : (
+              <span
+                className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-semibold shrink-0"
+                style={{ backgroundColor: 'var(--theme-surface-elevated)', color: 'var(--theme-text)' }}
+                aria-hidden="true"
+              >
+                {channelInitial}
+              </span>
+            )}
+            <span className="truncate font-medium" style={{ color: 'var(--theme-text)' }}>
+              {video.channel || 'Channel'}
             </span>
             {video.verified && (
-              <CheckCircle className="w-3 h-3 text-gray-400" />
+              <CheckCircle2 size={13} style={{ color: 'var(--theme-accent-text)' }} aria-label="Terverifikasi" />
             )}
           </div>
-          <div className="flex items-center gap-2 text-gray-400 text-sm">
-            <span>{video.views}</span>
-            {!video.isLive && (
-              <>
-                <span className="w-1 h-1 bg-gray-600 rounded-full"></span>
-                <span>{video.uploadTime}</span>
-              </>
+
+          {video.description && (
+            <p className="text-xs line-clamp-2" style={{ color: 'var(--theme-text-muted)' }}>
+              {video.description}
+            </p>
+          )}
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <article className="flex flex-col gap-3">
+      {renderThumbnail('w-full aspect-video')}
+
+      <div className="flex items-start gap-3">
+        {/* Channel avatar */}
+        {video.channelLogo && !avatarError ? (
+          <img
+            src={video.channelLogo}
+            alt={video.channel || 'Channel'}
+            onError={() => setAvatarError(true)}
+            className="w-9 h-9 rounded-full object-cover shrink-0 mt-0.5"
+            loading="lazy"
+          />
+        ) : (
+          <span
+            className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 mt-0.5"
+            style={{ backgroundColor: 'var(--theme-surface-elevated)', color: 'var(--theme-text)' }}
+            aria-hidden="true"
+          >
+            {channelInitial}
+          </span>
+        )}
+
+        <div className="flex-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => onVideoClick(video)}
+            className="text-left text-sm font-semibold leading-snug line-clamp-2 hover:underline"
+            style={{ color: 'var(--theme-text)' }}
+          >
+            {video.title}
+          </button>
+
+          <div className="mt-1 flex items-center gap-1 text-xs" style={{ color: 'var(--theme-text-muted)' }}>
+            <span className="truncate">{video.channel || 'Channel'}</span>
+            {video.verified && (
+              <CheckCircle2 size={12} style={{ color: 'var(--theme-accent-text)' }} aria-label="Terverifikasi" />
             )}
-            <span className={`flex items-center gap-1 text-xs ${isLiked ? 'text-red-500' : 'text-gray-400'}`}>
-              <ThumbsUp size={14} />
-              <span className="ml-0">{Number(video.likes || 0).toLocaleString()}</span>
-            </span>
+          </div>
+
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs tabular-nums" style={{ color: 'var(--theme-text-muted)' }}>
+            {video.views && <span>{video.views}</span>}
+            {!video.isLive && video.uploadTime && <span>{video.uploadTime}</span>}
             {video.isNew && (
-              <span className="px-1.5 py-0.5 bg-red-600 text-white text-xs rounded-sm">
-                NEW
+              <span
+                className="px-1.5 py-0.5 rounded text-[10px] font-semibold"
+                style={{
+                  backgroundColor: 'var(--theme-accent-soft)',
+                  color: 'var(--theme-accent-text)'
+                }}
+              >
+                Baru
               </span>
             )}
           </div>
-          {/* Tags */}
-          {video.tags && (
-            <div className="flex flex-wrap gap-1 mt-2">
-              {video.tags.slice(0, 2).map((tag, index) => (
-                <span key={index} className="px-2 py-0.5 bg-gray-800 text-gray-300 text-xs rounded-full">
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
 
-        {/* Like Button (desktop only) */}
-        <div className="hidden lg:flex items-center">
-          <button 
-            onClick={handleLikeClick}
-            disabled={isStreamingReadOnly}
-            title={isStreamingReadOnly ? 'Interaksi streaming dinonaktifkan sementara' : 'Suka'}
-            className={`p-2 rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
-              isLiked ? 'text-red-500' : 'text-gray-400 hover:text-white'
-            }`}
-          >
-            <ThumbsUp size={18} />
-          </button>
-        </div>
-
-        {/* Video Menu Popup */}
-        {showMenu && (
-          <div className="absolute right-0 mt-12 bg-gray-900 rounded-lg shadow-2xl border border-gray-800 w-64 z-50">
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800 rounded-t-lg"
-              onClick={(e) => handleMenuClick('queue', e)}
-            >
-              <Watch size={18} />
-              <span>Add to queue</span>
-            </button>
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800"
-              onClick={(e) => handleMenuClick('watchLater', e)}
-            >
-              <Clock size={18} />
-              <span>Save to Watch Later</span>
-            </button>
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800"
-              onClick={(e) => handleMenuClick('saveToPlaylist', e)}
-            >
-              <Save size={18} />
-              <span>Save to playlist</span>
-            </button>
-            <div className="h-px bg-gray-800"></div>
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800"
-              onClick={(e) => handleMenuClick('subscribe', e)}
-            >
-              <UserPlus size={18} />
-              <span>Subscribe to {video.channel}</span>
-            </button>
-            <div className="h-px bg-gray-800"></div>
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800"
-              onClick={(e) => handleMenuClick('download', e)}
-            >
-              <Download size={18} />
-              <span>Download</span>
-            </button>
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800"
-              onClick={(e) => handleMenuClick('share', e)}
-            >
-              <Share size={18} />
-              <span>Share</span>
-            </button>
-            <div className="h-px bg-gray-800"></div>
-            <button 
-              className="w-full px-4 py-3 flex items-center gap-3 hover:bg-gray-800 rounded-b-lg text-red-400"
-              onClick={(e) => handleMenuClick('report', e)}
-            >
-              <Flag size={18} />
-              <span>Report</span>
-            </button>
-          </div>
-        )}
+        {renderMenu()}
       </div>
-    </div>
+    </article>
   );
 };
 

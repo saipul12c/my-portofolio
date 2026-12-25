@@ -12,14 +12,23 @@ import {
   MessageCircle,
   Sparkles
 } from "lucide-react";
-import { FaGithub, FaInstagram, FaTiktok, FaThreads } from "react-icons/fa6";
 import { Avatar } from "../ui/Avatar";
 import { OWNER_FACTS } from "../../utils/constants";
+import { useSocialMedia } from "../../../../context/useSocialMedia";
+import SocialIcon from "../../../../components/social/SocialIcon";
+import { SOCIAL_PLATFORM_META } from "../../../../services/socialMediaCore";
 
 /**
  * ProfileSidebar component - sleek executive card displaying owner identity, verified credentials & contact
  */
 export const ProfileSidebar = ({ profile = {}, initials = "SM", counts = {} }) => {
+  const { getLinksForPlacement, getLinkByPlatform } = useSocialMedia();
+  const ownerSocialLinks = getLinksForPlacement("owner");
+  const whatsappLink = getLinkByPlatform("whatsapp");
+  const whatsappHref = whatsappLink?.url || OWNER_FACTS.whatsappUrl;
+  const emailLink = getLinkByPlatform("email");
+  const emailHref = emailLink?.url || `mailto:${OWNER_FACTS.email}`;
+  const emailLabel = emailLink?.username || OWNER_FACTS.email;
   return (
     <div className="bg-gradient-to-b from-slate-900/90 via-slate-900/80 to-slate-950 border border-slate-800/90 rounded-2xl p-6 lg:p-7 text-white shadow-2xl backdrop-blur-xl relative overflow-hidden flex flex-col justify-between">
       {/* Decorative Aura */}
@@ -95,21 +104,21 @@ export const ProfileSidebar = ({ profile = {}, initials = "SM", counts = {} }) =
         {/* Contact Info Chips */}
         <div className="space-y-2 text-xs">
           <a
-            href={`mailto:${OWNER_FACTS.email}`}
+            href={emailHref}
             className="flex items-center gap-2.5 p-2.5 bg-slate-950/40 border border-slate-800/60 hover:border-cyan-500/40 rounded-xl text-slate-300 hover:text-white transition-all group"
           >
             <Mail className="w-4 h-4 text-cyan-400 flex-shrink-0 group-hover:scale-110 transition-transform" />
-            <span className="truncate">{OWNER_FACTS.email}</span>
+            <span className="truncate">{emailLabel}</span>
           </a>
 
           <a
-            href={OWNER_FACTS.whatsappUrl}
+            href={whatsappHref}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-2.5 p-2.5 bg-slate-950/40 border border-slate-800/60 hover:border-emerald-500/40 rounded-xl text-slate-300 hover:text-white transition-all group"
           >
             <MessageCircle className="w-4 h-4 text-emerald-400 flex-shrink-0 group-hover:scale-110 transition-transform" />
-            <span>{OWNER_FACTS.phone}</span>
+            <span>{whatsappLink?.username || OWNER_FACTS.phone}</span>
           </a>
 
           <div className="flex items-center gap-2.5 p-2.5 bg-slate-950/40 border border-slate-800/60 rounded-xl text-slate-300">
@@ -118,45 +127,28 @@ export const ProfileSidebar = ({ profile = {}, initials = "SM", counts = {} }) =
           </div>
         </div>
 
-        {/* Social Icons Bar */}
-        <div className="flex items-center justify-center gap-3 my-5 pt-3 border-t border-slate-800/80">
-          <a
-            href={OWNER_FACTS.githubUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="GitHub"
-            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-cyan-400 rounded-lg transition-all hover:scale-110"
-          >
-            <FaGithub className="w-4 h-4" />
-          </a>
-          <a
-            href={OWNER_FACTS.instagramUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Instagram"
-            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-pink-400 rounded-lg transition-all hover:scale-110"
-          >
-            <FaInstagram className="w-4 h-4" />
-          </a>
-          <a
-            href={OWNER_FACTS.tiktokUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="TikTok"
-            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-cyan-400 rounded-lg transition-all hover:scale-110"
-          >
-            <FaTiktok className="w-4 h-4" />
-          </a>
-          <a
-            href={OWNER_FACTS.threadsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Threads"
-            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-purple-400 rounded-lg transition-all hover:scale-110"
-          >
-            <FaThreads className="w-4 h-4" />
-          </a>
-        </div>
+        {/* Social Icons Bar (Dinamis dari database) */}
+        {ownerSocialLinks.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-3 my-5 pt-3 border-t border-slate-800/80">
+            {ownerSocialLinks.map((item) => {
+              const meta = SOCIAL_PLATFORM_META[item.platform] || SOCIAL_PLATFORM_META.website;
+              const isExternal = /^https?:\/\//i.test(item.url);
+              return (
+                <a
+                  key={item.id}
+                  href={item.url}
+                  target={isExternal ? "_blank" : undefined}
+                  rel={isExternal ? "noopener noreferrer" : undefined}
+                  title={item.label}
+                  aria-label={item.label}
+                  className={`p-2 bg-slate-800 hover:bg-slate-700 text-slate-300 ${meta.hoverClass} rounded-lg transition-all hover:scale-110`}
+                >
+                  <SocialIcon platform={item.platform} className="w-4 h-4" />
+                </a>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Primary CTA Buttons */}

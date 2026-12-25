@@ -1,9 +1,6 @@
 import { motion } from "framer-motion";
 import {
   Heart,
-  Github,
-  Linkedin,
-  Instagram,
   Mail,
   Folder,
   FileText,
@@ -18,14 +15,18 @@ import {
   ShieldCheck,
   Lock,
 } from "lucide-react";
-import { FaTiktok, FaThreads, FaDiscord } from "react-icons/fa6";
 import { Link } from "react-router-dom";
 import { useMaintenance } from "../context/useMaintenance";
+import { useSocialMedia } from "../context/useSocialMedia";
 import { resolveRouteMaintenance } from "../config/maintenanceRoutes";
+import SocialIcon from "./social/SocialIcon";
+import { SOCIAL_PLATFORM_META } from "../services/socialMediaCore";
 
 export default function Footer() {
   const currentYear = new Date().getFullYear();
   const { config: maintenanceConfig } = useMaintenance();
+  const { getLinksForPlacement } = useSocialMedia();
+  const socialLinks = getLinksForPlacement("footer");
   const isRouteMaint = (path) => resolveRouteMaintenance(path, maintenanceConfig).isUnderMaintenance;
 
   const portfolioLinks = [
@@ -63,63 +64,28 @@ export default function Footer() {
               Desainer & Developer yang berfokus pada pengalaman digital yang halus, estetik, dan bermakna.
             </p>
 
-            {/* SOCIAL ICONS */}
-            <div className="flex flex-wrap gap-4 mt-5 items-center justify-center md:justify-start">
-              <a
-                href="https://github.com/saipul12c"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="GitHub"
-                className="hover:text-cyan-400 transition-transform hover:scale-110"
-              >
-                <Github className="w-5 h-5" />
-              </a>
-              <a
-                href="https://linkedin.com/in/username"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="LinkedIn"
-                className="hover:text-blue-400 transition-transform hover:scale-110"
-              >
-                <Linkedin className="w-5 h-5" />
-              </a>
-              <a
-                href="https://instagram.com/saipul12c"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Instagram"
-                className="hover:text-pink-400 transition-transform hover:scale-110"
-              >
-                <Instagram className="w-5 h-5" />
-              </a>
-              <a
-                href="https://www.tiktok.com/@saipul12c"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="TikTok"
-                className="hover:text-cyan-400 transition-transform hover:scale-110"
-              >
-                <FaTiktok className="w-5 h-5" />
-              </a>
-              <a
-                href="https://www.threads.net/@saipul12c"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Threads"
-                className="hover:text-purple-400 transition-transform hover:scale-110"
-              >
-                <FaThreads className="w-5 h-5" />
-              </a>
-              <a
-                href="https://discord.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Discord"
-                className="hover:text-indigo-400 transition-transform hover:scale-110"
-              >
-                <FaDiscord className="w-5 h-5" />
-              </a>
-            </div>
+            {/* SOCIAL ICONS (Dinamis dari database) */}
+            {socialLinks.length > 0 && (
+              <div className="flex flex-wrap gap-4 mt-5 items-center justify-center md:justify-start">
+                {socialLinks.map((item) => {
+                  const meta = SOCIAL_PLATFORM_META[item.platform] || SOCIAL_PLATFORM_META.website;
+                  const isExternal = /^https?:\/\//i.test(item.url);
+                  return (
+                    <a
+                      key={item.id}
+                      href={item.url}
+                      target={isExternal ? "_blank" : undefined}
+                      rel={isExternal ? "noopener noreferrer" : undefined}
+                      title={item.label}
+                      aria-label={item.label}
+                      className={`${meta.hoverClass} transition-transform hover:scale-110`}
+                    >
+                      <SocialIcon platform={item.platform} className="w-5 h-5" />
+                    </a>
+                  );
+                })}
+              </div>
+            )}
           </motion.div>
 
           {/* QUICK LINKS (2 SUBGROUPS) */}

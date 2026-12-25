@@ -33,7 +33,11 @@
 .live-shell,
 .live-shell.theme-default,
 .dashboard-root,
-.dashboard-root.theme-default {
+.dashboard-root.theme-default,
+.streming-shell,
+.streming-shell.theme-default,
+.komunitas-shell,
+.komunitas-shell.theme-default {
   --theme-bg: #0b1120;
   --theme-surface: #111a2e;
   --theme-surface-elevated: #17233b;
@@ -59,7 +63,9 @@
 }
 
 .live-shell.theme-dark,
-.dashboard-root.theme-dark {
+.dashboard-root.theme-dark,
+.streming-shell.theme-dark,
+.komunitas-shell.theme-dark {
   --theme-bg: #070b14;
   --theme-surface: #0e1525;
   --theme-surface-elevated: #141e33;
@@ -85,7 +91,9 @@
 }
 
 .live-shell.theme-light,
-.dashboard-root.theme-light {
+.dashboard-root.theme-light,
+.streming-shell.theme-light,
+.komunitas-shell.theme-light {
   --theme-bg: #f4f6f9;
   --theme-surface: #ffffff;
   --theme-surface-elevated: #f8fafc;
@@ -117,24 +125,39 @@
 .dashboard-root button:not(:disabled),
 .dashboard-root a[href],
 .dashboard-root select:not(:disabled),
-.dashboard-root label[for] {
+.dashboard-root label[for],
+.streming-shell button:not(:disabled),
+.streming-shell a[href],
+.streming-shell select:not(:disabled),
+.streming-shell label[for],
+.komunitas-shell button:not(:disabled),
+.komunitas-shell a[href],
+.komunitas-shell select:not(:disabled),
+.komunitas-shell summary,
+.komunitas-shell label[for] {
   cursor: pointer;
 }
 
 .live-shell button:disabled,
-.dashboard-root button:disabled {
+.dashboard-root button:disabled,
+.streming-shell button:disabled,
+.komunitas-shell button:disabled {
   cursor: not-allowed;
 }
 
 .live-shell :focus-visible,
-.dashboard-root :focus-visible {
+.dashboard-root :focus-visible,
+.streming-shell :focus-visible,
+.komunitas-shell :focus-visible {
   outline: 2px solid var(--theme-accent);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .live-shell *,
-  .dashboard-root * {
+  .dashboard-root *,
+  .streming-shell *,
+  .komunitas-shell * {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

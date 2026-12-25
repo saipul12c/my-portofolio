@@ -47,6 +47,7 @@ import {
   PanelLeftOpen,
   ShieldCheck,
   BarChart3,
+  Share2,
 } from 'lucide-react';
 import { supabase } from '../../../lib/supabaseClient';
 import { useMaintenance } from '../../../context/useMaintenance';
@@ -82,6 +83,7 @@ import SecurityOpsTab from './components/SecurityOpsTab';
 import AnalyticsUptimeTab from './components/AnalyticsUptimeTab';
 import UnifiedCmsTab from './components/UnifiedCmsTab';
 import AdsTab from './components/AdsTab';
+import SocialMediaTab from './components/SocialMediaTab';
 import {
   canAccessConsoleTab,
   checkCurrentSessionRevoked,
@@ -107,6 +109,7 @@ const TABS = [
   { id: 'contacts', label: 'Pesan Kontak', desc: 'Kelola dan balas pesan masuk dari pengunjung', icon: Mail, group: 'Konten & Pesan' },
   { id: 'cms', label: 'Hub CMS', desc: 'Akses cepat panel Blog, Diskusi, Kontak, dan Akun', icon: LayoutGrid, group: 'Konten & Pesan' },
   { id: 'ads', label: 'Iklan & Sponsor', desc: 'Kelola house ads, penempatan, jadwal, dan pratinjau', icon: Megaphone, group: 'Konten & Pesan' },
+  { id: 'social', label: 'Media Sosial', desc: 'Kelola tautan media sosial dinamis di seluruh situs', icon: Share2, group: 'Konten & Pesan' },
   { id: 'security', label: 'Keamanan & Tim', desc: '2FA, RBAC, sesi aktif, IP rule, approval, dan handoff', icon: ShieldCheck, group: 'Diagnostik' },
   { id: 'analytics', label: 'Uptime & Analitik', desc: 'Riwayat latensi, error server, hit harian, dan post-mortem', icon: BarChart3, group: 'Diagnostik' },
   { id: 'preview', label: 'Live Preview', desc: 'Uji tampilan layar maintenance dan notifikasi', icon: Eye, group: 'Diagnostik' },
@@ -2913,6 +2916,7 @@ export default function MaintenanceDashboard({ adminUser }) {
         )}
 
         {activeTab === 'ads' && <AdsTab onNotify={showToast} />}
+        {activeTab === 'social' && <SocialMediaTab onNotify={showToast} />}
 
         {activeTab === 'security' && (
           <SecurityOpsTab

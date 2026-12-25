@@ -1648,6 +1648,13 @@ GRANT EXECUTE ON FUNCTION public.send_ai_reply(TEXT, TEXT, JSONB, TEXT, TEXT, NU
 -- ==============================================================================
 -- 15. FITUR LANJUTAN: DM, READ RECEIPTS, EDIT HISTORY, CHANNEL DINAMIS, TAGS UNIQUE
 -- ==============================================================================
+-- Hapus duplikat tag lama per pengguna agar penambahan constraint unik tidak gagal.
+DELETE FROM public.tags a
+USING public.tags b
+WHERE a.ctid > b.ctid
+  AND a.user_id IS NOT DISTINCT FROM b.user_id
+  AND a.tag_name = b.tag_name;
+
 -- Jadikan tag personal unik per pengguna (cegah duplikat dari client).
 DO $$
 BEGIN

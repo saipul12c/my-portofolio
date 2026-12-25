@@ -18,9 +18,12 @@ import {
   Globe,
   RefreshCw,
   Lock,
+  ArrowRightLeft,
+  ExternalLink,
 } from 'lucide-react';
 import { AVAILABLE_BYPASS_ROLES } from '../../../../config/maintenancePresets';
 import {
+  DEFAULT_COMING_SOON_REDIRECTS,
   MAINTENANCE_BYPASS_PREFIXES,
   MAINTENANCE_PAGE_CATALOG,
   normalizeRoutePath,
@@ -65,6 +68,10 @@ export default function AccessBypassTab({
   const [copied, setCopied] = useState(false);
 
   const [newWhitelistPath, setNewWhitelistPath] = useState('');
+  const [newRedirectPath, setNewRedirectPath] = useState('');
+  const [newRedirectTarget, setNewRedirectTarget] = useState('/coming-soon');
+  const [newRedirectLabel, setNewRedirectLabel] = useState('');
+  const [redirectError, setRedirectError] = useState('');
   const [privilegeUsers, setPrivilegeUsers] = useState([]);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [usersError, setUsersError] = useState('');
@@ -90,6 +97,13 @@ export default function AccessBypassTab({
     [draftConfig.bypassTokens]
   );
   const bypassPaths = Array.isArray(draftConfig.bypassPaths) ? draftConfig.bypassPaths : [];
+  const comingSoonRedirects = useMemo(
+    () =>
+      Array.isArray(draftConfig.comingSoonRedirects)
+        ? draftConfig.comingSoonRedirects
+        : DEFAULT_COMING_SOON_REDIRECTS,
+    [draftConfig.comingSoonRedirects]
+  );
   const launchCfg = draftConfig.launchGuardConfig || {
     enabled: false,
     launchDate: '',
@@ -255,6 +269,99 @@ export default function AccessBypassTab({
       { action: 'REMOVE_BYPASS_PATH', scope: path },
       `Rute ${path} dihapus dari whitelist pengecualian maintenance.`
     );
+  };
+
+  const commitRedirects = (nextRedirects, message, scope = 'coming_soon_redirects') =>
+    onCommitConfig(
+      { ...draftConfig, comingSoonRedirects: nextRedirects },
+      { action: 'UPDATE_COMING_SOON_REDIRECTS', scope, details: { count: nextRedirects.length } },
+      message
+    );
+
+  const handleAddRedirect = (e) => {
+    e.preventDefault();
+    setRedirectError('');
+    const cleanedPath = normalizeRoutePath(newRedirectPath);
+    if (!cleanedPath || cleanedPath === '/') {
+      setRedirectError('Masukkan path asal yang valid selain "/".');
+      return;
+    }
+    const rawTarget = String(newRedirectTarget || '').trim();
+    const cleanedTarget = rawTarget.startsWith('/')
+      ? rawTarget
+      : rawTarget
+        ? `/${rawTarget}`
+        : '/coming-soon';
+    if (comingSoonRedirects.some((r) => normalizeRoutePath(r.path) === cleanedPath)) {
+      setRedirectError(`Redirect untuk ${cleanedPath} sudah ada di daftar.`);
+      return;
+    }
+    const nextEntry = {
+      id: `cs-${Date.now()}`,
+      path: cleanedPath,
+      target: cleanedTarget,
+      label: String(newRedirectLabel || cleanedPath).trim(),
+      enabled: true,
+      allowRoleBypass: true,
+      allowTokenBypass: true,
+    };
+    commitRedirects(
+      [nextEntry, ...comingSoonRedirects],
+      `Redirect ${cleanedPath} ke ${cleanedTarget} ditambahkan.`,
+      cleanedPath
+    );
+    setNewRedirectPath('');
+    setNewRedirectLabel('');
+    setNewRedirectTarget('/coming-soon');
+  };
+
+  const handleUpdateRedirect = (id, patch) => {
+    const next = comingSoonRedirects.map((item) =>
+      item.id === id ? { ...item, ...patch } : item
+    );
+    setDraftConfig((prev) => ({
+      ...prev,
+      comingSoonRedirects: next,
+    }));
+  };
+
+  const handleToggleRedirectField = (id, field, labelText) => {
+    const targetItem = comingSoonRedirects.find((r) => r.id === id);
+    if (!targetItem) return;
+    const nextVal = field === 'enabled' ? targetItem.enabled === false : targetItem[field] === false;
+    const next = comingSoonRedirects.map((item) =>
+      item.id === id ? { ...item, [field]: nextVal } : item
+    );
+    commitRedirects(
+      next,
+      `${labelText} untuk ${targetItem.path} ${nextVal ? 'diaktifkan' : 'dinonaktifkan'}.`,
+      targetItem.path
+    );
+  };
+
+  const handleDeleteRedirect = (id) => {
+    const targetItem = comingSoonRedirects.find((r) => r.id === id);
+    const next = comingSoonRedirects.filter((item) => item.id !== id);
+    commitRedirects(
+      next,
+      `Aturan redirect ${targetItem?.path || ''} dihapus.`,
+      targetItem?.path || 'coming_soon_redirects'
+    );
+  };
+
+  const handleBulkToggleRedirects = (enabled) => {
+    const next = comingSoonRedirects.map((item) => ({ ...item, enabled }));
+    commitRedirects(
+      next,
+      enabled
+        ? 'Semua redirect Coming Soon diaktifkan.'
+        : 'Semua redirect Coming Soon dinonaktifkan.'
+    );
+  };
+
+  const handleResetDefaultRedirects = () => {
+    const next = DEFAULT_COMING_SOON_REDIRECTS.map((r) => ({ ...r }));
+    commitRedirects(next, 'Daftar redirect dikembalikan ke 6 rute default.');
   };
 
   const handleResetLocalGateAttempts = () => {
@@ -625,6 +732,220 @@ export default function AccessBypassTab({
           <option value={30}>30 Menit Idle</option>
           <option value={60}>60 Menit Idle</option>
         </select>
+      </div>
+
+      {/* Redirect Coming Soon (Bypass & Kelola) */}
+      <div className="bg-slate-900/80 border border-white/10 rounded-3xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-300">
+              <ArrowRightLeft className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">
+                Redirect Coming Soon ({comingSoonRedirects.filter((r) => r.enabled !== false).length}/{comingSoonRedirects.length} Aktif)
+              </h3>
+              <p className="text-xs text-gray-400">
+                Kelola rute yang dialihkan ke <code className="text-teal-300">/coming-soon</code> (sebelumnya hardcoded di <code className="text-teal-300">App.jsx</code>). Matikan redirect agar terbuka ke publik, atau biarkan aktif dengan bypass role/token QA.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={saving || comingSoonRedirects.length === 0}
+              onClick={() => handleBulkToggleRedirects(true)}
+              className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 text-amber-200 text-xs font-semibold cursor-pointer disabled:opacity-40"
+            >
+              Aktifkan Semua
+            </button>
+            <button
+              type="button"
+              disabled={saving || comingSoonRedirects.length === 0}
+              onClick={() => handleBulkToggleRedirects(false)}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-emerald-200 text-xs font-semibold cursor-pointer disabled:opacity-40"
+            >
+              Nonaktifkan Semua
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleResetDefaultRedirects}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-gray-200 text-xs cursor-pointer disabled:opacity-40"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Default</span>
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleAddRedirect} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <input
+            type="text"
+            value={newRedirectPath}
+            onChange={(e) => {
+              setNewRedirectPath(e.target.value);
+              if (redirectError) setRedirectError('');
+            }}
+            placeholder="Path asal (mis. /discord)"
+            aria-label="Path asal redirect"
+            className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+          />
+          <input
+            type="text"
+            value={newRedirectTarget}
+            onChange={(e) => setNewRedirectTarget(e.target.value)}
+            placeholder="Tujuan (mis. /coming-soon/discond)"
+            aria-label="Path tujuan redirect"
+            className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs font-mono text-white"
+          />
+          <input
+            type="text"
+            value={newRedirectLabel}
+            onChange={(e) => setNewRedirectLabel(e.target.value)}
+            placeholder="Label (opsional)"
+            aria-label="Label redirect"
+            className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-white/10 text-xs text-white"
+          />
+          <button
+            type="submit"
+            disabled={saving || !newRedirectPath.trim()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-bold cursor-pointer disabled:opacity-40"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Tambah Redirect</span>
+          </button>
+        </form>
+        {redirectError && <p className="text-[11px] text-rose-300">{redirectError}</p>}
+
+        {comingSoonRedirects.length === 0 ? (
+          <p className="text-xs text-gray-400 text-center py-4 rounded-2xl bg-slate-950/60 border border-white/10">
+            Tidak ada aturan redirect aktif. Klik Reset Default untuk memulihkan 6 rute bawaan.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {comingSoonRedirects.map((rule) => {
+              const isEnabled = rule.enabled !== false;
+              const roleBypassOn = rule.allowRoleBypass !== false;
+              const tokenBypassOn = rule.allowTokenBypass !== false;
+              return (
+                <div
+                  key={rule.id}
+                  className={`p-4 rounded-2xl border space-y-3 ${
+                    isEnabled
+                      ? 'bg-amber-500/[0.06] border-amber-400/30'
+                      : 'bg-slate-950/70 border-white/10'
+                  }`}
+                >
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
+                      <input
+                        type="text"
+                        value={rule.label || ''}
+                        onChange={(e) => handleUpdateRedirect(rule.id, { label: e.target.value })}
+                        placeholder="Label"
+                        aria-label={`Label untuk ${rule.path}`}
+                        className="px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        value={rule.path || ''}
+                        onChange={(e) => handleUpdateRedirect(rule.id, { path: e.target.value })}
+                        placeholder="Path asal"
+                        aria-label={`Path asal ${rule.path}`}
+                        className="px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs font-mono text-teal-300"
+                      />
+                      <input
+                        type="text"
+                        value={rule.target || ''}
+                        onChange={(e) => handleUpdateRedirect(rule.id, { target: e.target.value })}
+                        placeholder="Tujuan redirect"
+                        aria-label={`Tujuan redirect ${rule.path}`}
+                        className="px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs font-mono text-amber-200"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleToggleRedirectField(rule.id, 'enabled', 'Redirect')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer disabled:opacity-50 ${
+                          isEnabled
+                            ? 'bg-amber-500/20 text-amber-200 border-amber-400/35'
+                            : 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30'
+                        }`}
+                      >
+                        {isEnabled ? 'Redirect Aktif' : 'Nonaktif (Terbuka)'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() =>
+                          commitRedirects(
+                            comingSoonRedirects,
+                            `Perubahan redirect ${rule.path} disimpan.`,
+                            rule.path
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/30 text-cyan-200 text-xs font-medium cursor-pointer"
+                        title="Simpan perubahan label/path/tujuan"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>Simpan</span>
+                      </button>
+                      <a
+                        href={rule.target || '/coming-soon'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200"
+                        title={`Buka ${rule.target || '/coming-soon'} di tab baru`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => handleDeleteRedirect(rule.id)}
+                        className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 cursor-pointer"
+                        aria-label={`Hapus redirect ${rule.path}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-white/10 text-xs">
+                    <label className="inline-flex items-center gap-2 text-gray-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={roleBypassOn}
+                        disabled={saving}
+                        onChange={() =>
+                          handleToggleRedirectField(rule.id, 'allowRoleBypass', 'Bypass Role')
+                        }
+                        className="w-4 h-4 accent-cyan-400"
+                      />
+                      <span>Izinkan Bypass Role (ADMIN / Role aktif)</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 text-gray-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={tokenBypassOn}
+                        disabled={saving}
+                        onChange={() =>
+                          handleToggleRedirectField(rule.id, 'allowTokenBypass', 'Bypass Token QA')
+                        }
+                        className="w-4 h-4 accent-teal-400"
+                      />
+                      <span>Izinkan Bypass Token QA</span>
+                    </label>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Kontrol LaunchGuard */}

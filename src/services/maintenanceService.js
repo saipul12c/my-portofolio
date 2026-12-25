@@ -1,6 +1,10 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient';
 import maintenanceData from '../data/maintenance/maintenanceData.json';
-import { auditMaintenanceRouteCatalog } from '../config/maintenanceRoutes';
+import {
+  DEFAULT_COMING_SOON_REDIRECTS,
+  auditMaintenanceRouteCatalog,
+  normalizeRoutePath,
+} from '../config/maintenanceRoutes';
 import { syncClientErrorToServer } from './maintenanceEnterpriseService';
 
 export const SITE_MAINTENANCE_KEY = 'site_maintenance';
@@ -30,6 +34,7 @@ export const DEFAULT_MAINTENANCE_CONFIG = {
   pageConfigs: {},
   customPaths: [],
   bypassPaths: [],
+  comingSoonRedirects: DEFAULT_COMING_SOON_REDIRECTS.map((r) => ({ ...r })),
   customPlaybooks: [],
   showCustomPathsOnStatus: true,
   autoLockMinutes: 15,
@@ -296,6 +301,30 @@ function normalizePageConfigs(rawPageConfigs) {
   return normalized;
 }
 
+function normalizeComingSoonRedirects(rawRedirects) {
+  if (!Array.isArray(rawRedirects)) {
+    return DEFAULT_COMING_SOON_REDIRECTS.map((r) => ({ ...r }));
+  }
+  return rawRedirects
+    .filter((item) => item && typeof item === 'object' && String(item.path || '').trim())
+    .slice(0, 50)
+    .map((item, idx) => {
+      const normalizedPath = normalizeRoutePath(item.path);
+      const rawTarget = String(item.target || '').trim();
+      const target = rawTarget.startsWith('/') ? rawTarget : rawTarget ? `/${rawTarget}` : '/coming-soon';
+      return {
+        id: String(item.id || `cs-custom-${idx + 1}`),
+        path: normalizedPath,
+        target,
+        label: String(item.label || normalizedPath).trim(),
+        enabled: item.enabled !== false,
+        allowRoleBypass: item.allowRoleBypass !== false,
+        allowTokenBypass: item.allowTokenBypass !== false,
+      };
+    })
+    .filter((item) => item.path && item.path !== '/');
+}
+
 function normalizeCustomPlaybooks(rawPlaybooks) {
   if (!Array.isArray(rawPlaybooks)) return [];
   const validSeverities = new Set(['info', 'warning', 'danger', 'success']);
@@ -443,6 +472,7 @@ export function normalizeMaintenanceConfig(raw) {
     bypassPaths: Array.isArray(source.bypassPaths)
       ? Array.from(new Set(source.bypassPaths.map((p) => String(p || '').trim()).filter(Boolean)))
       : [],
+    comingSoonRedirects: normalizeComingSoonRedirects(source.comingSoonRedirects),
     customPlaybooks: normalizeCustomPlaybooks(source.customPlaybooks),
     showCustomPathsOnStatus: source.showCustomPathsOnStatus !== false,
     autoLockMinutes:

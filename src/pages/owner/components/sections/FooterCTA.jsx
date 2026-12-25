@@ -2,11 +2,15 @@ import React from "react";
 import { Link } from "react-router-dom";
 import { Send, Briefcase, Sparkles, MessageCircle } from "lucide-react";
 import { OWNER_FACTS } from "../../utils/constants";
+import { useSocialMedia } from "../../../../context/useSocialMedia";
 
 /**
  * FooterCTA component - call-to-action buttons with working React Router Links
  */
 export const FooterCTA = () => {
+  const { getLinkByPlatform } = useSocialMedia();
+  const whatsappLink = getLinkByPlatform("whatsapp");
+  const whatsappHref = whatsappLink?.url || OWNER_FACTS.whatsappUrl;
   return (
     <div className="mt-8 pt-6 border-t border-slate-800/80">
       <div className="bg-gradient-to-r from-cyan-950/40 via-blue-950/40 to-purple-950/40 border border-cyan-500/20 rounded-2xl p-6 flex flex-col sm:flex-row justify-between items-center gap-4 text-center sm:text-left">
@@ -36,7 +40,7 @@ export const FooterCTA = () => {
             <span>Hubungi Saya</span>
           </Link>
           <a
-            href={OWNER_FACTS.whatsappUrl}
+            href={whatsappHref}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl transition-all shadow-md hover:scale-105 active:scale-95"

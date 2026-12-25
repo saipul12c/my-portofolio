@@ -1,10 +1,11 @@
 import React, { lazy, Suspense, useEffect, useMemo } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { ShieldAlert, Eye, Settings, KeyRound, X } from 'lucide-react';
+import { Link, Navigate, useLocation } from 'react-router-dom';
+import { ShieldAlert, Eye, Settings, KeyRound, X, ArrowRightLeft } from 'lucide-react';
 import { useMaintenance } from '../context/useMaintenance';
 import { useAuth } from '../context/useAuth';
 import {
   MAINTENANCE_ADMIN_DASHBOARD_PATH,
+  resolveComingSoonRedirect,
   resolveRouteMaintenance,
 } from '../config/maintenanceRoutes';
 import { recordMaintenanceMetric } from '../services/maintenanceService';
@@ -21,6 +22,11 @@ export default function MaintenanceGuard({ children }) {
   const resolution = useMemo(
     () => resolveRouteMaintenance(location.pathname, config, nowMs),
     [location.pathname, config, nowMs]
+  );
+
+  const redirectRule = useMemo(
+    () => resolveComingSoonRedirect(location.pathname, config),
+    [location.pathname, config]
   );
 
   const allowedRoles = useMemo(() => {
@@ -44,6 +50,20 @@ export default function MaintenanceGuard({ children }) {
   );
 
   const canBypass = canBypassByRole || canBypassByToken;
+
+  const canBypassRedirectByRole = Boolean(
+    redirectRule &&
+      redirectRule.allowRoleBypass !== false &&
+      isRoleBypassUser
+  );
+
+  const canBypassRedirectByToken = Boolean(
+    redirectRule &&
+      redirectRule.allowTokenBypass !== false &&
+      bypassTokenInfo
+  );
+
+  const canBypassRedirect = canBypassRedirectByRole || canBypassRedirectByToken;
 
   useEffect(() => {
     if (!resolution.isUnderMaintenance) return;
@@ -79,6 +99,10 @@ export default function MaintenanceGuard({ children }) {
     return maintenanceElement;
   }
 
+  if (redirectRule && !canBypassRedirect) {
+    return <Navigate to={redirectRule.target} replace />;
+  }
+
   return (
     <>
       <GlobalErrorBoundary
@@ -87,44 +111,77 @@ export default function MaintenanceGuard({ children }) {
       >
         {children}
       </GlobalErrorBoundary>
-      {canBypass && (
+      {(canBypass || canBypassRedirect) && (
         <div className="fixed bottom-4 left-4 z-[9990] max-w-[calc(100vw-2rem)] bg-slate-900/95 backdrop-blur-xl border border-amber-500/40 text-amber-100 rounded-2xl px-4 py-2.5 shadow-2xl shadow-amber-950/40 flex flex-wrap items-center gap-3 text-xs">
           <div className="flex items-center gap-2">
-            {canBypassByRole ? (
-              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+            {canBypass ? (
+              canBypassByRole ? (
+                <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <KeyRound className="w-4 h-4 text-cyan-400 shrink-0" />
+              )
             ) : (
-              <KeyRound className="w-4 h-4 text-cyan-400 shrink-0" />
+              <ArrowRightLeft className="w-4 h-4 text-cyan-400 shrink-0" />
             )}
             <span>
-              <strong className="text-amber-300">Mode Maintenance Aktif</strong>
-              {resolution.scope === 'global'
-                ? ' (Global)'
-                : ` (${resolution.matchedPage?.label || location.pathname})`}
-              {' '}—{' '}
-              {canBypassByRole
-                ? `Bypass ${userRole}`
-                : `Token QA: ${bypassTokenInfo?.label || 'Tamu'}`}
+              {canBypass ? (
+                <>
+                  <strong className="text-amber-300">Mode Maintenance Aktif</strong>
+                  {resolution.scope === 'global'
+                    ? ' (Global)'
+                    : ` (${resolution.matchedPage?.label || location.pathname})`}
+                  {' '}•{' '}
+                  {canBypassByRole
+                    ? `Bypass ${userRole}`
+                    : `Token QA: ${bypassTokenInfo?.label || 'Tamu'}`}
+                </>
+              ) : (
+                <>
+                  <strong className="text-cyan-300">Redirect Coming Soon Dibypass</strong>
+                  {` (${redirectRule.path} -> ${redirectRule.target})`}
+                  {' '}•{' '}
+                  {canBypassRedirectByRole
+                    ? `Bypass ${userRole}`
+                    : `Token QA: ${bypassTokenInfo?.label || 'Tamu'}`}
+                </>
+              )}
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPreviewMode(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 font-medium transition-colors cursor-pointer"
-            >
-              <Eye className="w-3.5 h-3.5" />
-              Preview Pengunjung
-            </button>
+            {canBypass && (
+              <button
+                type="button"
+                onClick={() => setPreviewMode(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 font-medium transition-colors cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Preview Pengunjung
+              </button>
+            )}
+            {!canBypass && canBypassRedirect && (
+              <Link
+                to={redirectRule.target}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 font-medium transition-colors"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Lihat Tujuan
+              </Link>
+            )}
             {isStrictAdmin && (
               <Link
-                to={MAINTENANCE_ADMIN_DASHBOARD_PATH}
+                to={
+                  canBypass
+                    ? MAINTENANCE_ADMIN_DASHBOARD_PATH
+                    : `${MAINTENANCE_ADMIN_DASHBOARD_PATH}?tab=access`
+                }
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/30 text-cyan-200 font-medium transition-colors"
               >
                 <Settings className="w-3.5 h-3.5" />
-                Dashboard
+                {canBypass ? 'Dashboard' : 'Kelola Redirect'}
               </Link>
             )}
-            {canBypassByToken && !canBypassByRole && (
+            {((canBypassByToken && !canBypassByRole) ||
+              (canBypassRedirectByToken && !canBypassRedirectByRole)) && (
               <button
                 type="button"
                 onClick={clearBypassToken}

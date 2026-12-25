@@ -430,13 +430,13 @@ export const MessageItem = memo(
                     <div className="mt-2 flex items-center gap-1.5 border-t border-black/10 pt-2">
                       <span className="text-[10px] font-medium opacity-70 mr-0.5">Balasan AI membantu?</span>
                       {(message.ai_via || message.ai_source) && (
-                        message.ai_source?.startsWith('/') ? (
+                        typeof message.ai_source === 'string' && message.ai_source.startsWith('/') ? (
                           <a href={message.ai_source} target="_blank" rel="noopener noreferrer" className="text-[10px] opacity-70 underline underline-offset-2 hover:opacity-100" title={`Sumber: ${message.ai_source}`}>
                             via {message.ai_via === 'edge' ? 'Edge' : message.ai_via === 'sse' ? 'Server' : 'Lokal'}
                             {message.ai_confidence !== null && message.ai_confidence !== undefined && ` · ${Math.round(Number(message.ai_confidence) * 100)}%`}
                           </a>
                         ) : (
-                          <span className="text-[10px] opacity-50" title={message.ai_source ? `Sumber: ${message.ai_source}` : undefined}>
+                          <span className="text-[10px] opacity-50" title={typeof message.ai_source === 'string' && message.ai_source ? `Sumber: ${message.ai_source}` : undefined}>
                             via {message.ai_via === 'edge' ? 'Edge' : message.ai_via === 'sse' ? 'Server' : 'Lokal'}
                             {message.ai_confidence !== null && message.ai_confidence !== undefined && ` · ${Math.round(Number(message.ai_confidence) * 100)}%`}
                           </span>

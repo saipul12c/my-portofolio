@@ -1,209 +1,304 @@
-import { motion } from "framer-motion";
-import { X, Users, MapPin, Calendar, Mail, Phone, Globe, ExternalLink } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  X,
+  Users,
+  MapPin,
+  Calendar,
+  Mail,
+  Phone,
+  Globe,
+  ExternalLink,
+  Pencil,
+  Trash2,
+} from 'lucide-react';
 
-const CommunityModal = ({ showModal, selectedCommunity, onClose }) => {
+const formatDateLong = (value) => {
+  if (!value) return 'Tidak diketahui';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return 'Tidak diketahui';
+  return d.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+};
+
+const CommunityModal = ({
+  showModal,
+  selectedCommunity,
+  onClose,
+  onEdit,
+  onDelete,
+}) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [selectedCommunity?.id, selectedCommunity?.image_url]);
+
+  useEffect(() => {
+    if (!showModal) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showModal, onClose]);
+
   if (!showModal || !selectedCommunity) return null;
 
-  const modalVariants = {
-    hidden: { opacity: 0, scale: 0.8 },
-    visible: { 
-      opacity: 1, 
-      scale: 1,
-      transition: { duration: 0.3 }
-    }
-  };
+  const isActive = selectedCommunity.is_active !== false;
+  const hasContact =
+    selectedCommunity.contact?.email ||
+    selectedCommunity.contact?.phone ||
+    selectedCommunity.contact?.website;
+
+  const socialEntries = [
+    { label: 'Facebook', url: selectedCommunity.social_media?.facebook },
+    { label: 'Twitter / X', url: selectedCommunity.social_media?.twitter },
+    { label: 'Instagram', url: selectedCommunity.social_media?.instagram },
+    { label: 'LinkedIn', url: selectedCommunity.social_media?.linkedin },
+  ].filter((item) => Boolean(item.url));
 
   return (
-    <motion.div
-      className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--theme-overlay)]"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="community-detail-title"
+      onClick={onClose}
     >
-      <motion.div
-        variants={modalVariants}
-        initial="hidden"
-        animate="visible"
-        className="bg-[#1e293b] border border-cyan-500/30 backdrop-blur-xl rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto"
+      <div
+        className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface)] shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
       >
-        <div className="p-6">
-          <div className="flex justify-between items-start mb-6">
-            <h2 className="text-2xl font-bold text-white">
+        {/* Header / Banner */}
+        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[var(--theme-border)]">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-1.5">
+              <span className="text-xs font-medium text-[var(--theme-accent-text)]">
+                {selectedCommunity.category || 'Umum'}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                  isActive
+                    ? 'text-[var(--theme-success)]'
+                    : 'text-[var(--theme-text-muted)]'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    isActive
+                      ? 'bg-[var(--theme-success)]'
+                      : 'bg-[var(--theme-text-muted)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                {isActive ? 'Aktif' : 'Non-aktif'}
+              </span>
+            </div>
+            <h2
+              id="community-detail-title"
+              className="text-xl sm:text-2xl font-semibold text-[var(--theme-text)] leading-tight"
+            >
               {selectedCommunity.name}
             </h2>
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.9 }}
-              onClick={onClose}
-              className="text-gray-400 hover:text-white transition-colors"
-            >
-              <X className="h-6 w-6" />
-            </motion.button>
           </div>
 
-          {selectedCommunity.image_url && (
-            <div className="w-full h-48 mb-6 rounded-xl overflow-hidden border border-white/10">
-              <img 
-                src={selectedCommunity.image_url} 
-                alt={selectedCommunity.name}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup detail komunitas"
+            className="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+          >
+            <X className="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          {selectedCommunity.image_url && !imgFailed && (
+            <div className="aspect-[16/7] w-full rounded-lg overflow-hidden border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)]">
+              <img
+                src={selectedCommunity.image_url}
+                alt={`Banner ${selectedCommunity.name}`}
+                width={640}
+                height={280}
+                onError={() => setImgFailed(true)}
                 className="w-full h-full object-cover"
-                loading="lazy"
               />
             </div>
           )}
 
-          <div className="space-y-6">
+          <div>
+            <h3 className="text-xs font-semibold text-[var(--theme-text-muted)] mb-2">
+              Tentang komunitas
+            </h3>
+            <p className="text-sm sm:text-base text-[var(--theme-text)] leading-relaxed whitespace-pre-line">
+              {selectedCommunity.description || 'Belum ada deskripsi untuk komunitas ini.'}
+            </p>
+          </div>
+
+          {/* Structured metadata */}
+          <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)] p-4">
             <div>
-              <h3 className="font-semibold text-white mb-3">Deskripsi</h3>
-              <p className="text-gray-300 leading-relaxed">{selectedCommunity.description}</p>
+              <dt className="flex items-center gap-1.5 text-xs text-[var(--theme-text-muted)]">
+                <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                Anggota
+              </dt>
+              <dd className="mt-1 text-sm font-semibold text-[var(--theme-text)] tabular-nums">
+                {(selectedCommunity.members || 0).toLocaleString('id-ID')}
+              </dd>
             </div>
+            <div>
+              <dt className="flex items-center gap-1.5 text-xs text-[var(--theme-text-muted)]">
+                <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                Lokasi
+              </dt>
+              <dd className="mt-1 text-sm font-semibold text-[var(--theme-text)]">
+                {selectedCommunity.location || 'Tidak tersedia'}
+              </dd>
+            </div>
+            <div>
+              <dt className="flex items-center gap-1.5 text-xs text-[var(--theme-text-muted)]">
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                Terdaftar
+              </dt>
+              <dd className="mt-1 text-sm font-semibold text-[var(--theme-text)]">
+                {formatDateLong(selectedCommunity.created_at)}
+              </dd>
+            </div>
+          </dl>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div>
-                <h3 className="font-semibold text-white mb-3">Informasi</h3>
-                <div className="space-y-3">
-                  <div className="flex items-center text-sm text-gray-300">
-                    <Users className="h-4 w-4 mr-3 text-cyan-400" />
-                    <span>{(selectedCommunity.members || 0).toLocaleString()} anggota</span>
-                  </div>
-                  <div className="flex items-center text-sm text-gray-300">
-                    <MapPin className="h-4 w-4 mr-3 text-cyan-400" />
-                    <span>{selectedCommunity.location || 'Lokasi tidak tersedia'}</span>
-                  </div>
-                  <div className="flex items-center text-sm text-gray-300">
-                    <Calendar className="h-4 w-4 mr-3 text-cyan-400" />
-                    <span>Bergabung {new Date(selectedCommunity.created_at).toLocaleDateString('id-ID')}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="font-semibold text-white mb-3">Kategori & Tags</h3>
-                <div className="space-y-3">
-                  {selectedCommunity.category ? (
-                    <span className="bg-cyan-500/20 text-cyan-300 text-sm px-3 py-2 rounded-xl border border-cyan-500/30">
-                      {selectedCommunity.category}
-                    </span>
-                  ) : (
-                    <span className="text-gray-400 text-sm">Kategori tidak tersedia</span>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    {selectedCommunity.tags?.length > 0 ? (
-                      selectedCommunity.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="bg-white/10 text-gray-300 text-xs px-2 py-1 rounded border border-white/20"
-                        >
-                          {tag}
-                        </span>
-                      ))
-                    ) : (
-                      <div className="text-gray-400 text-sm">Tidak ada tags</div>
-                    )}
-                  </div>
-                </div>
+          {/* Tags */}
+          {selectedCommunity.tags?.length > 0 && (
+            <div>
+              <h3 className="text-xs font-semibold text-[var(--theme-text-muted)] mb-2">
+                Tag
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {selectedCommunity.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="text-xs px-2.5 py-1 rounded-md border border-[var(--theme-border)] bg-[var(--theme-bg)] text-[var(--theme-text)]"
+                  >
+                    {tag}
+                  </span>
+                ))}
               </div>
             </div>
+          )}
 
-            {(selectedCommunity.contact?.email || selectedCommunity.contact?.phone || selectedCommunity.contact?.website) && (
-              <div>
-                <h3 className="font-semibold text-white mb-3">Kontak</h3>
-                <div className="space-y-3">
-                  {selectedCommunity.contact?.email && (
-                    <div className="flex items-center text-sm text-gray-300">
-                      <Mail className="h-4 w-4 mr-3 text-cyan-400" />
-                      <a 
-                        href={`mailto:${selectedCommunity.contact.email}`} 
-                        className="hover:text-cyan-300 transition-colors"
-                      >
-                        {selectedCommunity.contact.email}
-                      </a>
-                    </div>
-                  )}
-                  {selectedCommunity.contact?.phone && (
-                    <div className="flex items-center text-sm text-gray-300">
-                      <Phone className="h-4 w-4 mr-3 text-cyan-400" />
-                      <a 
-                        href={`tel:${selectedCommunity.contact.phone}`} 
-                        className="hover:text-cyan-300 transition-colors"
-                      >
-                        {selectedCommunity.contact.phone}
-                      </a>
-                    </div>
-                  )}
-                  {selectedCommunity.contact?.website && (
-                    <div className="flex items-center text-sm text-gray-300">
-                      <Globe className="h-4 w-4 mr-3 text-cyan-400" />
-                      <a 
-                        href={selectedCommunity.contact.website} 
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        className="hover:text-cyan-300 transition-colors flex items-center"
-                      >
-                        {selectedCommunity.contact.website}
-                        <ExternalLink className="h-3 w-3 ml-1" />
-                      </a>
-                    </div>
-                  )}
-                </div>
+          {/* Contact */}
+          {hasContact && (
+            <div>
+              <h3 className="text-xs font-semibold text-[var(--theme-text-muted)] mb-2.5">
+                Kontak
+              </h3>
+              <div className="space-y-2.5">
+                {selectedCommunity.contact?.email && (
+                  <a
+                    href={`mailto:${selectedCommunity.contact.email}`}
+                    className="flex items-center gap-2.5 text-sm text-[var(--theme-text)] hover:text-[var(--theme-accent-text)] transition-colors break-all"
+                  >
+                    <Mail className="w-4 h-4 text-[var(--theme-text-muted)] shrink-0" aria-hidden="true" />
+                    {selectedCommunity.contact.email}
+                  </a>
+                )}
+                {selectedCommunity.contact?.phone && (
+                  <a
+                    href={`tel:${selectedCommunity.contact.phone}`}
+                    className="flex items-center gap-2.5 text-sm text-[var(--theme-text)] hover:text-[var(--theme-accent-text)] transition-colors"
+                  >
+                    <Phone className="w-4 h-4 text-[var(--theme-text-muted)] shrink-0" aria-hidden="true" />
+                    {selectedCommunity.contact.phone}
+                  </a>
+                )}
+                {selectedCommunity.contact?.website && (
+                  <a
+                    href={selectedCommunity.contact.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 text-sm text-[var(--theme-accent-text)] hover:underline break-all"
+                  >
+                    <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    {selectedCommunity.contact.website}
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  </a>
+                )}
               </div>
+            </div>
+          )}
+
+          {/* Social links */}
+          {socialEntries.length > 0 && (
+            <div>
+              <h3 className="text-xs font-semibold text-[var(--theme-text-muted)] mb-2.5">
+                Media sosial
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {socialEntries.map((item) => (
+                  <a
+                    key={item.label}
+                    href={item.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-bg)] text-sm text-[var(--theme-text)] hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent-text)] transition-colors"
+                  >
+                    {item.label}
+                    <ExternalLink className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer actions */}
+        <div className="px-6 py-4 border-t border-[var(--theme-border)] bg-[var(--theme-bg)] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onEdit(selectedCommunity);
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-4 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-surface)] text-sm font-medium text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] transition-colors"
+              >
+                <Pencil className="w-4 h-4" aria-hidden="true" />
+                Edit
+              </button>
             )}
-
-            {selectedCommunity.social_media && (
-              <div>
-                <h3 className="font-semibold text-white mb-3">Media Sosial</h3>
-                <div className="flex flex-wrap gap-4">
-                  {selectedCommunity.social_media.facebook && (
-                    <a
-                      href={selectedCommunity.social_media.facebook}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-400 hover:text-blue-300 text-sm flex items-center space-x-2 transition-colors"
-                    >
-                      <span>Facebook</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  {selectedCommunity.social_media.twitter && (
-                    <a
-                      href={selectedCommunity.social_media.twitter}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-400 hover:text-blue-300 text-sm flex items-center space-x-2 transition-colors"
-                    >
-                      <span>Twitter</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  {selectedCommunity.social_media.instagram && (
-                    <a
-                      href={selectedCommunity.social_media.instagram}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-pink-400 hover:text-pink-300 text-sm flex items-center space-x-2 transition-colors"
-                    >
-                      <span>Instagram</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                  {selectedCommunity.social_media.linkedin && (
-                    <a
-                      href={selectedCommunity.social_media.linkedin}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:text-blue-500 text-sm flex items-center space-x-2 transition-colors"
-                    >
-                      <span>LinkedIn</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
-              </div>
+            {onDelete && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onDelete(selectedCommunity);
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-4 rounded-lg border border-[var(--theme-danger)]/35 bg-[var(--theme-danger-soft)] text-sm font-medium text-[var(--theme-danger)] hover:opacity-90 transition-opacity"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+                Hapus
+              </button>
             )}
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] sm:min-h-[40px] px-5 rounded-lg bg-[var(--theme-accent)] text-[#0f172a] text-sm font-semibold hover:bg-[var(--theme-accent-hover)] transition-colors"
+          >
+            Tutup
+          </button>
         </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 };
 

@@ -2,8 +2,10 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { FaInstagram, FaGithub, FaLinkedin, FaYoutube, FaRocket, FaEye, FaTimes } from "react-icons/fa";
+import { FaRocket, FaEye, FaTimes } from "react-icons/fa";
 import { useMaintenance } from "../context/useMaintenance";
+import { useSocialMedia } from "../context/useSocialMedia";
+import SocialIcon from "../components/social/SocialIcon";
 import SEO from "../components/SEO";
 
 // Multi-step loader states untuk launching sequence
@@ -132,6 +134,8 @@ const MultiStepLoader = ({ loadingStates, loading, duration = 2000 }) => {
 export default function LaunchingPage() {
   const navigate = useNavigate();
   const { config: maintenanceConfig } = useMaintenance();
+  const { getLinksForPlacement } = useSocialMedia();
+  const launchingSocialLinks = getLinksForPlacement("launching");
   const dbLaunch = maintenanceConfig?.launchGuardConfig;
   const LAUNCH_DATE = useMemo(() => {
     const raw = dbLaunch?.enabled && dbLaunch?.launchDate ? dbLaunch.launchDate : import.meta.env.VITE_LAUNCH_DATE;
@@ -471,36 +475,38 @@ export default function LaunchingPage() {
           <span className="font-semibold">Lihat Bocoran Halaman</span>
         </motion.button>
 
-        {/* Simplified Social Media */}
-        <motion.div 
-          className="flex gap-4 mb-8"
-          variants={socialVariants}
-          initial="hidden"
-          animate="visible"
-        >
-          {[
-            { icon: <FaInstagram />, href: "https://instagram.com/saipul16_" },
-            { icon: <FaGithub />, href: "https://github.com/saipul12c" },
-            { icon: <FaLinkedin />, href: "https://linkedin.com/in/username" },
-            { icon: <FaYoutube />, href: "https://youtube.com/@username" },
-          ].map((item, i) => (
-            <motion.a
-              key={i}
-              href={item.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              variants={socialVariants}
-              whileHover={reduceMotion ? {} : { 
-                scale: 1.1,
-                y: -2 
-              }}
-              whileTap={reduceMotion ? {} : { scale: 0.95 }}
-              className="p-3 rounded-lg bg-white/5 text-white text-xl hover:bg-white/10 transition-all duration-200"
-            >
-              {item.icon}
-            </motion.a>
-          ))}
-        </motion.div>
+        {/* Simplified Social Media (Dinamis dari database) */}
+        {launchingSocialLinks.length > 0 && (
+          <motion.div
+            className="flex flex-wrap justify-center gap-4 mb-8"
+            variants={socialVariants}
+            initial="hidden"
+            animate="visible"
+          >
+            {launchingSocialLinks.map((item) => {
+              const isExternal = /^https?:\/\//i.test(item.url);
+              return (
+                <motion.a
+                  key={item.id}
+                  href={item.url}
+                  target={isExternal ? "_blank" : undefined}
+                  rel={isExternal ? "noopener noreferrer" : undefined}
+                  aria-label={item.label}
+                  title={item.label}
+                  variants={socialVariants}
+                  whileHover={reduceMotion ? {} : {
+                    scale: 1.1,
+                    y: -2,
+                  }}
+                  whileTap={reduceMotion ? {} : { scale: 0.95 }}
+                  className="p-3 rounded-lg bg-white/5 text-white text-xl hover:bg-white/10 transition-all duration-200"
+                >
+                  <SocialIcon platform={item.platform} className="w-5 h-5" />
+                </motion.a>
+              );
+            })}
+          </motion.div>
+        )}
 
         <motion.p
           className="text-gray-400 text-sm"

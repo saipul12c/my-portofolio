@@ -1,12 +1,7 @@
-import { useState, useEffect } from 'react';
-import { motion } from "framer-motion";
-import { 
-  Users, 
-  ArrowRight,
-  Sparkles
-} from 'lucide-react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowLeft, Plus, Sun, Moon, X, CheckCircle2, AlertCircle } from 'lucide-react';
 
-// Import komponen modular
 import CommunityStatistics from './components/CommunityStatistics';
 import CommunityFilters from './components/CommunityFilters';
 import CommunityGrid from './components/CommunityGrid';
@@ -16,139 +11,224 @@ import { useCommunity } from '../../context/useCommunity';
 import communityApi from './lib/communityApi';
 import { uploadMedia } from '../../utils/storageHelper';
 
+const EMPTY_FORM = {
+  name: '',
+  description: '',
+  category: '',
+  members: 0,
+  location: '',
+  contact_email: '',
+  contact_phone: '',
+  contact_website: '',
+  social_media_facebook: '',
+  social_media_twitter: '',
+  social_media_instagram: '',
+  social_media_linkedin: '',
+  tags: [],
+  is_active: true,
+  image_url: '',
+  image_file: null,
+};
+
+const getInitialTheme = () => {
+  try {
+    const saved = localStorage.getItem('komunitas_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'dark';
+};
+
+const getInitialViewMode = () => {
+  try {
+    const saved = localStorage.getItem('komunitas_view_mode');
+    if (saved === 'list' || saved === 'grid') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'grid';
+};
+
 const Komunitas = () => {
   const { setSelectedCommunity: setSelectedCommunityGlobal } = useCommunity();
   const [communities, setCommunities] = useState([]);
-  const [filteredCommunities, setFilteredCommunities] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [statistics, setStatistics] = useState(null);
+
+  const [theme, setTheme] = useState(getInitialTheme);
+  const [viewMode, setViewMode] = useState(getInitialViewMode);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [showActiveOnly, setShowActiveOnly] = useState(true);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage] = useState(8);
-  const [showModal, setShowModal] = useState(false);
-  const [selectedCommunity, setSelectedCommunity] = useState(null);
-  const [statistics, setStatistics] = useState(null);
   const [sortBy, setSortBy] = useState('name');
   const [sortOrder, setSortOrder] = useState('asc');
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    category: '',
-    members: 0,
-    location: '',
-    contact_email: '',
-    contact_phone: '',
-    contact_website: '',
-    social_media_facebook: '',
-    social_media_twitter: '',
-    social_media_instagram: '',
-    social_media_linkedin: '',
-    tags: [],
-    is_active: true,
-    image_url: '',
-    image_file: null
-  });
-  const [editingId, setEditingId] = useState(null);
-  const [showForm, setShowForm] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 9;
 
-  // Fetch data komunitas dari Supabase
-  const fetchCommunities = async () => {
+  const [showModal, setShowModal] = useState(false);
+  const [selectedCommunity, setSelectedCommunity] = useState(null);
+
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [formData, setFormData] = useState(EMPTY_FORM);
+  const [formError, setFormError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const [feedback, setFeedback] = useState(null);
+
+  const showFeedback = useCallback((type, message) => {
+    setFeedback({ type, message });
+  }, []);
+
+  useEffect(() => {
+    if (!feedback) return undefined;
+    const timer = setTimeout(() => setFeedback(null), 5000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('komunitas_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('komunitas_view_mode', viewMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (!deleteTarget) return undefined;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && !isDeleting) setDeleteTarget(null);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [deleteTarget, isDeleting]);
+
+  const fetchCommunities = useCallback(async () => {
     try {
       setLoading(true);
+      setError('');
       const data = await communityApi.communities.list();
       setCommunities(data);
-      setFilteredCommunities(data);
     } catch (err) {
-      setError('Gagal memuat data komunitas');
+      setError('Tidak dapat terhubung ke layanan data komunitas. Periksa koneksi Anda lalu coba lagi.');
       console.error('Error fetching communities:', err);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  // Fetch statistics dari Supabase
-  const fetchStatistics = async () => {
+  const fetchStatistics = useCallback(async () => {
     try {
       const stats = await communityApi.communities.getStats();
       setStatistics(stats);
     } catch (err) {
       console.error('Error fetching statistics:', err);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchCommunities();
     fetchStatistics();
-  }, []);
+  }, [fetchCommunities, fetchStatistics]);
 
-  // Filter dan search
-  useEffect(() => {
-    let filtered = communities;
+  const categories = useMemo(
+    () => [...new Set(communities.map((c) => c.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [communities]
+  );
 
-    if (searchTerm) {
-      filtered = filtered.filter(community =>
-        community.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        community.description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        community.location?.toLowerCase().includes(searchTerm.toLowerCase())
-      );
-    }
+  const categoryCounts = useMemo(() => {
+    const counts = {};
+    communities.forEach((c) => {
+      if (c.category) {
+        counts[c.category] = (counts[c.category] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [communities]);
 
-    if (selectedCategory) {
-      filtered = filtered.filter(community => 
-        community.category === selectedCategory
-      );
-    }
+  const filteredCommunities = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    const list = communities.filter((community) => {
+      if (showActiveOnly && community.is_active === false) return false;
+      if (selectedCategory && community.category !== selectedCategory) return false;
+      if (q) {
+        const matchName = community.name?.toLowerCase().includes(q);
+        const matchDesc = community.description?.toLowerCase().includes(q);
+        const matchLoc = community.location?.toLowerCase().includes(q);
+        const matchTag = community.tags?.some((t) => t.toLowerCase().includes(q));
+        if (!matchName && !matchDesc && !matchLoc && !matchTag) return false;
+      }
+      return true;
+    });
 
-    if (showActiveOnly) {
-      filtered = filtered.filter(community => community.is_active !== false);
-    }
-
-    filtered.sort((a, b) => {
+    return [...list].sort((a, b) => {
       if (sortBy === 'name') {
-        return sortOrder === 'asc' 
-          ? a.name.localeCompare(b.name)
-          : b.name.localeCompare(a.name);
+        const cmp = (a.name || '').localeCompare(b.name || '');
+        return sortOrder === 'asc' ? cmp : -cmp;
       }
       if (sortBy === 'members') {
-        return sortOrder === 'asc' 
-          ? (a.members || 0) - (b.members || 0)
-          : (b.members || 0) - (a.members || 0);
+        const diff = (a.members || 0) - (b.members || 0);
+        return sortOrder === 'asc' ? diff : -diff;
       }
       if (sortBy === 'created_at') {
-        return sortOrder === 'asc'
-          ? new Date(a.created_at) - new Date(b.created_at)
-          : new Date(b.created_at) - new Date(a.created_at);
+        const diff = new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime();
+        return sortOrder === 'asc' ? diff : -diff;
       }
       return 0;
     });
-
-    setFilteredCommunities(filtered);
-    setCurrentPage(1);
   }, [communities, searchTerm, selectedCategory, showActiveOnly, sortBy, sortOrder]);
 
-  // Handlers
-  const handleSearch = (e) => {
-    setSearchTerm(e.target.value);
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedCategory, showActiveOnly, sortBy, sortOrder]);
+
+  const hasActiveFilters = Boolean(searchTerm.trim()) || Boolean(selectedCategory) || !showActiveOnly;
+
+  const totalPages = Math.max(1, Math.ceil(filteredCommunities.length / itemsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const currentItems = filteredCommunities.slice(
+    (safePage - 1) * itemsPerPage,
+    safePage * itemsPerPage
+  );
+
+  const openCreateForm = () => {
+    setEditingId(null);
+    setFormData({ ...EMPTY_FORM });
+    setFormError('');
+    setShowForm(true);
   };
 
-  const handleCategoryFilter = (category) => {
-    setSelectedCategory(category === selectedCategory ? '' : category);
+  const handleResetFilters = () => {
+    setSearchTerm('');
+    setSelectedCategory('');
+    setShowActiveOnly(true);
   };
 
   const handleViewDetails = (community) => {
     setSelectedCommunity(community);
-    // also persist in global context so other pages see this selection
     if (setSelectedCommunityGlobal) setSelectedCommunityGlobal(community);
     setShowModal(true);
   };
 
   const handleEdit = (community) => {
     setFormData({
-      name: community.name,
-      description: community.description,
-      category: community.category,
+      name: community.name || '',
+      description: community.description || '',
+      category: community.category || '',
       members: community.members || 0,
       location: community.location || '',
       contact_email: community.contact?.email || '',
@@ -158,241 +238,331 @@ const Komunitas = () => {
       social_media_twitter: community.social_media?.twitter || '',
       social_media_instagram: community.social_media?.instagram || '',
       social_media_linkedin: community.social_media?.linkedin || '',
-      tags: community.tags || [],
+      tags: Array.isArray(community.tags) ? community.tags : [],
       is_active: community.is_active !== false,
       image_url: community.image_url || '',
-      image_file: null
+      image_file: null,
     });
     setEditingId(community.id);
+    setFormError('');
     setShowForm(true);
     if (setSelectedCommunityGlobal) setSelectedCommunityGlobal(community);
   };
 
-  const handleDelete = async (id) => {
-    if (confirm('Apakah Anda yakin ingin menghapus komunitas ini?')) {
-      try {
-        await communityApi.communities.delete(id);
-        await fetchCommunities();
-        await fetchStatistics();
-      } catch (err) {
-        alert('Error menghapus komunitas');
-        console.error('Error deleting community:', err);
-      }
+  const handleRequestDelete = (target) => {
+    if (typeof target === 'object' && target !== null) {
+      setDeleteTarget(target);
+      return;
+    }
+    const found = communities.find((c) => c.id === target);
+    setDeleteTarget(found || { id: target, name: 'komunitas ini' });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      setIsDeleting(true);
+      await communityApi.communities.delete(deleteTarget.id);
+      await Promise.all([fetchCommunities(), fetchStatistics()]);
+      showFeedback('success', `Komunitas "${deleteTarget.name}" berhasil dihapus.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      showFeedback('error', 'Gagal menghapus komunitas. Silakan coba lagi.');
+      console.error('Error deleting community:', err);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
+    setFormError('');
+
+    if (!formData.name.trim()) {
+      setFormError('Nama komunitas wajib diisi.');
+      return;
+    }
+    if (!formData.category.trim()) {
+      setFormError('Pilih salah satu kategori komunitas.');
+      return;
+    }
+
     try {
+      setIsSubmitting(true);
       let currentImageUrl = formData.image_url;
 
-      // Handle image upload if a new file is selected
       if (formData.image_file) {
         try {
           currentImageUrl = await uploadMedia(formData.image_file, 'media', 'communities');
         } catch (err) {
           console.error('Failed to upload image:', err);
-          // Continue without updating image if upload fails
+          setFormError('Gagal mengunggah gambar. Anda dapat menyimpan tanpa gambar atau mencoba file lain.');
+          setIsSubmitting(false);
+          return;
         }
       }
 
-      // Destructure image_file out of formData for database submission
       const { image_file: _ImageFile, ...submissionData } = formData;
-      
       const communityData = {
         ...submissionData,
+        name: formData.name.trim(),
         image_url: currentImageUrl,
-        members: parseInt(formData.members) || 0,
+        members: Math.max(0, parseInt(formData.members, 10) || 0),
         tags: Array.isArray(formData.tags) ? formData.tags : [],
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
       };
 
       if (editingId) {
         await communityApi.communities.update(editingId, communityData);
+        showFeedback('success', `Perubahan pada "${communityData.name}" tersimpan.`);
       } else {
         await communityApi.communities.create(communityData);
+        showFeedback('success', `Komunitas "${communityData.name}" berhasil ditambahkan.`);
       }
 
-      fetchCommunities();
-      fetchStatistics();
+      await Promise.all([fetchCommunities(), fetchStatistics()]);
       setShowForm(false);
       setEditingId(null);
-      setFormData({
-        name: '',
-        description: '',
-        category: '',
-        members: 0,
-        location: '',
-        contact_email: '',
-        contact_phone: '',
-        contact_website: '',
-        social_media_facebook: '',
-        social_media_twitter: '',
-        social_media_instagram: '',
-        social_media_linkedin: '',
-        tags: [],
-        is_active: true,
-        image_url: '',
-        image_file: null
-      });
+      setFormData({ ...EMPTY_FORM });
     } catch (err) {
-      alert('Error menyimpan komunitas');
+      setFormError('Terjadi kesalahan saat menyimpan data komunitas. Silakan coba lagi.');
       console.error('Error saving community:', err);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleInputChange = (e) => {
     const { name, value, type, checked } = e.target;
-    const newVal = type === 'checkbox' ? checked : (type === 'number' ? (value === '' ? '' : Number(value)) : value);
-    setFormData(prev => ({
+    const newVal =
+      type === 'checkbox'
+        ? checked
+        : type === 'number'
+          ? value === ''
+            ? ''
+            : Number(value)
+          : value;
+    setFormData((prev) => ({
       ...prev,
-      [name]: newVal
+      [name]: newVal,
     }));
   };
 
-  // Pagination
-  const indexOfLastItem = currentPage * itemsPerPage;
-  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentItems = filteredCommunities.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(filteredCommunities.length / itemsPerPage);
-  const categories = [...new Set(communities.map(c => c.category).filter(Boolean))];
+  const handleClearImage = () => {
+    setFormData((prev) => ({ ...prev, image_url: '', image_file: null }));
+  };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[var(--color-gray-900)] flex items-center justify-center">
-        <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-cyan-400"></div>
-      </div>
-    );
-  }
+  const handlePageChange = (page) => {
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
-    <main className="min-h-screen bg-[var(--color-gray-900)] text-white flex flex-col px-6 sm:px-10 md:px-20 relative overflow-hidden">
-      {/* Background glow effects */}
-      <div className="absolute inset-0 -z-10">
-        <div className="absolute top-10 left-10 w-64 h-64 bg-cyan-500/20 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute bottom-10 right-10 w-72 h-72 bg-purple-500/20 rounded-full blur-3xl animate-pulse" />
-        <div className="absolute top-1/2 right-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl animate-pulse animation-delay-2000" />
+    <div
+      className={`komunitas-shell ${theme === 'light' ? 'theme-light' : 'theme-dark'} min-h-screen bg-[var(--theme-bg)] text-[var(--theme-text)] transition-colors`}
+    >
+      {/* Top navigation & action bar */}
+      <header className="border-b border-[var(--theme-border)] bg-[var(--theme-surface)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-2 min-h-[44px] px-2 -ml-2 rounded-lg text-sm font-medium text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Beranda</span>
+          </Link>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              aria-label={theme === 'dark' ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+              className="w-10 h-10 inline-flex items-center justify-center rounded-lg border border-[var(--theme-border)] bg-[var(--theme-bg)] text-[var(--theme-text-muted)] hover:text-[var(--theme-text)] hover:border-[var(--theme-border-strong)] transition-colors"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={openCreateForm}
+              className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-lg bg-[var(--theme-accent)] text-[#020617] text-sm font-semibold hover:bg-[var(--theme-accent-hover)] transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Tambah komunitas</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Editorial directory heading + inline metrics */}
+      <div className="border-b border-[var(--theme-border)] bg-[var(--theme-bg)]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+          <div className="max-w-2xl">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--theme-text)]">
+              Komunitas Indonesia
+            </h1>
+            <p className="mt-2 text-sm sm:text-base text-[var(--theme-text-muted)] leading-relaxed">
+              Jelajahi, kelola, dan temukan komunitas berdasarkan bidang keahlian maupun kota.
+            </p>
+          </div>
+
+          <CommunityStatistics statistics={statistics} loading={loading && !statistics} />
+        </div>
       </div>
 
-      {/* Header Section */}
-      <motion.section
-        className="text-center max-w-4xl mx-auto space-y-8 py-20"
-        initial={{ opacity: 0, y: 40 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.9 }}
-      >
-        <motion.div
-          initial={{ scale: 0.95 }}
-          animate={{ scale: 1 }}
-          transition={{ duration: 0.6 }}
-        >
-          <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold leading-tight bg-gradient-to-r from-cyan-400 via-blue-400 to-purple-500 bg-clip-text text-transparent flex justify-center gap-2 items-center mb-4">
-            <Sparkles className="w-7 h-7 text-cyan-300 animate-pulse" />
-            Komunitas Indonesia
-          </h1>
-          <p className="text-cyan-300 text-sm sm:text-base font-semibold">
-            Temukan dan jelajahi berbagai komunitas menarik di seluruh Indonesia
-          </p>
-        </motion.div>
+      {/* Inline feedback banner */}
+      {feedback && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+          <div
+            role={feedback.type === 'error' ? 'alert' : 'status'}
+            className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm ${
+              feedback.type === 'error'
+                ? 'border-[var(--theme-danger)]/35 bg-[var(--theme-danger-soft)] text-[var(--theme-danger)]'
+                : 'border-[var(--theme-success)]/35 bg-[var(--theme-success-soft)] text-[var(--theme-success)]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5">
+              {feedback.type === 'error' ? (
+                <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{feedback.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              aria-label="Tutup notifikasi"
+              className="p-1 rounded hover:opacity-75 transition-opacity"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
-        <p className="text-gray-300 text-lg sm:text-xl leading-relaxed max-w-3xl mx-auto">
-          Bergabunglah dengan <span className="text-cyan-400 font-semibold">komunitas-komunitas inspiratif</span> yang 
-          membawa <span className="text-purple-400 font-semibold">perubahan positif</span> di berbagai bidang. 
-          Mari berkolaborasi dan tumbuh bersama! 🌟
-        </p>
-      </motion.section>
+      {/* Main directory workspace */}
+      <div>
+        <CommunityFilters
+          searchTerm={searchTerm}
+          onSearchChange={(e) => setSearchTerm(e.target.value)}
+          onClearSearch={() => setSearchTerm('')}
+          selectedCategory={selectedCategory}
+          onCategoryFilter={setSelectedCategory}
+          showActiveOnly={showActiveOnly}
+          onActiveOnlyChange={setShowActiveOnly}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={(nextBy, nextOrder) => {
+            setSortBy(nextBy);
+            setSortOrder(nextOrder);
+          }}
+          categories={categories}
+          categoryCounts={categoryCounts}
+          viewMode={viewMode}
+          onViewModeChange={setViewMode}
+          totalResults={filteredCommunities.length}
+          totalAll={communities.length}
+          hasActiveFilters={hasActiveFilters}
+          onResetFilters={handleResetFilters}
+        />
 
-      {/* Statistics Section */}
-      <CommunityStatistics statistics={statistics} />
+        <CommunityGrid
+          communities={currentItems}
+          loading={loading}
+          error={error}
+          viewMode={viewMode}
+          hasActiveFilters={hasActiveFilters}
+          totalAll={communities.length}
+          onRetry={() => {
+            fetchCommunities();
+            fetchStatistics();
+          }}
+          onResetFilters={handleResetFilters}
+          onAddCommunity={openCreateForm}
+          onViewDetails={handleViewDetails}
+          onEdit={handleEdit}
+          onDelete={handleRequestDelete}
+          currentPage={safePage}
+          totalPages={totalPages}
+          onPageChange={handlePageChange}
+        />
+      </div>
 
-      {/* Filters Section */}
-      <CommunityFilters
-        searchTerm={searchTerm}
-        onSearchChange={handleSearch}
-        selectedCategory={selectedCategory}
-        onCategoryFilter={handleCategoryFilter}
-        showActiveOnly={showActiveOnly}
-        onActiveOnlyChange={setShowActiveOnly}
-        sortBy={sortBy}
-        onSortByChange={setSortBy}
-        sortOrder={sortOrder}
-        onSortOrderChange={setSortOrder}
-        categories={categories}
-        onAddCommunity={() => {
-          setEditingId(null);
-          setFormData({
-            name: '',
-            description: '',
-            category: '',
-            members: 0,
-            location: '',
-            contact_email: '',
-            contact_phone: '',
-            contact_website: '',
-            social_media_facebook: '',
-            social_media_twitter: '',
-            social_media_instagram: '',
-            social_media_linkedin: '',
-            tags: [],
-            is_active: true,
-            image_url: '',
-            image_file: null
-          });
-          setShowForm(true);
-        }}
-      />
-
-      {/* Communities Grid */}
-      <CommunityGrid
-        communities={currentItems}
-        error={error}
-        onRetry={() => { fetchCommunities(); fetchStatistics(); }}
-        onAddCommunity={() => {
-          setEditingId(null);
-          setFormData({
-            name: '',
-            description: '',
-            category: '',
-            members: 0,
-            location: '',
-            contact_email: '',
-            contact_phone: '',
-            contact_website: '',
-            social_media_facebook: '',
-            social_media_twitter: '',
-            social_media_instagram: '',
-            social_media_linkedin: '',
-            tags: [],
-            is_active: true
-          });
-          setShowForm(true);
-        }}
-        onViewDetails={handleViewDetails}
-        onEdit={handleEdit}
-        onDelete={handleDelete}
-        currentPage={currentPage}
-        totalPages={totalPages}
-        onPageChange={setCurrentPage}
-      />
-
-      {/* Community Detail Modal */}
+      {/* Detail Modal */}
       <CommunityModal
         showModal={showModal}
         selectedCommunity={selectedCommunity}
         onClose={() => setShowModal(false)}
+        onEdit={handleEdit}
+        onDelete={handleRequestDelete}
       />
 
-      {/* Community Form Modal */}
+      {/* Add / Edit Form Modal */}
       <CommunityForm
         showForm={showForm}
         editingId={editingId}
         formData={formData}
+        formError={formError}
+        isSubmitting={isSubmitting}
         onInputChange={handleInputChange}
+        onClearImage={handleClearImage}
         onSubmit={handleSubmit}
-        onClose={() => setShowForm(false)}
+        onClose={() => {
+          if (!isSubmitting) setShowForm(false);
+        }}
       />
-    </main>
+
+      {/* Delete Confirmation Dialog */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--theme-overlay)]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-dialog-title"
+          onClick={() => {
+            if (!isDeleting) setDeleteTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-[var(--theme-border-strong)] bg-[var(--theme-surface)] p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2
+              id="delete-dialog-title"
+              className="text-lg font-semibold text-[var(--theme-text)]"
+            >
+              Hapus komunitas?
+            </h2>
+            <p className="mt-2 text-sm text-[var(--theme-text-muted)] leading-relaxed">
+              Anda akan menghapus <strong className="font-semibold text-[var(--theme-text)]">{deleteTarget.name}</strong> dari direktori. Tindakan ini tidak dapat dibatalkan.
+            </p>
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={isDeleting}
+                className="min-h-[44px] px-4 rounded-lg border border-[var(--theme-border-strong)] bg-[var(--theme-bg)] text-sm font-medium text-[var(--theme-text)] hover:bg-[var(--theme-surface-hover)] disabled:opacity-40 transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={isDeleting}
+                className="min-h-[44px] px-5 rounded-lg bg-[var(--theme-danger)] text-white text-sm font-semibold hover:opacity-90 disabled:opacity-60 transition-opacity"
+              >
+                {isDeleting ? 'Menghapus...' : 'Hapus komunitas'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 

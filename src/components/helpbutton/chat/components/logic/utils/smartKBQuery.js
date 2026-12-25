@@ -9,6 +9,7 @@ import { processDeepNeuralQuery, formatNeuralAnswer } from '../../../../../../ut
 import { isGeneralKnowledgeQuestion } from '../../../../../../utils/ai/nlpCore.js';
 import { solveMathQuery } from './mathEngine.js';
 import { buildIndexFromKB, searchIndex } from './tfidfSearch.js';
+import { getActiveSocialLinks, readCachedSocialMediaConfigSync } from '../../../../../../services/socialMediaCore.js';
 
 const QUERY_CACHE = new Map();
 const TFIDF_CACHE = new WeakMap();
@@ -2183,16 +2184,22 @@ function searchExactMatch(query, knowledgeBase, options = {}) {
 
   // 15. Search di Akun Sosial Media & Platform Kontak (/portal, /contact)
   if (lowerQuery.includes('instagram') || lowerQuery.includes('linkedin') || lowerQuery.includes('sosial media') || lowerQuery.includes('sosmed')) {
-    // Dibangun dari data KB (portalPlatforms) agar tidak ada salinan fakta hardcode.
+    // Prioritaskan data dinamis dari cache Supabase (site_social_links), lalu fallback ke KB.
+    const dynamicLinks = getActiveSocialLinks(readCachedSocialMediaConfigSync());
     const platforms = Array.isArray(knowledgeBase.portalPlatforms) ? knowledgeBase.portalPlatforms : [];
-    const platformLines = platforms
-      .filter(p => p && p.platform)
-      .map(p => `• **${p.platform}**: ${p.username ? `[${p.username}](${p.url})` : p.url} — ${p.desc || ''}`)
-      .join('\n');
-    const profileEmail = knowledgeBase.profile?.email || knowledgeBase.profile?.contactEmail || '';
+    const platformLines = dynamicLinks.length > 0
+      ? dynamicLinks
+          .map(p => `• **${p.label}**: ${p.username ? `[${p.username}](${p.url})` : p.url}${p.description ? ` — ${p.description}` : ''}`)
+          .join('\n')
+      : platforms
+          .filter(p => p && p.platform)
+          .map(p => `• **${p.platform}**: ${p.username ? `[${p.username}](${p.url})` : p.url} — ${p.desc || ''}`)
+          .join('\n');
+    const dynamicEmail = dynamicLinks.find(p => p.platform === 'email')?.username || '';
+    const profileEmail = dynamicEmail || knowledgeBase.profile?.email || knowledgeBase.profile?.contactEmail || '';
     const answer = platformLines
-      ? `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nAnda dapat terhubung langsung dengan Syaiful melalui saluran resmi berikut:\n\n${platformLines}${profileEmail ? `\n• **Email**: \`${profileEmail}\`` : ''}\n• **Halaman Kontak**: Kunjungi rute \`/contact\` untuk mengirim pesan langsung.`
-      : `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nAnda dapat terhubung langsung dengan Syaiful melalui saluran resmi berikut:\n\n• **Instagram**: [@saipul16_](https://instagram.com/saipul16_) — Dokumentasi visual & cerita kreatif.\n• **LinkedIn**: [Muhammad Syaiful Mukmin](https://linkedin.com/in/saipul16_) — Koneksi profesional & software engineering.\n• **Website Resmi**: [syaiful-mukmin.netlify.app](/) — Pusat portofolio & SaipulAI.\n• **Halaman Kontak**: Kunjungi rute \`/contact\` untuk mengirim pesan langsung.`;
+      ? `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nAnda dapat terhubung langsung dengan Syaiful melalui saluran resmi berikut:\n\n${platformLines}${profileEmail && !dynamicEmail ? `\n• **Email**: \`${profileEmail}\`` : ''}\n• **Halaman Kontak**: Kunjungi rute \`/contact\` untuk mengirim pesan langsung.`
+      : `🌐 **Akun Sosial Media & Kontak Resmi Muhammad Syaiful Mukmin**\n\nBelum ada tautan media sosial aktif saat ini. Silakan kunjungi rute \`/contact\` untuk mengirim pesan langsung.`;
     results.push({
       source: 'portal_platforms',
       question: 'Kontak & Akun Media Sosial Resmi Syaiful',

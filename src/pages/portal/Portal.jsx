@@ -1,4 +1,4 @@
-import React, { memo, useState, useEffect, useCallback } from 'react';
+import React, { memo, useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 // Layout Components
@@ -6,8 +6,11 @@ import MobileLayout from './components/MobileLayout';
 import DesktopLayout from './components/DesktopLayout';
 
 // Modules & Data
-import { platformData, initialCheckedItems, statsData, addStyles } from './modules';
+import { platformData as fallbackPlatformData, initialCheckedItems, statsData, addStyles } from './modules';
 import { useProfileData } from '../owner/hooks/useProfileData';
+import { useSocialMedia } from '../../context/useSocialMedia';
+import { getSocialIconComponent } from '../../components/social/socialIconMap';
+import { SOCIAL_PLATFORM_META } from '../../services/socialMediaCore';
 import CertificateModal from '../sertif/components/CertificateModal';
 import SEO from '../../components/SEO';
 
@@ -33,6 +36,24 @@ const SocialPortal = () => {
   const [activeTab, setActiveTab] = useState('setup');
   const [stats] = useState(statsData);
   const [selectedCert, setSelectedCert] = useState(null);
+  const { getLinksForPlacement } = useSocialMedia();
+
+  const platformData = useMemo(() => {
+    const dynamicLinks = getLinksForPlacement('portal');
+    if (dynamicLinks.length === 0) return fallbackPlatformData;
+    const mapped = {};
+    dynamicLinks.forEach((item) => {
+      const meta = SOCIAL_PLATFORM_META[item.platform] || SOCIAL_PLATFORM_META.website;
+      const key = mapped[item.platform] ? `${item.platform}_${item.id}` : item.platform;
+      mapped[key] = {
+        icon: getSocialIconComponent(item.platform),
+        color: meta.portalColor,
+        username: item.username || item.label,
+        url: item.url,
+      };
+    });
+    return mapped;
+  }, [getLinksForPlacement]);
 
   // Initialize isMobile directly so mobile devices don't mount DesktopLayout initially
   const [isMobile, setIsMobile] = useState(() => {

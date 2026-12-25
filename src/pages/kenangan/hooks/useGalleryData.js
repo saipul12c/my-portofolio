@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { getMediaRoute } from "../utils/routeHelpers";
 import { filterMediaItems } from "../utils/filterHelpers";
+import { getCachedSocialLinkByPlatform } from "../../../services/socialMediaCore";
 
 function indexMediaItem(item, typeOverride) {
   const type = typeOverride || item.type;
@@ -47,7 +48,7 @@ export const adaptPhotoToGalleryItem = (photo) => {
       followers: 8720,
       bio: "Fotografer & Full Stack Developer 📸",
       social_links: {
-        instagram: "https://instagram.com/saipul16_",
+        instagram: getCachedSocialLinkByPlatform("instagram")?.url || "",
       },
     },
     details: {

@@ -7,9 +7,21 @@ import {
   Tooltip, Legend, ResponsiveContainer, PieChart, Pie, Cell
 } from 'recharts';
 import { monthlyData, platformStats, portfolioSummaryStats } from '../modules/portalData';
+import { useSocialMedia } from '../../../context/useSocialMedia';
+
+function extractGithubUsername(link) {
+  const fromHandle = String(link?.username || '').replace(/^@/, '').trim();
+  if (fromHandle && !/\s/.test(fromHandle)) return fromHandle;
+  const match = String(link?.url || '').match(/github\.com\/([^/?#]+)/i);
+  return match?.[1] || 'saipul12c';
+}
 
 const StatsCharts = memo(() => {
   const summary = portfolioSummaryStats;
+  const { getLinkByPlatform } = useSocialMedia();
+  const githubLink = getLinkByPlatform('github');
+  const githubUrl = githubLink?.url || 'https://github.com/saipul12c';
+  const githubUsername = extractGithubUsername(githubLink);
 
   return (
     <div className="mt-8 pt-8 border-t border-gray-800">
@@ -26,7 +38,7 @@ const StatsCharts = memo(() => {
               <h4 className="text-white font-semibold text-base flex items-center gap-2">
                 GitHub Contribution Graph
                 <span className="text-xs font-medium text-cyan-400 bg-cyan-500/10 border border-cyan-500/20 px-2.5 py-0.5 rounded-full">
-                  @saipul12c
+                  @{githubUsername}
                 </span>
               </h4>
               <p className="text-gray-400 text-xs mt-0.5">
@@ -36,7 +48,7 @@ const StatsCharts = memo(() => {
           </div>
 
           <a
-            href="https://github.com/saipul12c"
+            href={githubUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 text-xs text-cyan-300 hover:text-cyan-200 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 px-3 py-1.5 rounded-lg transition-all duration-200 self-start sm:self-auto"
@@ -48,7 +60,7 @@ const StatsCharts = memo(() => {
 
         <div className="w-full overflow-x-auto pb-2 flex justify-center custom-scrollbar">
           <GitHubCalendar
-            username="saipul12c"
+            username={githubUsername}
             colorScheme="dark"
             blockSize={13}
             blockMargin={4}
