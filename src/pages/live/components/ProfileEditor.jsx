@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Edit, Save, X, AlertCircle, CheckCircle, Shield, User, Mail, Calendar, LogOut, Ban } from 'lucide-react';
+import { Edit, Save, X, AlertCircle, CheckCircle, Shield, User, Mail, Calendar, LogOut, Ban, ExternalLink } from 'lucide-react';
 import { NAME_STYLE_PRESETS } from '../utils/roleUtils';
 
 export const ProfileEditor = ({ 
@@ -12,6 +12,7 @@ export const ProfileEditor = ({
   onSave, 
   onLogout,
   onDirectMessage,
+  onOpenProfilePage,
   onBlockUser,
   loading = false 
 }) => {
@@ -81,33 +82,46 @@ export const ProfileEditor = ({
               <p className="text-xs text-[var(--theme-text-muted)] font-mono">{profile?.email}</p>
             </div>
           </div>
-          {currentUser?.id && profile?.id && String(profile.id) !== String(currentUser.id) && onBlockUser && (
-            <button
-              type="button"
-              onClick={() => onBlockUser(profile)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/25 rounded-xl text-xs font-bold uppercase tracking-wider transition-all"
-            >
-              <Ban className="w-3.5 h-3.5" aria-hidden="true" /> Blokir
-            </button>
-          )}
-          {!canEdit() && currentUser && onDirectMessage && (
-            <button
-              type="button"
-              onClick={() => onDirectMessage()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-500/30 rounded-xl text-xs font-bold uppercase tracking-wider transition-all"
-            >
-              Kirim DM
-            </button>
-          )}
-          {canEdit() && (
-            <button
-              onClick={() => setIsEditing(true)}
-              className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-md shadow-cyan-500/20 active:scale-95"
-            >
-              <Edit className="w-4 h-4" />
-              Edit Profil
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenProfilePage && (
+              <button
+                type="button"
+                onClick={onOpenProfilePage}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 bg-[var(--theme-surface-elevated)] hover:bg-[var(--theme-surface-hover)] text-[var(--theme-text)] border border-[var(--theme-border)] rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                Halaman Profil
+              </button>
+            )}
+            {currentUser?.id && profile?.id && String(profile.id) !== String(currentUser.id) && onBlockUser && (
+              <button
+                type="button"
+                onClick={() => onBlockUser(profile)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-red-500/10 text-red-400 hover:bg-red-500/20 border border-red-500/25 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+              >
+                <Ban className="w-3.5 h-3.5" aria-hidden="true" /> Blokir
+              </button>
+            )}
+            {!canEdit() && currentUser && onDirectMessage && (
+              <button
+                type="button"
+                onClick={() => onDirectMessage()}
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-500/30 rounded-xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+              >
+                Kirim DM
+              </button>
+            )}
+            {canEdit() && (
+              <button
+                type="button"
+                onClick={() => setIsEditing(true)}
+                className="flex items-center gap-2 px-4 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-md shadow-cyan-500/20 active:scale-95 cursor-pointer"
+              >
+                <Edit className="w-4 h-4" aria-hidden="true" />
+                Edit Profil
+              </button>
+            )}
+          </div>
         </div>
         
         <div className="bg-white/[0.02] border border-[var(--theme-border)] rounded-2xl p-5 space-y-4 backdrop-blur-xl">

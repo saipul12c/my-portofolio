@@ -83,6 +83,8 @@ export const ALL_CONSOLE_TABS = [
   'analytics',
   'cms',
   'ads',
+  'social',
+  'livecs',
 ];
 
 export const AVAILABLE_CONSOLE_ROLES = ['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'OPERATOR'];

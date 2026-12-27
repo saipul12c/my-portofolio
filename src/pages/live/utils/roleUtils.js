@@ -165,12 +165,17 @@ export const calculateLevel = (messageCount) => {
 };
 
 export const getNextLevelProgress = (messageCount) => {
-  const currentLevel = calculateLevel(messageCount);
-  const currentExp = messageCount - (currentLevel * 10);
+  const count = Math.max(0, parseInt(messageCount, 10) || 0);
+  const currentLevel = calculateLevel(count);
+  // Level 1 membentang 0–19 pesan pada skema calculateLevel (floor(count/10)||1),
+  // level berikutnya selebar 10 pesan. Exp dihitung dari awal level (tidak negatif).
+  const levelStart = currentLevel <= 1 ? 0 : currentLevel * 10;
+  const expNeeded = (currentLevel <= 1 ? 20 : 10);
+  const currentExp = Math.min(expNeeded, Math.max(0, count - levelStart));
   return {
     currentLevel,
     currentExp,
-    expNeeded: 10,
-    progress: (currentExp / 10) * 100
+    expNeeded,
+    progress: (currentExp / expNeeded) * 100
   };
 };

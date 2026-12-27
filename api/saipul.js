@@ -104,12 +104,86 @@ function appendSessionTurns(sessionId, userText, replyText) {
   entry.updatedAt = Date.now();
 }
 
+const REGENERATE_OPENERS = [
+  'Ini versi dengan penjelasan yang berbeda:\n\n',
+  'Biar tidak monoton, ini cara lain menjelaskannya:\n\n',
+  'Sudut pandang lain untuk pertanyaan yang sama:\n\n',
+  'Berikut redaksi alternatifnya:\n\n',
+];
+const REGENERATE_CLOSERS = [
+  '',
+  '\n\nSilakan beritahu saya bila ada bagian yang ingin diperdalam.',
+  '\n\nSemoga versi ini lebih mudah dipahami ya.',
+];
+
+function normalizeForCompare(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function stripRepeatWrappers(text) {
+  return String(text || '')
+    .replace(/^.*?menanyakan hal yang sama ya\. ini versi penjelasan dari sudut pandang lain:\*?\s*/is, '')
+    .replace(/^.*?(sudut pandang lain|redaksi alternatifnya|penjelasan yang berbeda|cara lain menjelaskannya):\s*/is, '')
+    .trim();
+}
+
+/**
+ * Regenerate harus benar-benar menghasilkan jawaban yang berbeda, bukan
+ * teks yang sama persis. Engine KB bersifat deterministik: query yang sama
+ * menghasilkan jawaban yang sama, dan logika anti-repetisi bawaan hanya
+ * menambah pembungkus (atau malah mengelak pada pengulangan kedua).
+ * Bila inti jawaban ternyata sama dengan jawaban sebelumnya, coba gaya
+ * respon lain dengan riwayat yang sudah dibersihkan dari jawaban lama;
+ * bila tetap sama, bingkai ulang presentasinya (isi faktual tidak diubah).
+ */
+export function applyRegenerateVariation(resObj, query, opts, previousText, nonce) {
+  if (!resObj?.reply || !previousText) return resObj;
+  const corePrev = stripRepeatWrappers(previousText);
+  const replyText = String(resObj.reply);
+  const isDeflection = /sudah diulang beberapa kali/i.test(replyText);
+  const coreReply = stripRepeatWrappers(replyText);
+  const sameCore = isDeflection
+    || normalizeForCompare(coreReply) === normalizeForCompare(corePrev)
+    || normalizeForCompare(replyText) === normalizeForCompare(previousText);
+  if (!sameCore) return resObj;
+
+  const seed = Math.abs(Math.trunc(Number(nonce) || 0)) || 0;
+  const cleanHistory = (Array.isArray(opts.history) ? opts.history : [])
+    .filter((h) => normalizeForCompare(h?.content || h?.text || '') !== normalizeForCompare(previousText));
+  const styles = ['elaborate', 'concise', 'formal', 'technical', 'step-by-step', 'friendly'];
+  for (let i = 0; i < styles.length; i += 1) {
+    const st = styles[(seed + i) % styles.length];
+    try {
+      const alt = generateResponse(query, { ...opts, style: st, history: cleanHistory });
+      const altReply = String(alt?.reply || '');
+      if (altReply
+        && normalizeForCompare(stripRepeatWrappers(altReply)) !== normalizeForCompare(corePrev)
+        && !/sudah diulang beberapa kali/i.test(altReply)) {
+        const altSource = alt.source && typeof alt.source === 'object' && !Array.isArray(alt.source)
+          ? { ...alt.source, variedBy: 'regenerate-style' }
+          : { type: alt.source || 'regenerate-style', variedBy: 'regenerate-style' };
+        return { ...alt, source: altSource };
+      }
+    } catch { /* lanjut ke framing */ }
+  }
+
+  const core = isDeflection || !coreReply ? corePrev : coreReply;
+  const idx = seed % REGENERATE_OPENERS.length;
+  return {
+    ...resObj,
+    reply: `${REGENERATE_OPENERS[idx]}${core}${REGENERATE_CLOSERS[seed % REGENERATE_CLOSERS.length]}`,
+  };
+}
+
 // Stored turns form the context base; client-provided history is appended after them.
-function resolveRequestHistory(sessionId, clientHistory) {
+function resolveRequestHistory(sessionId, clientHistory, accountContext = null) {
   const client = sanitizeHistory(clientHistory);
-  if (!sessionId) return client;
+  const contextItem = accountContext && typeof accountContext === 'string'
+    ? [{ role: 'user', content: `[Konteks akun pengirim: ${accountContext.slice(0, 200)}]` }]
+    : [];
+  if (!sessionId) return [...contextItem, ...client];
   const stored = getSessionTurns(sessionId).map(t => ({ role: t.role, content: t.text }));
-  return [...stored, ...client].slice(-MAX_SESSION_TURNS);
+  return [...contextItem, ...stored, ...client].slice(-MAX_SESSION_TURNS);
 }
 
 function generateRequestId() {
@@ -331,7 +405,7 @@ const KNOWLEDGE_BASE = {
  */
 export function generateResponse(query, opts = 'friendly') {
   const options = typeof opts === 'string' ? { style: opts } : (opts || {});
-  const { style = 'friendly', history = [], model, aiModel, language = 'auto' } = options;
+  const { style = 'friendly', history = [], model, aiModel, language = 'auto', llmPrimary = false } = options;
   const resolvedModel = normalizeModel(model || aiModel);
   const resolvedLanguage = normalizeLanguage(language);
 
@@ -504,7 +578,7 @@ export function generateResponse(query, opts = 'friendly') {
     // 11a. Panggil getSmartReply (Engine Utama Chatbot HelpButton) agar UI & API 100% sinkron
     const unifiedRes = getSmartReply(
       rawText,
-      { responseStyle: style, aiModel: resolvedModel, language: resolvedLanguage, enforcePIIProtection: true, memoryContext: true },
+      { responseStyle: style, aiModel: resolvedModel, language: resolvedLanguage, enforcePIIProtection: true, memoryContext: true, generativeFallback: true, ...(llmPrimary ? { llmPrimary: true, temperature: 0.6, maxNewTokens: 180 } : {}) },
       contextManager ? contextManager.getContext() : [],
       kb,
       null,
@@ -1136,6 +1210,8 @@ export default async function handler(req, res) {
       const model = normalizeModel(parsed.model);
       const language = normalizeLanguage(parsed.language);
       const sessionId = normalizeSessionId(parsed.sessionId);
+    const accountContext = typeof parsed.accountContext === 'string' ? parsed.accountContext.slice(0, 200) : null;
+    const llmPrimary = parsed.llmPrimary === true;
 
       if (!message || typeof message !== 'string' || !message.trim()) {
         return sendJson(400, errorPayload(requestId, 'VALIDATION_ERROR', "Parameter 'message' diperlukan dan tidak boleh kosong."));
@@ -1157,8 +1233,11 @@ export default async function handler(req, res) {
         parsed.sse === true ||
         req.headers?.accept?.includes('text/event-stream');
 
-      const mergedHistory = resolveRequestHistory(sessionId, history);
-      const resObj = generateResponse(message, { style, history: mergedHistory, model, language });
+      const mergedHistory = resolveRequestHistory(sessionId, history, accountContext);
+      const baseResObj = generateResponse(message, { style, history: mergedHistory, model, language, llmPrimary });
+      const resObj = parsed.regenerate === true
+        ? applyRegenerateVariation(baseResObj, message, { style, history: mergedHistory, model, language, llmPrimary }, parsed.previousText, parsed.regenNonce)
+        : baseResObj;
       if (sessionId) appendSessionTurns(sessionId, message, resObj.reply);
       const payloadOpts = { requestId, sessionId, model, language, ad: await resolveApiAd(resObj) };
 
@@ -1293,6 +1372,8 @@ export async function handleNetlifyEvent(event) {
     const model = normalizeModel(parsed.model);
     const language = normalizeLanguage(parsed.language);
     const sessionId = normalizeSessionId(parsed.sessionId);
+    const accountContext = typeof parsed.accountContext === 'string' ? parsed.accountContext.slice(0, 200) : null;
+    const llmPrimary = parsed.llmPrimary === true;
 
     if (!message || typeof message !== 'string' || !message.trim()) {
       return jsonError(400, 'VALIDATION_ERROR', "Parameter 'message' diperlukan dan tidak boleh kosong.");
@@ -1306,8 +1387,11 @@ export async function handleNetlifyEvent(event) {
       return jsonError(400, 'PII_BLOCKED', "Pesan mengandung data sensitif (nomor kartu/NIK/password). Permintaan ditolak.");
     }
 
-    const mergedHistory = resolveRequestHistory(sessionId, history);
-    const resObj = generateResponse(message, { style, history: mergedHistory, model, language });
+    const mergedHistory = resolveRequestHistory(sessionId, history, accountContext);
+    const baseResObj = generateResponse(message, { style, history: mergedHistory, model, language, llmPrimary });
+    const resObj = parsed.regenerate === true
+      ? applyRegenerateVariation(baseResObj, message, { style, history: mergedHistory, model, language, llmPrimary }, parsed.previousText, parsed.regenNonce)
+      : baseResObj;
     if (sessionId) appendSessionTurns(sessionId, message, resObj.reply);
     const payloadOpts = { requestId, sessionId, model, language, ad: await resolveApiAd(resObj) };
     const isStream = parsed.stream === true ||

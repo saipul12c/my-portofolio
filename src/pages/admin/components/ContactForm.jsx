@@ -49,7 +49,7 @@ const ContactForm = memo(({ formAnim }) => {
   const RECAPTCHA_SITE_KEY = import.meta.env.VITE_RECAPTCHA_SITE_KEY;
 
   // Function to save contact via server-side proxy (/api/contact)
-  const saveToSheetDB = async (contactData) => {
+  const saveToSheetDB = async (contactData, tokenOverride) => {
     try {
       const response = await fetch(CONTACT_API_URL, {
         method: 'POST',
@@ -62,7 +62,7 @@ const ContactForm = memo(({ formAnim }) => {
           message: contactData.message,
           date: formatDateForSheetDB(),
           timestamp: new Date().toISOString(),
-          recaptcha_token: recaptchaToken || '',
+          recaptcha_token: tokenOverride ?? recaptchaToken ?? '',
         })
       });
 
@@ -209,8 +209,9 @@ const ContactForm = memo(({ formAnim }) => {
         PUBLIC_KEY
       );
 
-      // Save data to SheetDB
-      await saveToSheetDB(formData);
+      // Save data to SheetDB (token dikirim eksplisit: state React bisa belum
+      // ter-update pada render yang sama dengan executeRecaptcha di atas)
+      await saveToSheetDB(formData, token);
 
       toast.success(
         <div className="flex items-center gap-2">

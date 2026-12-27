@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, X, Users, BookOpen, MessageCircle, Lightbulb } from 'lucide-react';
-import { summarizeMessages } from '../utils/saipulRoomIntegration';
+import { summarizeMessages, generateAiSummaryParagraph } from '../utils/saipulRoomIntegration';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 
 export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChannel = 'umum' }) => {
@@ -43,6 +43,41 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
     if (!isOpen || fetching) return null;
     return summarizeMessages(effectiveMessages);
   }, [isOpen, fetching, effectiveMessages]);
+
+  // Paragraf naratif ditulis Saipul AI secara generatif (bukan template),
+  // di-stream saat modal dibuka; bagian terstruktur di atas tetap dari
+  // summarizeMessages. AbortController membatalkan saat modal ditutup/ganti channel.
+  const [narrativeText, setNarrativeText] = useState('');
+  const [narrativeWriting, setNarrativeWriting] = useState(false);
+  const [narrativeSource, setNarrativeSource] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen || fetching || !summaryData) return undefined;
+    const controller = new AbortController();
+    let active = true;
+    setNarrativeText('');
+    setNarrativeSource(null);
+    setNarrativeWriting(true);
+    generateAiSummaryParagraph(effectiveMessages, {
+      channel: activeChannel,
+      signal: controller.signal,
+      summaryData,
+      onToken: (text) => { if (active && text) setNarrativeText(text); },
+    })
+      .then((result) => {
+        if (!active) return;
+        setNarrativeText(result.text || '');
+        setNarrativeSource(result.source || null);
+        setNarrativeWriting(false);
+      })
+      .catch(() => { if (active) setNarrativeWriting(false); });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+    // summaryData sengaja tidak jadi dependensi: dihitung dari effectiveMessages yang sama.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, fetching, effectiveMessages, activeChannel]);
 
   if (!isOpen) return null;
 
@@ -98,6 +133,32 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
             </p>
           </div>
 
+          {/* Narrative Paragraph (ditulis Saipul AI, streaming) */}
+          <div className="p-4 rounded-2xl bg-[var(--theme-surface-hover)]/60 border border-[var(--theme-border)]">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--theme-text-muted)] mb-2">
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Ringkasan Naratif</span>
+              {narrativeSource && (
+                <span className="ml-auto normal-case tracking-normal px-2 py-0.5 rounded-full text-[10px] font-mono bg-purple-500/15 text-purple-300 border border-purple-500/25">
+                  {narrativeSource === 'local-extractive' ? 'fallback lokal' : 'ditulis Saipul AI'}
+                </span>
+              )}
+            </div>
+            {narrativeWriting && !narrativeText ? (
+              <div className="space-y-2 animate-pulse" aria-label="Saipul sedang menulis paragraf rangkuman">
+                <div className="h-3 rounded bg-white/10 w-full" />
+                <div className="h-3 rounded bg-white/10 w-11/12" />
+                <div className="h-3 rounded bg-white/10 w-2/3" />
+                <p className="text-[11px] text-[var(--theme-text-muted)] pt-1">Saipul sedang menyusun paragraf dari percakapan…</p>
+              </div>
+            ) : (
+              <p className="text-sm leading-relaxed text-[var(--theme-text)] whitespace-pre-line">
+                {narrativeText || 'Paragraf naratif belum tersedia.'}
+                {narrativeWriting && <span className="animate-pulse" aria-hidden="true"> ▍</span>}
+              </p>
+            )}
+          </div>
+
           {/* Key Points */}
           <div>
             <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--theme-text-muted)] mb-2 flex items-center gap-1.5">
@@ -137,12 +198,6 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
             </div>
           )}
 
-          {/* Executive Summary */}
-          <div className="pt-2">
-            <p className="text-xs italic text-[var(--theme-text-muted)] bg-black/20 p-3 rounded-xl border border-white/5">
-              "{summaryData.summary}"
-            </p>
-          </div>
         </div>
 
         )}
@@ -153,8 +208,20 @@ export const AISummarizerModal = ({ isOpen, onClose, messages = [], activeChanne
             <button
               type="button"
               onClick={() => {
-                const text = [`Ringkasan #${activeChannel}`, summaryData.topic, '', ...summaryData.points, '', summaryData.summary].join('\n');
-                navigator.clipboard?.writeText(text).catch(() => {});
+                const parts = [
+                  `Ringkasan #${activeChannel}`,
+                  `Fokus Topik Utama: ${summaryData.topic}`,
+                  '',
+                  'Ringkasan Naratif:',
+                  narrativeText || summaryData.summary,
+                  '',
+                  'Poin Penting Diskusi:',
+                  ...summaryData.points.map((pt) => `- ${pt}`),
+                ];
+                if (summaryData.activeUsers.length > 0) {
+                  parts.push('', `Partisipan Paling Aktif: ${summaryData.activeUsers.join(', ')}`);
+                }
+                navigator.clipboard?.writeText(parts.join('\n')).catch(() => {});
               }}
               className="min-h-[40px] px-4 rounded-xl text-xs font-bold bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] hover:bg-[var(--theme-surface-hover)] transition-colors"
             >

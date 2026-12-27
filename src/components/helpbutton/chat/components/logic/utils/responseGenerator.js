@@ -331,6 +331,48 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     };
   }
 
+  // ===== JALUR UTAMA KHUSUS ROOM: SaipulLM (BPE) SEBELUM FAQ/KB =====
+  // Hanya aktif bila pemanggil menyetel llmPrimary (Live Discussion room);
+  // helpbutton global tidak menyetelnya sehingga perilakunya tidak berubah.
+  // Tokenisasi BPE + generasi bebas menjadi jalur utama jawaban room, dan
+  // hasil yang lolos gate relevansi generateFreeAnswer langsung dipakai.
+  // Query matematika/statistik dan perintah tokenisasi dikecualikan agar
+  // tetap ditangani handler eksaknya di bawah; bila gate relevansi gagal,
+  // alur lanjut ke FAQ/KB seperti biasa.
+  if (settings?.llmPrimary === true) {
+    const looksMathOrStats = /[\d]\s*[+\-*/^]\s*[\d]|(?:integral|turunan|derivative|sqrt|sin|cos|tan|log|abs)|\b(rata-rata|rata rata|mean|median|modus|statistik|probabilitas|peluang|varians|deviasi)\b/i.test(text);
+    const isTokenizeCommand = /^(?:tokenisasi|tokenize|pecah token|cek token|hitung token)\s*[:-]?\s*(.+)$/i.test(msg);
+    if (!looksMathOrStats && !isTokenizeCommand) {
+      try {
+        const genRes = generateFreeAnswer(msg, safeKnowledgeBase || {}, {
+          language: activeLang,
+          temperature: settings?.temperature ?? 0.6,
+          maxNewTokens: Math.min(256, Number(settings?.maxNewTokens) || 180),
+          repeatCount: queryDynamics.isRepeat ? Math.max(1, queryDynamics.repeatCount) : 0,
+          previousText: queryDynamics.isRepeat ? (queryDynamics.previousBotMessage || '') : (settings?.previousText || ''),
+        });
+        if (genRes && genRes.text) {
+          return {
+            text: wrapResponseWithEmotion(genRes.text, emotionData, characterData, settings),
+            language: activeLang,
+            source: {
+              type: 'saipul_lm_primary',
+              model: genRes.modelStats?.model || 'SaipulLM-Hybrid-BPE-v1',
+              tokenCount: genRes.tokenCount,
+              perplexity: genRes.perplexity,
+              sources: genRes.sources,
+            },
+            confidence: 0.82,
+            emotion: emotionData.primary,
+            character: characterData.character,
+          };
+        }
+      } catch (e) {
+        console.warn('SaipulLM primary failed, falling back to KB:', e);
+      }
+    }
+  }
+
   // ===== NEW: FAQ & COMMITMENT INTEGRATION (High Priority) =====
   // Cek FAQ dan Komitmen sebelum greeting untuk memastikan pertanyaan teknis & profil terjawab akurat
   // Data FAQ hanya berbahasa Indonesia (tidak ada answer_en) — untuk pengguna Inggris,
@@ -805,8 +847,10 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
       const promptText = genPromptMatch ? genPromptMatch[1].trim() : msg;
       const genRes = generateFreeAnswer(promptText, safeKnowledgeBase || {}, {
         language: activeLang,
-        temperature: settings?.temperature ?? 0.48,
-        maxNewTokens: settings?.maxNewTokens ?? 68,
+        temperature: settings?.temperature ?? 0.42,
+        maxNewTokens: Math.min(256, Number(settings?.maxNewTokens) || 68),
+        repeatCount: queryDynamics.isRepeat ? Math.max(1, queryDynamics.repeatCount) : 0,
+        previousText: queryDynamics.isRepeat ? (queryDynamics.previousBotMessage || '') : '',
       });
       if (genRes && genRes.text) {
         return {
@@ -897,10 +941,118 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
       } catch { /* elaborasi opsional */ }
     }
 
-    if (queryDynamics.isRepeat && queryDynamics.repeatCount === 1 && !isDetailFollowUp) {
-      knowledgeResponse.text = activeLang === 'en'
-        ? `💡 *You seem to be asking something similar. Let me clarify from another angle:*\n\n${knowledgeResponse.text}`
-        : `💡 *Sepertinya kamu menanyakan hal yang sama ya. Biar makin jelas dari sudut pandang lain:*\n\n${paraphraseContent(knowledgeResponse.text, [], settings)}`;
+    if (queryDynamics.isRepeat && queryDynamics.repeatCount >= 1 && !isDetailFollowUp) {
+      const rc = queryDynamics.repeatCount;
+      const introIdOptions = [
+        '💡 *Sepertinya kamu menanyakan hal yang sama ya. Ini versi penjelasan dari sudut pandang lain:*',
+        '🔄 *Biar tidak monoton, ini cara lain memahami hal tersebut:*',
+        '✨ *Ini ringkasan alternatif dari referensi yang sama:*',
+      ];
+      const introEnOptions = [
+        '💡 *You seem to be asking something similar. Here is another angle:*',
+        '🔄 *To avoid repeating myself, here is a different perspective:*',
+        '✨ *Here is an alternative summary from the same references:*',
+      ];
+      const intro = activeLang === 'en'
+        ? introEnOptions[(rc - 1) % introEnOptions.length]
+        : introIdOptions[(rc - 1) % introIdOptions.length];
+
+      const rawBase = knowledgeResponse.text.trim();
+      const origSource = knowledgeResponse.source || null;
+      const isHighConfExact = origSource?.matchType === 'exact' && (origSource?.score ?? 0) >= 0.85;
+      const sentences = rawBase.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+      const bulletView = sentences.length >= 2
+        ? sentences.map(s => `• ${s}`).join('\n')
+        : paraphraseContent(rawBase, [], settings);
+
+      let variedBody = null;
+      let updatedSource = origSource;
+      let updatedConfidence = knowledgeResponse.confidence;
+
+      // Rotasi 3 strategi agar pengulangan 1, 2, 3, 4+ selalu terasa berbeda & tetap faktual:
+      // - slot 0 (rc=1,4,...): bila exact match akurat, sajikan poin inti + catatan tambahan; selain itu sintesis multi-referensi
+      // - slot 1 (rc=2,5,...): generasi bebas SaipulLM dengan anti-duplikat previousText
+      // - slot 2 (rc=3,6,...): sintesis multi-referensi (atau ringkasan poin inti jika sudah dipakai)
+      const slot = (rc - 1) % 3;
+
+      if (slot === 0) {
+        if (isHighConfExact) {
+          variedBody = bulletView;
+          updatedSource = { ...origSource, variedBy: 'concise_bullets', repeatCount: rc };
+        } else {
+          try {
+            const reasonedAlt = generateReasonedResponse(msg, safeKnowledgeBase || {}, {
+              language: activeLang,
+              style: settings?.responseStyle,
+              maxResults: 4,
+            });
+            if (reasonedAlt && reasonedAlt.text) {
+              variedBody = reasonedAlt.text;
+              updatedConfidence = reasonedAlt.confidence;
+              updatedSource = {
+                type: 'reasoning_synthesis',
+                mode: reasonedAlt.mode,
+                sources: reasonedAlt.sources,
+                sharedConcepts: reasonedAlt.sharedConcepts,
+                originalSource: origSource,
+                repeatCount: rc,
+              };
+            }
+          } catch { /* fallback below */ }
+        }
+      } else if (slot === 1) {
+        try {
+          const genAlt = generateFreeAnswer(msg, safeKnowledgeBase || {}, {
+            language: activeLang,
+            temperature: settings?.temperature ?? 0.42,
+            maxNewTokens: Math.min(256, Number(settings?.maxNewTokens) || 68),
+            repeatCount: rc,
+            previousText: `${queryDynamics.previousBotMessage || ''} ${rawBase}`,
+          });
+          if (genAlt && genAlt.text) {
+            variedBody = genAlt.text;
+            updatedConfidence = 0.76;
+            updatedSource = {
+              type: 'saipul_lm_repeat',
+              model: genAlt.modelStats?.model || 'SaipulLM-Hybrid-BPE-v1',
+              tokenCount: genAlt.tokenCount,
+              perplexity: genAlt.perplexity,
+              sources: genAlt.sources,
+              originalSource: origSource,
+              repeatCount: rc,
+            };
+          }
+        } catch { /* fallback below */ }
+      } else {
+        try {
+          const reasonedAlt = generateReasonedResponse(msg, safeKnowledgeBase || {}, {
+            language: activeLang,
+            style: settings?.responseStyle,
+            maxResults: 4,
+          });
+          if (reasonedAlt && reasonedAlt.text && reasonedAlt.text !== queryDynamics.previousBotMessage) {
+            variedBody = reasonedAlt.text;
+            updatedConfidence = reasonedAlt.confidence;
+            updatedSource = {
+              type: 'reasoning_synthesis',
+              mode: reasonedAlt.mode,
+              sources: reasonedAlt.sources,
+              sharedConcepts: reasonedAlt.sharedConcepts,
+              originalSource: origSource,
+              repeatCount: rc,
+            };
+          }
+        } catch { /* fallback below */ }
+      }
+
+      if (!variedBody) {
+        variedBody = bulletView;
+        updatedSource = { ...(origSource || {}), variedBy: 'fallback_bullets', repeatCount: rc };
+      }
+
+      knowledgeResponse.text = `${intro}\n\n${variedBody}`;
+      knowledgeResponse.source = updatedSource;
+      knowledgeResponse.confidence = updatedConfidence;
     } else if (queryDynamics.suggestedBridge && !knowledgeResponse.text.startsWith('Menyambung') && !knowledgeResponse.text.startsWith('Beralih')) {
       knowledgeResponse.text = `${queryDynamics.suggestedBridge}\n\n${knowledgeResponse.text}`;
     }
@@ -1176,8 +1328,40 @@ export function getSmartReply(msg, settings, conversationContext, safeKnowledgeB
     console.error('Data integration internal error:', e);
   }
 
-  // Try Grounded Multi-Source Reasoning & RAG synthesis before fallback
+  // Try SaipulLM autoregressive generation automatically when no exact KB hit exists,
+  // then fall back to grounded multi-source synthesis & legacy RAG before smart fallback.
   try {
+    if (settings?.generativeFallback !== false) {
+      const autoGen = generateFreeAnswer(msg, safeKnowledgeBase || {}, {
+        language: activeLang,
+        temperature: settings?.temperature ?? 0.42,
+        maxNewTokens: Math.min(256, Number(settings?.maxNewTokens) || 68),
+        repeatCount: queryDynamics.isRepeat ? Math.max(1, queryDynamics.repeatCount) : 0,
+        previousText: queryDynamics.isRepeat ? (queryDynamics.previousBotMessage || '') : '',
+      });
+      if (autoGen && autoGen.text) {
+        let base = (cautionNote ? `${cautionNote}\n\n` : '') + autoGen.text;
+        if (queryDynamics.suggestedBridge && !base.startsWith('Menyambung') && !base.startsWith('Beralih')) {
+          base = `${queryDynamics.suggestedBridge}\n\n${base}`;
+        }
+        const wrapped = wrapResponseWithEmotion(base, emotionData, characterData, settings);
+        return {
+          text: wrapped,
+          language: activeLang,
+          source: {
+            type: 'saipul_lm_auto',
+            model: autoGen.modelStats?.model || 'SaipulLM-Hybrid-BPE-v1',
+            tokenCount: autoGen.tokenCount,
+            perplexity: autoGen.perplexity,
+            sources: autoGen.sources,
+          },
+          confidence: 0.72,
+          emotion: emotionData.primary,
+          character: characterData.character,
+        };
+      }
+    }
+
     const reasonedAnswer = generateReasonedResponse(msg, safeKnowledgeBase || {}, {
       language: activeLang,
       style: settings?.responseStyle,

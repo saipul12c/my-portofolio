@@ -69,7 +69,6 @@ export function ChatbotSettings({
 
   // Debounce timer ref untuk prevent rapid settings saves
   const saveDebounceRef = useRef(null);
-  const lastSaveRef = useRef(null);
 
 
 
@@ -89,11 +88,10 @@ export function ChatbotSettings({
 
     saveDebounceRef.current = setTimeout(() => {
       try {
-        const currentStr = JSON.stringify(lastSaveRef.current || {});
-        const validatedStr = JSON.stringify(validatedSettings || {});
-
-        if (currentStr !== validatedStr) {
-          lastSaveRef.current = validatedSettings; // Update ref immediately before call
+        // Hanya simpan bila validasi benar-benar mengubah nilai. Membandingkan
+        // dengan settings aktif (bukan ref yang mulai kosong) mencegah siklus
+        // simpan ganda — dan penulisan ulang — setiap kali panel dibuka.
+        if (JSON.stringify(validatedSettings || {}) !== JSON.stringify(settings || {})) {
           handleSave(validatedSettings);
         }
       } catch (err) {

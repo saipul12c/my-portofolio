@@ -141,10 +141,17 @@ const getDynamicMaintenanceData = () => {
   };
 };
 
-const getDiscussionRoomData = () => {
-  const runtimeDiscussionMessages = getRuntimeDiscussionMessages();
+const getDiscussionRoomData = (channel = null) => {
+  // Dengan channel: hanya konteks room itu (runtime per-channel, lalu cache
+  // pesan channel tsb). Tanpa channel: perilaku lama (gabungan) untuk pemanggil
+  // di luar konteks room.
+  const runtimeDiscussionMessages = getRuntimeDiscussionMessages(channel);
   if (runtimeDiscussionMessages.length > 0) return runtimeDiscussionMessages;
   try {
+    if (channel) {
+      const cached = getCachedMessages(channel);
+      return Array.isArray(cached) ? cached : [];
+    }
     const cachedUmum = getCachedMessages('umum');
     const cachedProjek = getCachedMessages('projek');
     return [...(Array.isArray(cachedUmum) ? cachedUmum : []), ...(Array.isArray(cachedProjek) ? cachedProjek : [])];
@@ -167,7 +174,7 @@ const extractArray = (data, fallbackKey = null) => {
 /**
  * Mengambil seluruh database mentah yang telah dinormalisasi
  */
-export const getUnifiedKnowledgeBase = () => {
+export const getUnifiedKnowledgeBase = (discussionChannel = null) => {
   const authorProfilesObj = typeof getAuthorProfiles === 'function' ? getAuthorProfiles() : {};
   const authorProfilesList = Array.isArray(authorProfilesObj) ? authorProfilesObj : Object.values(authorProfilesObj || {});
 
@@ -257,7 +264,7 @@ export const getUnifiedKnowledgeBase = () => {
     streamingVideos: extractArray(streamingVideosData),
     streamingShorts: extractArray(streamingShortsData),
     streamingUser: streamingUserData || {},
-    discussionRoom: getDiscussionRoomData(),
+    discussionRoom: getDiscussionRoomData(discussionChannel),
     comingsoon: extractArray(comingSoonData),
     maintenance: getDynamicMaintenanceData(),
     qodam: extractArray(qodamData),
@@ -280,8 +287,10 @@ export const getUnifiedKnowledgeBase = () => {
 /**
  * Statistik ringkas ukuran knowledge base (menghitung kedalaman konten secara akurat tanpa duplikasi)
  */
-export const getKnowledgeStats = () => {
-  const kb = getUnifiedKnowledgeBase();
+export const getKnowledgeStats = (kbInput) => {
+  const kb = kbInput && typeof kbInput === 'object' && Object.keys(kbInput).length > 0
+    ? kbInput
+    : getUnifiedKnowledgeBase();
   let totalItems = 0;
   const counted = new Set();
 

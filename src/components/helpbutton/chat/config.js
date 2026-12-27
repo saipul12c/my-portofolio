@@ -19,6 +19,13 @@ export const DEFAULT_SETTINGS = {
   voiceResponse: false,
   privacyMode: false,
   creativeMode: false,
+  // Mode generatif SaipulLM:
+  // - generativeMode: true -> setiap pertanyaan dicoba dijawab langsung oleh SaipulLM (token-demi-token)
+  // - generativeFallback: true -> otomatis aktif saat tidak ada kecocokan tunggal yang yakin di KB
+  generativeMode: false,
+  generativeFallback: true,
+  temperature: 0.42,
+  maxNewTokens: 68,
   // preferred response style: null = auto, or one of ['concise','formal','friendly','technical','humorous','terse','elaborate','poetic','empathetic','step-by-step']
   responseStyle: null,
   responseSpeed: 'balanced',

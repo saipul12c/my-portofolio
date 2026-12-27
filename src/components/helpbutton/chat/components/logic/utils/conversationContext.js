@@ -248,34 +248,39 @@ export function analyzeQueryDynamics(currentMessage, context) {
   const lastUserMsg = userMessages.length > 0 ? userMessages[userMessages.length - 1] : null;
   const lastBotMsg = botMessages.length > 0 ? botMessages[botMessages.length - 1] : null;
 
-  // 1. Evaluasi Pengulangan (Repetition)
+  // 1. Evaluasi Pengulangan (Repetition) — exact maupun variasi tipis (Jaccard >= 0.85)
   let isRepeat = false;
   let repeatCount = 0;
 
-  if (lastUserMsg) {
-    if (cleanCurrent === lastUserMsg) {
-      isRepeat = true;
-      repeatCount = 1;
-      // Hitung berapa kali berturut-turut diulang
-      for (let i = userMessages.length - 2; i >= 0; i--) {
-        if (userMessages[i] === cleanCurrent) {
-          repeatCount++;
-        } else {
-          break;
-        }
-      }
-    } else {
-      // Jaccard similarity untuk variasi tipis yang pada intinya sama persis
-      const tokensA = new Set(cleanCurrent.split(/\s+/).filter(w => w.length > 2));
-      const tokensB = new Set(lastUserMsg.split(/\s+/).filter(w => w.length > 2));
-      if (tokensA.size > 0 && tokensB.size > 0) {
-        const intersection = [...tokensA].filter(x => tokensB.has(x)).length;
-        const union = new Set([...tokensA, ...tokensB]).size;
-        const sim = intersection / union;
-        if (sim >= 0.85) {
-          isRepeat = true;
-          repeatCount = 1;
-        }
+  const normalizeForCompare = (s) =>
+    String(s || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const isSimilarQuery = (a, b) => {
+    const na = normalizeForCompare(a);
+    const nb = normalizeForCompare(b);
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    const tokensA = new Set(na.split(' ').filter(w => w.length > 2));
+    const tokensB = new Set(nb.split(' ').filter(w => w.length > 2));
+    if (tokensA.size === 0 || tokensB.size === 0) return false;
+    const intersection = [...tokensA].filter(x => tokensB.has(x)).length;
+    const union = new Set([...tokensA, ...tokensB]).size;
+    return union > 0 && (intersection / union) >= 0.85;
+  };
+
+  if (lastUserMsg && isSimilarQuery(cleanCurrent, lastUserMsg)) {
+    isRepeat = true;
+    repeatCount = 1;
+    // Hitung berapa kali berturut-turut diulang (termasuk variasi tipis)
+    for (let i = userMessages.length - 2; i >= 0; i--) {
+      if (isSimilarQuery(cleanCurrent, userMessages[i])) {
+        repeatCount++;
+      } else {
+        break;
       }
     }
   }

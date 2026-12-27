@@ -8,6 +8,7 @@
  */
 
 import { getSynonyms } from './lexicalDatabase.js';
+import { extractKBRecords } from '../../../../../../utils/ai/llm/kbRecords.js';
 
 const STOPWORDS = new Set([
   // Indonesia
@@ -42,26 +43,6 @@ const STOPWORDS = new Set([
   'difference', 'between', 'relationship', 'connect', 'connection', 'combine',
   'explain', 'summarize', 'summary', 'conclusion', 'impact', 'effect', 'reason',
 ]);
-
-const SOURCE_LABELS = {
-  aiBase: 'AI-base',
-  faq: 'FAQ',
-  projects: 'Proyek',
-  blogs: 'Blog',
-  experiences: 'Pengalaman',
-  softskills: 'Soft Skills',
-  specializations: 'Spesialisasi',
-  certificates: 'Sertifikat',
-  languages: 'Tech Stack / Bahasa',
-  education: 'Pendidikan',
-  hobbies: 'Hobi',
-  interests: 'Minat',
-  profile: 'Profil',
-  cards: 'Kartu Keahlian',
-  visiMisi: 'Visi & Misi',
-  academic_kkn: 'Laporan KKN',
-  uploadedData: 'Dokumen Unggahan',
-};
 
 function normalize(text) {
   return String(text || '')
@@ -108,156 +89,22 @@ function expandTokenWithSynonyms(token) {
   return expanded;
 }
 
-function toArray(val) {
-  if (!val) return [];
-  if (Array.isArray(val)) return val;
-  if (typeof val === 'object') return [val];
-  return [];
-}
-
 /**
- * Mengubah seluruh isi KB menjadi kumpulan "passage" referensi seragam.
+ * Mengubah seluruh isi KB menjadi kumpulan "passage" referensi seragam
+ * melalui extractor tunggal extractKBRecords() (Single Source of Truth).
  */
 function buildCorpusFromKB(kb = {}) {
-  const passages = [];
-  const push = (source, title, content, meta = {}) => {
-    const cleanContent = String(content || '').replace(/\s+/g, ' ').trim();
-    if (!cleanContent || cleanContent.length < 15) return;
-    passages.push({
-      source,
-      sourceLabel: SOURCE_LABELS[source] || source,
-      title: String(title || '').replace(/\s+/g, ' ').trim(),
-      content: cleanContent,
-      meta,
-    });
-  };
-
-  // 1. AI-base.json (key -> answer)
-  const aiBaseObj = kb.aiBase || kb.AI || null;
-  if (aiBaseObj && typeof aiBaseObj === 'object' && !Array.isArray(aiBaseObj)) {
-    for (const [q, a] of Object.entries(aiBaseObj)) {
-      if (typeof a === 'string') push('aiBase', q, a);
-    }
-  }
-
-  // 2. FAQ
-  for (const item of toArray(kb.faq || kb.faqs)) {
-    if (item && (item.question || item.answer)) {
-      push('faq', item.question || 'FAQ', item.answer || '');
-    }
-  }
-
-  // 3. Projects
-  for (const p of toArray(kb.projects)) {
-    if (!p) continue;
-    const title = p.title || p.name || 'Proyek';
-    const tech = Array.isArray(p.tech || p.technologies || p.techStack)
-      ? (p.tech || p.technologies || p.techStack).join(', ')
-      : '';
-    const desc = [p.description || p.desc || p.summary || '', tech ? `Teknologi: ${tech}.` : '']
-      .filter(Boolean)
-      .join(' ');
-    push('projects', title, desc, { url: p.demoUrl || p.link || '/projects' });
-  }
-
-  // 4. Blogs
-  for (const b of toArray(kb.blogs)) {
-    if (!b) continue;
-    const title = b.title || 'Artikel Blog';
-    const tags = Array.isArray(b.tags) ? b.tags.join(', ') : '';
-    const desc = [b.excerpt || b.summary || b.description || '', tags ? `Topik: ${tags}.` : '']
-      .filter(Boolean)
-      .join(' ');
-    push('blogs', title, desc, { url: b.slug ? `/blog/${b.slug}` : '/blog' });
-  }
-
-  // 5. Experiences
-  for (const e of toArray(kb.experiences)) {
-    if (!e) continue;
-    const title = [e.role || e.title || e.position, e.company || e.organization].filter(Boolean).join(' — ');
-    const desc = e.description || e.summary || (Array.isArray(e.responsibilities) ? e.responsibilities.join('. ') : '');
-    push('experiences', title || 'Pengalaman', desc);
-  }
-
-  // 6. Soft skills & specializations
-  for (const s of toArray(kb.softskills || kb.skills)) {
-    if (!s) continue;
-    push('softskills', s.name || s.title || s.nama || 'Keahlian', s.description || s.deskripsi || s.desc || '');
-  }
-  for (const s of toArray(kb.specializations)) {
-    if (!s) continue;
-    push('specializations', s.name || s.title || 'Spesialisasi', s.description || s.desc || '');
-  }
-
-  // 7. Certificates
-  for (const c of toArray(kb.certificates)) {
-    if (!c) continue;
-    const title = c.title || c.name || 'Sertifikat';
-    const desc = [c.issuer || c.organizer || '', c.description || c.desc || '', c.date || c.year || '']
-      .filter(Boolean)
-      .join(' — ');
-    push('certificates', title, desc);
-  }
-
-  // 8. Tech stack / languages
-  for (const l of toArray(kb.languages)) {
-    if (!l) continue;
-    const title = l.nama || l.name || l.title || 'Bahasa/Teknologi';
-    const desc = [l.deskripsi || l.description || '', l.penjelasan || ''].filter(Boolean).join(' ');
-    push('languages', title, desc);
-  }
-
-  // 9. Education
-  for (const ed of toArray(kb.education)) {
-    if (!ed) continue;
-    const title = ed.title || ed.name || ed.institution || 'Pendidikan';
-    const desc = ed.description || ed.desc || ed.degree || '';
-    push('education', title, desc);
-  }
-
-  // 10. Hobbies, interests, cards
-  for (const h of toArray(kb.hobbies)) {
-    if (!h) continue;
-    const skills = Array.isArray(h.skills) ? `Keterampilan terkait: ${h.skills.join(', ')}.` : '';
-    push('hobbies', h.title || h.name || 'Hobi', `${h.description || h.desc || ''} ${skills}`.trim());
-  }
-  for (const it of toArray(kb.interests)) {
-    if (!it) continue;
-    push('interests', it.title || it.name || 'Minat', it.description || it.desc || '');
-  }
-  for (const c of toArray(kb.cards)) {
-    if (!c) continue;
-    push('cards', c.title || c.name || 'Profil Keahlian', c.description || c.desc || c.text || '');
-  }
-
-  // 11. Profile & Visi Misi & KKN
-  if (kb.profile && typeof kb.profile === 'object') {
-    const p = kb.profile;
-    const desc = [p.bio, p.description, p.summary, p.about].filter(Boolean).join(' ');
-    push('profile', p.name || 'Profil Muhammad Syaiful Mukmin', desc);
-  }
-  if (kb.visiMisi && typeof kb.visiMisi === 'object') {
-    if (kb.visiMisi.visi) push('visiMisi', 'Visi Utama', kb.visiMisi.visi);
-    if (Array.isArray(kb.visiMisi.misi) && kb.visiMisi.misi.length) {
-      push('visiMisi', 'Misi Strategis', kb.visiMisi.misi.join(' '));
-    }
-  }
-  if (kb.kkn && typeof kb.kkn === 'object') {
-    const k = kb.kkn;
-    const text = [k.title, k.subtitle, k.location, k.period, k.duration].filter(Boolean).join('. ');
-    push('academic_kkn', k.title || 'Laporan KKN Desa Kundan', text);
-  }
-
-  // 12. Uploaded documents
-  for (const u of toArray(kb.uploadedData)) {
-    if (!u) continue;
-    const text = u.text || u.content || u.plainText || u.extractedText || u.preview || '';
-    push('uploadedData', u.fileName || u.source || 'Dokumen Unggahan', String(text).slice(0, 1800), {
-      fileName: u.fileName || null,
-    });
-  }
-
-  return passages;
+  return extractKBRecords(kb, {
+    stripRedactionPlaceholders: false,
+    maxContentChars: 1800,
+    minContentLen: 15,
+  }).map(({ source, sourceLabel, title, content, meta }) => ({
+    source,
+    sourceLabel,
+    title,
+    content,
+    meta,
+  }));
 }
 
 /**
@@ -635,6 +482,14 @@ export function generateReasonedResponse(query, knowledgeBase = {}, options = {}
     && passages[1].score >= 0.30;
 
   if (!isDualStrong && (topScore < 0.42 || topCoverage < 0.34)) {
+    return null;
+  }
+
+  // Gate yang sama dengan jalur generatif: skor menengah + coverage rendah
+  // berarti kata kunci menumpang pada passage yang tidak menjawab. Mode
+  // dual-topic eksplisit (comparison/connection) dikecualikan karena memang
+  // menggabungkan dua passage yang masing-masing sebagian relevan.
+  if (!isDualStrong && topScore < 0.68 && topCoverage < 0.75) {
     return null;
   }
 

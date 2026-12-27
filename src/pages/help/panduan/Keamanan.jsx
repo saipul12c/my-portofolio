@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
 	ShieldCheck, Lock, AlertCircle, FileLock2, ChevronRight,
@@ -9,6 +9,10 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../../context/useAuth';
 import SEO from '../../../components/SEO';
+import { useLiveCsContent } from '../../../hooks/useLiveCsContent';
+import { fetchLiveCsMaintenancePayload, LIVE_CS_MAINTENANCE_ENC_KEY, LIVE_CS_BLOG_ADMIN_ENC_KEY } from '../../../services/liveCsContentService';
+import { DEFAULT_SECURITY_TEXTS } from '../../../data/liveCsContentDefaults';
+import { getLiveCsContext, getLiveCsContextBackPath, hasLiveCsContextAccess, isGatedLiveCsContext, decryptLiveCsPayload, LIVE_CS_MAINTENANCE_PAYLOAD, LIVE_CS_BLOG_ADMIN_PAYLOAD, getStoredLiveCsContextKey } from '../../../data/liveCsContexts';
 
 const ACCENTS = {
 	indigo: {
@@ -46,6 +50,36 @@ const ACCENTS = {
 		bg: 'bg-amber-500/10',
 		border: 'border-amber-500/20',
 		glow: 'shadow-[0_0_20px_rgba(245,158,11,0.08)]'
+	},
+	blue: {
+		text: 'text-blue-400',
+		bg: 'bg-blue-500/10',
+		border: 'border-blue-500/20',
+		glow: 'shadow-[0_0_20px_rgba(59,130,246,0.08)]'
+	},
+	violet: {
+		text: 'text-violet-400',
+		bg: 'bg-violet-500/10',
+		border: 'border-violet-500/20',
+		glow: 'shadow-[0_0_20px_rgba(139,92,246,0.08)]'
+	},
+	emerald: {
+		text: 'text-emerald-400',
+		bg: 'bg-emerald-500/10',
+		border: 'border-emerald-500/20',
+		glow: 'shadow-[0_0_20px_rgba(16,185,129,0.08)]'
+	},
+	rose: {
+		text: 'text-rose-400',
+		bg: 'bg-rose-500/10',
+		border: 'border-rose-500/20',
+		glow: 'shadow-[0_0_20px_rgba(244,63,94,0.08)]'
+	},
+	teal: {
+		text: 'text-teal-400',
+		bg: 'bg-teal-500/10',
+		border: 'border-teal-500/20',
+		glow: 'shadow-[0_0_20px_rgba(20,184,166,0.08)]'
 	}
 };
 
@@ -68,14 +102,6 @@ const itemVariants = {
 	visible: { opacity: 1, y: 0, transition: { duration: 0.22 } }
 };
 
-const CATEGORIES = [
-	'Semua',
-	'Akun & Database',
-	'Infrastruktur & Jaringan',
-	'Komunikasi & Form',
-	'SaipulAI & Sandbox',
-	'Penyimpanan & Sandbox'
-];
 
 const CHAT_MEMORY_EXACT_KEYS = new Set([
 	'saipul_chat_history',
@@ -98,143 +124,7 @@ const CHAT_MEMORY_EXACT_KEYS = new Set([
 	'ai_search_history'
 ]);
 
-const SECURITY_CARDS = [
-	{
-		id: 'secure_storage',
-		category: 'Penyimpanan & Sandbox',
-		accent: 'indigo',
-		icon: <Lock size={20} />,
-		title: 'Secure Storage Layer',
-		desc: 'Seluruh data riwayat dan preferensi dikelola melalui storage engine terisolasi di browser Anda. Meskipun kami meminimalisir persistensi server, kami menyarankan penggunaan Mode Samaran jika Anda berbagi perangkat dengan orang lain.'
-	},
-	{
-		id: 'rate_limiting',
-		category: 'Infrastruktur & Jaringan',
-		accent: 'amber',
-		icon: <Activity size={20} />,
-		title: 'Rate Limiting & Flood Protection',
-		desc: 'Sistem memantau frekuensi permintaan secara real-time untuk mencegah serangan spam dan eksploitasi API. Kami membatasi jumlah interaksi per jendela waktu guna menjaga stabilitas layanan bagi seluruh pengguna.'
-	},
-	{
-		id: 'safety_filter',
-		category: 'SaipulAI & Sandbox',
-		accent: 'red',
-		icon: <ShieldAlert size={20} />,
-		title: 'Safety Content Filter',
-		desc: 'Algoritma kami secara otomatis mendeteksi dan memblokir input yang mengandung pola berbahaya, ilegal, atau upaya bypass instruksi (prompt injection) untuk menjaga etika dan keamanan percakapan.'
-	},
-	{
-		id: 'ai_anonymization',
-		category: 'SaipulAI & Sandbox',
-		accent: 'purple',
-		icon: <Cpu size={20} />,
-		title: 'AI Anonymization Layer',
-		desc: 'Sistem melakukan pemindaian otomatis menggunakan layer anonimisasi sebelum data diproses. Informasi sensitif di-redact secara cerdas untuk memastikan identitas asli Anda tetap terjaga di infrastruktur cloud.'
-	},
-	{
-		id: 'pii_detection',
-		category: 'SaipulAI & Sandbox',
-		accent: 'green',
-		icon: <Zap size={20} />,
-		title: 'Deteksi PII Real-time',
-		desc: 'Sistem kami mendeteksi secara instan data pribadi (PII) seperti NIK, email, atau nomor telepon. Kami memberikan peringatan atau pemblokiran otomatis sebelum informasi sensitif tersebut terkirim keluar dari sandbox lokal Anda.'
-	},
-	{
-		id: 'local_file_processing',
-		category: 'SaipulAI & Sandbox',
-		accent: 'indigo',
-		icon: <FileLock2 size={20} />,
-		title: 'Local-first File Processing',
-		desc: 'Proses ekstraksi data dari file (PDF, XLSX, dsb) dilakukan sepenuhnya secara client-side. File fisik Anda tidak pernah diunggah secara utuh ke server publik; hanya representasi teks yang diproses untuk basis pengetahuan sementara.'
-	},
-	{
-		id: 'infrastructure_security',
-		category: 'Infrastruktur & Jaringan',
-		accent: 'indigo',
-		icon: <Globe size={20} />,
-		title: 'Infrastruktur Keamanan Berlapis',
-		desc: 'Aplikasi ini dilindungi oleh Web Application Firewall (WAF) tingkat enterprise dan mitigasi DDoS otomatis. Seluruh lalu lintas data dienkripsi menggunakan protokol TLS 1.3 yang memastikan data tidak dapat diintersepsi saat dalam perjalanan.'
-	},
-	{
-		id: 'data_lifecycle_purge',
-		category: 'Penyimpanan & Sandbox',
-		accent: 'purple',
-		icon: <RefreshCw size={20} />,
-		title: 'Siklus Hidup Data & Purge Sesi',
-		desc: 'Data interaksi Anda memiliki siklus hidup yang ketat. Setelah sesi berakhir atau tombol \'Reset\' ditekan, sistem secara otomatis membersihkan cache memori sementara. Kami menganut prinsip Privacy by Design di mana retensi data minimal menjadi prioritas utama.'
-	},
-	{
-		id: 'auth_jwt_system',
-		category: 'Akun & Database',
-		accent: 'indigo',
-		icon: <KeyRound size={20} />,
-		title: 'Autentikasi Akun & Hashing Password',
-		desc: 'Pengelolaan akun (/login, /register, /profile) diamankan oleh Supabase Auth. Kata sandi tidak pernah disimpan dalam bentuk teks biasa, melainkan diamankan dengan hashing salt satu arah berstandar industri (bcrypt). Sesi login dikelola melalui JSON Web Token (JWT) yang dienkripsi dan memiliki batas masa berlaku otomatis.'
-	},
-	{
-		id: 'supabase_rls',
-		category: 'Akun & Database',
-		accent: 'cyan',
-		icon: <Server size={20} />,
-		title: 'Row Level Security (RLS) PostgreSQL',
-		desc: 'Arsitektur basis data menerapkan kebijakan Row Level Security (RLS) pada tingkat engine PostgreSQL. Setiap pengguna yang terotentikasi hanya memiliki otorisasi untuk membaca, memperbarui, atau menghapus baris data milik mereka sendiri, mencegah akses ilegal antar pengguna.'
-	},
-	{
-		id: 'admin_route_protection',
-		category: 'Akun & Database',
-		accent: 'purple',
-		icon: <ShieldCheck size={20} />,
-		title: 'Proteksi Rute Administratif (RBAC)',
-		desc: 'Area administratif dan dashboard manajemen konten diproteksi secara ketat melalui guard rute khusus serta verifikasi autentikasi berbasis peran (RBAC). Upaya akses tanpa token otorisasi yang valid akan langsung ditolak atau dialihkan ke halaman login terproteksi.'
-	},
-	{
-		id: 'contact_recaptcha',
-		category: 'Komunikasi & Form',
-		accent: 'cyan',
-		icon: <UserCheck size={20} />,
-		title: 'Proteksi Anti-Bot Formulir (Google reCAPTCHA)',
-		desc: 'Formulir kontak (/contact) dilindungi oleh integrasi Google reCAPTCHA guna membedakan pengunjung manusia dengan bot spammer. Pengiriman pesan dilakukan secara aman melalui protokol EmailJS tanpa mengekspos kredensial server email pribadi ke publik.'
-	},
-	{
-		id: 'live_discussion_security',
-		category: 'Komunikasi & Form',
-		accent: 'indigo',
-		icon: <MessageSquare size={20} />,
-		title: 'Keamanan Komunikasi Real-time (Socket.io)',
-		desc: 'Ruang obrolan langsung (/Live-Discussion) dan komunitas menggunakan koneksi WebSocket (WSS) berenkripsi. Pesan melalui filter sanitasi otomatis untuk mencegah injeksi skrip HTML/JS berbahaya serta dilengkapi pembatasan frekuensi untuk mencegah spamming antar pengguna.'
-	},
-	{
-		id: 'xss_sanitization',
-		category: 'Komunikasi & Form',
-		accent: 'green',
-		icon: <Lock size={20} />,
-		title: 'Sanitasi Konten Dinamis & XSS Defense',
-		desc: 'Semua masukan teks dari pengguna yang ditampilkan ke publik—seperti komentar blog, testimoni, maupun ulasan—dibersihkan melalui parser sanitasi ketat. Sistem menolak elemen berbahaya (script injection, atribut event handler terlarang) demi menjamin keamanan seluruh pengunjung.'
-	}
-];
 
-const SUMMARY_PILLARS = [
-	{
-		icon: <Globe size={16} className="text-emerald-400" />,
-		title: 'Koneksi Aman',
-		desc: 'Komunikasi dua arah selalu menggunakan enkripsi SSL/TLS tingkat tinggi.'
-	},
-	{
-		icon: <Database size={16} className="text-indigo-400" />,
-		title: 'Penyimpanan Lokal',
-		desc: 'Data riwayat disimpan di sandbox browser Anda dan dapat dihapus kapan saja.'
-	},
-	{
-		icon: <Cpu size={16} className="text-cyan-400" />,
-		title: 'Penanganan Data',
-		desc: 'Data hanya diproses untuk memberikan respons yang relevan bagi Anda.'
-	},
-	{
-		icon: <FileText size={16} className="text-fuchsia-400" />,
-		title: 'Audit & Transparansi',
-		desc: 'Semua interaksi dicatat secara anonim untuk peningkatan kualitas sistem.'
-	}
-];
 
 function computeLocalStorageSize() {
 	let totalBytes = 0;
@@ -256,17 +146,64 @@ function computeLocalStorageSize() {
 	return `${(totalBytes / 1048576).toFixed(1)} MB`;
 }
 
-function SectionCard({ icon, title, category, children, accent = 'indigo' }) {
+// Snapshot kondisi keamanan yang benar-benar teramati di perangkat ini.
+// Hanya membaca keberadaan/nama kunci — isi token tidak pernah dibaca.
+function computeSecuritySnapshot() {
+	let chatKeyCount = 0;
+	let hasAuthToken = false;
+	try {
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i);
+			if (!key) continue;
+			const lower = key.toLowerCase();
+			if (lower.startsWith('sb-') && lower.includes('auth-token')) hasAuthToken = true;
+			if (
+				CHAT_MEMORY_EXACT_KEYS.has(lower) ||
+				lower.startsWith('saipul_chat_') ||
+				lower.includes('chat_history') ||
+				lower.startsWith('ai_')
+			) {
+				chatKeyCount += 1;
+			}
+		}
+	} catch {
+		// storage tidak tersedia di konteks ini
+	}
+	let privacyMode = false;
+	try {
+		privacyMode = Boolean(JSON.parse(localStorage.getItem('saipul_settings') || '{}')?.privacyMode);
+	} catch {
+		privacyMode = false;
+	}
+	return {
+		isHttps: typeof window !== 'undefined' && window.location.protocol === 'https:',
+		storageLabel: computeLocalStorageSize(),
+		chatKeyCount,
+		hasAuthToken,
+		privacyMode
+	};
+}
+
+
+const LIVE_CS_ICONS = { Lock, Activity, ShieldAlert, Cpu, Zap, FileLock2, Globe, RefreshCw, KeyRound, Server, ShieldCheck, UserCheck, MessageSquare, Mail, Database, FileText };
+
+function LiveCsIcon({ name, size = 20, className }) {
+	const Icon = LIVE_CS_ICONS[name] || ShieldCheck;
+	return <Icon size={size} className={className} aria-hidden="true" />;
+}
+
+function SectionCard({ id, icon, title, category, children, accent = 'indigo', highlighted = false, highlightLabel }) {
 	const styles = ACCENTS[accent] || ACCENTS.indigo;
 	return (
 		<motion.article
 			variants={itemVariants}
 			whileHover={{ y: -2 }}
-			className={`bg-white/[0.03] backdrop-blur-sm border ${styles.border} ${styles.glow} hover:bg-white/[0.045] rounded-2xl p-4 sm:p-5 transition-colors duration-300 flex flex-col h-full`}
+			id={id}
+			className={`bg-white/[0.03] backdrop-blur-sm border ${styles.border} ${styles.glow} hover:bg-white/[0.045] rounded-2xl p-4 sm:p-5 transition-colors duration-300 flex flex-col h-full ${highlighted ? 'ring-2 ring-indigo-400/70 border-indigo-300/70 scroll-mt-28' : ''}`}
 		>
 			<div className="flex items-start justify-between gap-3 mb-3.5">
 				<div className={`${styles.text} p-2.5 ${styles.bg} rounded-xl shrink-0 border border-white/[0.05]`}>
-					{icon}
+					<LiveCsIcon name={icon} size={20} />
 				</div>
 				{category && (
 					<span className="text-[10px] font-semibold tracking-wider uppercase px-2.5 py-1 rounded-full bg-white/[0.04] text-gray-300 border border-white/[0.08] text-right leading-tight max-w-[68%] truncate">
@@ -280,6 +217,11 @@ function SectionCard({ icon, title, category, children, accent = 'indigo' }) {
 			<p className="mt-2 text-[13px] sm:text-sm text-gray-400 leading-relaxed font-light">
 				{children}
 			</p>
+			{highlighted && highlightLabel && (
+				<span className="mt-3 inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-indigo-500/20 text-indigo-200 border border-indigo-400/40">
+					{highlightLabel}
+				</span>
+			)}
 		</motion.article>
 	);
 }
@@ -306,62 +248,62 @@ function SettingsLink({ to, label, subtitle }) {
 	);
 }
 
-function SecurityHealthWidget({ refreshKey }) {
-	const [status, setStatus] = useState('scanning');
-	const [storageUsage, setStorageUsage] = useState(() => computeLocalStorageSize());
-	const [scanNonce, setScanNonce] = useState(0);
+function SecurityHealthWidget({ refreshKey, title = 'Security Health Check' }) {
+	const [snapshot, setSnapshot] = useState(() => computeSecuritySnapshot());
+	const [lastCheckedAt, setLastCheckedAt] = useState(() => new Date());
 
-	const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-
-	useEffect(() => {
-		setStatus('scanning');
-		const timer = setTimeout(() => {
-			setStatus('secure');
-			setStorageUsage(computeLocalStorageSize());
-		}, 700);
-		return () => clearTimeout(timer);
-	}, [refreshKey, scanNonce]);
-
-	useEffect(() => {
-		const updateStorage = () => setStorageUsage(computeLocalStorageSize());
-		window.addEventListener('storage', updateStorage);
-		window.addEventListener('saipul_chat_cleared', updateStorage);
-		return () => {
-			window.removeEventListener('storage', updateStorage);
-			window.removeEventListener('saipul_chat_cleared', updateStorage);
-		};
+	const refreshSnapshot = useCallback(() => {
+		setSnapshot(computeSecuritySnapshot());
+		setLastCheckedAt(new Date());
 	}, []);
+
+	useEffect(() => {
+		refreshSnapshot();
+	}, [refreshKey, refreshSnapshot]);
+
+	useEffect(() => {
+		window.addEventListener('storage', refreshSnapshot);
+		window.addEventListener('saipul_chat_cleared', refreshSnapshot);
+		window.addEventListener('saipul_settings_updated', refreshSnapshot);
+		return () => {
+			window.removeEventListener('storage', refreshSnapshot);
+			window.removeEventListener('saipul_chat_cleared', refreshSnapshot);
+			window.removeEventListener('saipul_settings_updated', refreshSnapshot);
+		};
+	}, [refreshSnapshot]);
+
+	const { isHttps, storageLabel, chatKeyCount, hasAuthToken, privacyMode } = snapshot;
 
 	const healthRows = [
 		{
 			icon: <Globe size={13} className="text-gray-500 shrink-0" />,
 			label: 'Connection',
-			value: isHttps ? 'TLS 1.3 Encrypted' : 'Local HTTP Mode',
-			valueClass: isHttps ? 'text-emerald-400' : 'text-cyan-400',
-			pulseClass: isHttps ? 'bg-emerald-500' : 'bg-cyan-400'
+			value: isHttps ? 'HTTPS aktif di sesi ini' : 'HTTP — mode lokal tidak terenkripsi',
+			valueClass: isHttps ? 'text-emerald-400' : 'text-amber-300',
+			pulseClass: isHttps ? 'bg-emerald-500' : 'bg-amber-400'
 		},
 		{
 			icon: <ShieldCheck size={13} className="text-gray-500 shrink-0" />,
-			label: 'WAF Status',
-			value: 'Active Protection',
-			valueClass: 'text-indigo-400'
+			label: 'Mode Privasi AI',
+			value: privacyMode ? 'Aktif (incognito)' : 'Nonaktif (auto-save lokal)',
+			valueClass: privacyMode ? 'text-emerald-400' : 'text-amber-300'
 		},
 		{
-			icon: <Server size={13} className="text-gray-500 shrink-0" />,
-			label: 'Database',
-			value: 'Supabase RLS',
-			valueClass: 'text-cyan-400'
+			icon: <KeyRound size={13} className="text-gray-500 shrink-0" />,
+			label: 'Token Sesi Login',
+			value: hasAuthToken ? 'Terdeteksi di perangkat ini' : 'Tidak ada sesi login aktif',
+			valueClass: hasAuthToken ? 'text-cyan-400' : 'text-gray-300'
 		},
 		{
-			icon: <Lock size={13} className="text-gray-500 shrink-0" />,
-			label: 'Local Sandbox',
-			value: status === 'scanning' ? 'Verifying...' : 'Isolated',
-			valueClass: status === 'scanning' ? 'text-amber-300' : 'text-emerald-400'
+			icon: <Database size={13} className="text-gray-500 shrink-0" />,
+			label: 'Kunci Memori Chat',
+			value: `${chatKeyCount} kunci tersimpan`,
+			valueClass: chatKeyCount > 0 ? 'text-gray-200 font-mono' : 'text-emerald-400'
 		},
 		{
 			icon: <Zap size={13} className="text-gray-500 shrink-0" />,
 			label: 'Storage Size',
-			value: storageUsage,
+			value: storageLabel,
 			valueClass: 'text-gray-200 font-mono'
 		}
 	];
@@ -376,16 +318,16 @@ function SecurityHealthWidget({ refreshKey }) {
 				<div className="flex flex-wrap items-center justify-between gap-2 mb-5">
 					<h2 className="text-sm font-semibold text-white/95 flex items-center gap-2 min-w-0">
 						<Activity size={16} className="text-emerald-400 shrink-0" />
-						<span className="truncate">Security Health Check</span>
+						<span className="truncate">{title}</span>
 					</h2>
 					<span
 						className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full border shrink-0 ${
-							status === 'scanning'
-								? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
-								: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+							isHttps
+								? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+								: 'bg-amber-500/10 text-amber-300 border-amber-500/25'
 						}`}
 					>
-						{status === 'scanning' ? 'SCANNING' : 'SYSTEM OPTIMAL'}
+						{isHttps ? 'TERPERIKSA DI PERANGKAT' : 'MODE HTTP LOKAL'}
 					</span>
 				</div>
 
@@ -409,26 +351,19 @@ function SecurityHealthWidget({ refreshKey }) {
 				</div>
 			</div>
 
-			<div className="pt-4 mt-5 border-t border-white/[0.06] space-y-3">
-				<div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-					<motion.div
-						initial={{ width: 0 }}
-						animate={{ width: status === 'scanning' ? '45%' : '100%' }}
-						transition={{ duration: 0.7, ease: 'easeOut' }}
-						className="h-full bg-gradient-to-r from-emerald-500 via-cyan-500 to-indigo-500"
-					/>
-				</div>
-
+			<div className="pt-4 mt-5 border-t border-white/[0.06]">
 				<div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
-					<span>Pemeriksaan klien real-time</span>
+					<span>
+						Diperiksa langsung di perangkat pukul{' '}
+						{lastCheckedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+					</span>
 					<button
 						type="button"
-						onClick={() => setScanNonce((n) => n + 1)}
-						disabled={status === 'scanning'}
-						className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 font-medium cursor-pointer transition-colors"
+						onClick={refreshSnapshot}
+						className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer transition-colors"
 					>
-						<RefreshCw size={12} className={status === 'scanning' ? 'animate-spin' : ''} />
-						<span>Pindai Ulang</span>
+						<RefreshCw size={12} />
+						<span>Periksa Ulang</span>
 					</button>
 				</div>
 			</div>
@@ -440,13 +375,80 @@ export default function Keamanan() {
 	const auth = useAuth() || {};
 	const user = auth.user || null;
 
-	const [activeCategory, setActiveCategory] = useState('Semua');
+	const [searchParams] = useSearchParams();
+	const fromContextId = searchParams.get('from');
+	const rawFromContext = getLiveCsContext(fromContextId);
+	const isGatedCandidate = isGatedLiveCsContext(rawFromContext?.id);
+	const gatedEncKey = rawFromContext?.id === 'blog-admin' ? LIVE_CS_BLOG_ADMIN_ENC_KEY : LIVE_CS_MAINTENANCE_ENC_KEY;
+	const gatedSourcePayload = rawFromContext?.id === 'blog-admin' ? LIVE_CS_BLOG_ADMIN_PAYLOAD : LIVE_CS_MAINTENANCE_PAYLOAD;
+	const [contextUnlocked, setContextUnlocked] = useState(false);
+	const [contextIntro, setContextIntro] = useState('');
+	const [contextLoginPath, setContextLoginPath] = useState('');
+	// Konteks maintenance terenkripsi AES-GCM: fromContext baru terisi setelah
+	// kunci sesi dari halaman login maintenance berhasil mendekripsinya.
+	// URL langsung (tanpa kunci) tidak pernah mengaktifkan konteks ini.
+	const fromContext = !isGatedCandidate ? rawFromContext : contextUnlocked ? rawFromContext : null;
+	const fromAction = searchParams.get('action') || '';
+	const contextQuery = fromContext ? `?from=${encodeURIComponent(searchParams.get('from'))}&action=${encodeURIComponent(fromAction)}` : '';
+	const [activeCategory, setActiveCategory] = useState(() => rawFromContext?.securityCategory || 'Semua');
 	const [pendingAction, setPendingAction] = useState(null); // null | 'chat' | 'all'
 	const [actionFeedback, setActionFeedback] = useState(null);
 	const [storageRefreshKey, setStorageRefreshKey] = useState(0);
+	const { pageConfig: liveCsPage } = useLiveCsContent('security');
+	const pageTexts = liveCsPage.texts || DEFAULT_SECURITY_TEXTS;
+	// Kartu khusus maintenance hanya tampil di konteks maintenance yang tergate sesi.
+	const enabledCards = useMemo(
+		() => (liveCsPage.cards || []).filter((i) => i.enabled !== false && (fromContext?.id === 'maintenance-admin' || i.id !== 'maintenance_guard_system')),
+		[liveCsPage.cards, fromContext]
+	);
+	const enabledPillars = useMemo(() => (liveCsPage.pillars || []).filter((i) => i.enabled !== false), [liveCsPage.pillars]);
+	const securityCategories = useMemo(
+		() => ['Semua', ...new Set(enabledCards.map((c) => c.category).filter(Boolean))],
+		[enabledCards]
+	);
 
 	useEffect(() => {
-		window.scrollTo(0, 0);
+		if (!fromContext) {
+			if (!isGatedCandidate) window.scrollTo(0, 0);
+			return undefined;
+		}
+		const timer = setTimeout(() => {
+			const firstId = fromContext.securityCardIds.find((id) => document.getElementById(`livecs-card-${id}`));
+			const el = firstId ? document.getElementById(`livecs-card-${firstId}`) : null;
+			if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			else window.scrollTo(0, 0);
+		}, 450);
+		return () => clearTimeout(timer);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// Dekripsi konteks maintenance: kunci hanya ada bila pengguna tiba dari
+	// klik tautan di halaman login maintenance. Gagal dekripsi = tetap publik.
+	useEffect(() => {
+		if (!isGatedCandidate) return undefined;
+		let cancelled = false;
+		(async () => {
+			try {
+				if (!hasLiveCsContextAccess(fromContextId)) throw new Error('Gate sesi tidak ada.');
+				const dbRes = await fetchLiveCsMaintenancePayload(gatedEncKey);
+				const payload = await decryptLiveCsPayload(getStoredLiveCsContextKey(), dbRes?.payload || gatedSourcePayload);
+				if (cancelled) return;
+				setContextIntro(payload.securityIntro || '');
+				setContextLoginPath(payload.loginPath || '');
+				setContextUnlocked(true);
+				setTimeout(() => {
+					const firstId = rawFromContext.securityCardIds.find((id) => document.getElementById(`livecs-card-${id}`));
+					const el = firstId ? document.getElementById(`livecs-card-${firstId}`) : null;
+					if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+				}, 500);
+			} catch {
+				if (!cancelled) setActiveCategory('Semua');
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	useEffect(() => {
@@ -456,19 +458,19 @@ export default function Keamanan() {
 	}, [actionFeedback]);
 
 	const categoryCounts = useMemo(() => {
-		const counts = { Semua: SECURITY_CARDS.length };
-		for (const card of SECURITY_CARDS) {
+		const counts = { Semua: enabledCards.length };
+		for (const card of enabledCards) {
 			counts[card.category] = (counts[card.category] || 0) + 1;
 		}
 		return counts;
-	}, []);
+	}, [enabledCards]);
 
 	const filteredCards = useMemo(
 		() =>
 			activeCategory === 'Semua'
-				? SECURITY_CARDS
-				: SECURITY_CARDS.filter((card) => card.category === activeCategory),
-		[activeCategory]
+				? enabledCards
+				: enabledCards.filter((card) => card.category === activeCategory),
+		[activeCategory, enabledCards]
 	);
 
 	const executePurgeChatOnly = useCallback(() => {
@@ -546,8 +548,8 @@ export default function Keamanan() {
 			className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 sm:py-10 lg:pb-24 min-h-screen"
 		>
 			<SEO
-				title="Panduan Keamanan"
-				description="Standar keamanan aplikasi, proteksi autentikasi, RLS, dan perlindungan pengguna pada ekosistem portofolio Syaiful Mukmin."
+				title={pageTexts.seoTitle}
+				description={pageTexts.seoDescription}
 				keywords="Keamanan, Security, Proteksi Data, Syaiful Mukmin"
 				canonicalPath="/live-cs/security"
 			/>
@@ -565,7 +567,7 @@ export default function Keamanan() {
 						Bantuan
 					</Link>
 					<ChevronRight size={13} className="text-gray-600 shrink-0" />
-					<span className="text-indigo-300 font-medium truncate">Keamanan Sistem</span>
+					<span className="text-indigo-300 font-medium truncate">{pageTexts.breadcrumbCurrent}</span>
 				</div>
 
 				<div className="flex items-center gap-2">
@@ -574,17 +576,40 @@ export default function Keamanan() {
 						className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-cyan-300 hover:bg-white/[0.08] transition-colors"
 					>
 						<Settings size={12} />
-						<span>Kontrol Data</span>
+						<span>{pageTexts.mobileControlsLabel}</span>
 					</a>
 					<Link
-						to="/live-cs/privacy"
+						to={`/live-cs/privacy${contextQuery}`}
 						className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/25 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 transition-colors"
 					>
-						<span>Kebijakan Privasi</span>
+						<span>{pageTexts.linkPrivacyLabel}</span>
 						<ArrowRight size={12} />
 					</Link>
 				</div>
 			</nav>
+
+			{fromContext && (
+				<div className="mb-8 bg-gradient-to-r from-indigo-500/10 via-blue-500/5 to-indigo-500/10 border border-indigo-500/30 rounded-2xl p-4 sm:px-5 sm:py-4 flex items-start gap-3.5">
+					<div className="p-2 rounded-xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-400 shrink-0">
+						<ShieldCheck size={18} />
+					</div>
+					<div className="text-xs sm:text-[13px] text-indigo-100/85 leading-relaxed">
+						<p className="font-bold text-indigo-300 uppercase tracking-wider">
+							{fromContext.label} — Anda datang dari halaman {fromAction === 'register' ? 'pendaftaran' : fromAction === 'reset' ? 'atur ulang kata sandi' : 'login'}
+						</p>
+						<p className="mt-1.5">{contextIntro || fromContext.securityIntro}</p>
+						<p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+							<Link to={isGatedCandidate ? contextLoginPath || '/' : getLiveCsContextBackPath(fromContext, fromAction)} className="inline-flex items-center gap-1 font-semibold text-indigo-200 decoration-indigo-500/40 hover:text-white underline underline-offset-2">
+								Kembali ke {fromAction === 'register' ? 'pendaftaran' : 'login'} {fromContext.label}
+								<ArrowRight size={12} />
+							</Link>
+							<button type="button" onClick={() => setActiveCategory('Semua')} className="font-semibold text-indigo-200 decoration-indigo-500/40 hover:text-white underline underline-offset-2 cursor-pointer">
+								Tampilkan semua kategori
+							</button>
+						</p>
+					</div>
+				</div>
+			)}
 
 			{/* Hero Header */}
 			<header className="mb-8 flex flex-col md:flex-row items-center md:items-start justify-between gap-5 text-center md:text-left">
@@ -598,7 +623,7 @@ export default function Keamanan() {
 					<div>
 						<div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-gray-300 mb-2.5">
 							<span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-							<span>{SECURITY_CARDS.length} Lapisan Kontrol Keamanan</span>
+							<span>{enabledCards.length} Lapisan Kontrol Keamanan</span>
 						</div>
 						<h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white uppercase">
 							Security{' '}
@@ -607,7 +632,7 @@ export default function Keamanan() {
 							</span>
 						</h1>
 						<p className="mt-2 text-gray-400 max-w-2xl text-sm sm:text-base font-light italic leading-relaxed">
-							&ldquo;Keamanan bukanlah tujuan akhir, melainkan fondasi dari setiap percakapan cerdas dan seluruh ekosistem digital kami.&rdquo;
+							&ldquo;{pageTexts.heroQuote}&rdquo;
 						</p>
 					</div>
 				</div>
@@ -619,8 +644,8 @@ export default function Keamanan() {
 					<AlertCircle size={18} />
 				</div>
 				<div className="text-xs sm:text-[13px] text-amber-100/85 leading-relaxed">
-					<span className="font-bold text-amber-300 uppercase tracking-wider mr-2">Peringatan:</span>
-					Hindari berbagi KTP/NIK, PIN, atau password. Tim pengembang tidak akan pernah meminta kredensial Anda melalui fitur chat maupun formulir di website ini.
+					<span className="font-bold text-amber-300 uppercase tracking-wider mr-2">{pageTexts.alertTitle}</span>
+					{pageTexts.alertText}
 				</div>
 			</div>
 
@@ -630,7 +655,7 @@ export default function Keamanan() {
 			<div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
 				{/* 1. Security Health Check */}
 				<section className="order-1 lg:col-span-5">
-					<SecurityHealthWidget refreshKey={storageRefreshKey} />
+					<SecurityHealthWidget refreshKey={storageRefreshKey} title={pageTexts.statusTitle} />
 				</section>
 
 				{/* 2. Configuration, Quick Actions & Local Data Controls */}
@@ -642,7 +667,7 @@ export default function Keamanan() {
 						<div className="flex flex-wrap items-center justify-between gap-2 mb-4">
 							<h2 className="text-sm font-semibold text-white/95 flex items-center gap-2">
 								<Settings size={16} className="text-indigo-400 shrink-0" />
-								<span>Konfigurasi &amp; Kontrol Data</span>
+								<span>{pageTexts.controlsTitle}</span>
 							</h2>
 							<span className="text-[10px] font-mono uppercase tracking-wider text-gray-500">
 								Privacy by Design
@@ -653,37 +678,37 @@ export default function Keamanan() {
 							{/* Sub-column A: Navigation Links */}
 							<div className="space-y-2">
 								<SettingsLink
-									to="/live-cs/privacy"
-									label="Kebijakan Privasi"
-									subtitle="Tata kelola data & regulasi PDP"
+									to={`/live-cs/privacy${contextQuery}`}
+									label={pageTexts.linkPrivacyLabel}
+									subtitle={pageTexts.linkPrivacySubtitle}
 								/>
 								{user ? (
 									<SettingsLink
 										to="/profile"
-										label="Profil Akun Anda"
-										subtitle="Kelola kredensial & sesi Anda"
+										label={pageTexts.linkAccountLabel}
+										subtitle={pageTexts.linkAccountSubtitle}
 									/>
 								) : (
 									<SettingsLink
 										to="/help/docs/ai"
-										label="Dokumentasi SaipulAI"
-										subtitle="Arsitektur & panduan asisten AI"
+										label={pageTexts.linkDocsLabel}
+										subtitle={pageTexts.linkDocsSubtitle}
 									/>
 								)}
 								<SettingsLink
 									to="/help/chatbot/settings/privacy"
-									label="Atur Privasi & Samaran"
-									subtitle="Pengaturan privasi SaipulAI"
+									label={pageTexts.linkAiPrivacyLabel}
+									subtitle={pageTexts.linkAiPrivacySubtitle}
 								/>
 								<SettingsLink
 									to="/help/chatbot/settings"
-									label="Global Setup"
-									subtitle="Pengaturan umum asisten AI"
+									label={pageTexts.linkGlobalLabel}
+									subtitle={pageTexts.linkGlobalSubtitle}
 								/>
 								<SettingsLink
 									to="/contact"
-									label="Pusat Bantuan & Kontak"
-									subtitle="Dukungan teknis & pengembang"
+									label={pageTexts.linkContactLabel}
+									subtitle={pageTexts.linkContactSubtitle}
 								/>
 							</div>
 
@@ -697,10 +722,10 @@ export default function Keamanan() {
 									>
 										<div className="min-w-0">
 											<div className="text-xs font-semibold text-amber-300">
-												Bersihkan Riwayat Chat
+												{pageTexts.purgeChatLabel}
 											</div>
 											<div className="text-[11px] text-gray-400">
-												Hanya menghapus memori SaipulAI
+												{pageTexts.purgeChatDesc}
 											</div>
 										</div>
 										<RefreshCw
@@ -716,10 +741,10 @@ export default function Keamanan() {
 									>
 										<div className="min-w-0">
 											<div className="text-xs font-bold text-rose-400 group-hover:text-rose-300">
-												Purge Local Data
+												{pageTexts.purgeAllLabel}
 											</div>
 											<div className="text-[11px] text-gray-400">
-												Hapus sesi, chat &amp; semua data lokal
+												{pageTexts.purgeAllDesc}
 											</div>
 										</div>
 										<Trash2 size={14} className="text-rose-400 shrink-0" />
@@ -743,8 +768,8 @@ export default function Keamanan() {
 												>
 													<p className="leading-relaxed">
 														{pendingAction === 'chat'
-															? 'Hapus cache riwayat percakapan & memori SaipulAI? Preferensi tampilan dan sesi login Anda tetap aman.'
-															: 'Hapus seluruh data lokal (riwayat chat, berkas terunggah, pengaturan, dan sesi login) secara permanen?'}
+															? pageTexts.purgeChatConfirm
+															: pageTexts.purgeAllConfirm}
 													</p>
 													<div className="flex items-center justify-end gap-2">
 														<button
@@ -796,16 +821,16 @@ export default function Keamanan() {
 									<div className="flex items-center gap-2 mb-1.5">
 										<Mail size={13} className="text-emerald-400 shrink-0" />
 										<span className="text-[11px] font-bold text-white/80 uppercase tracking-wider">
-											Security Disclosure
+											{pageTexts.disclosureTitle}
 										</span>
 									</div>
 									<p className="text-[11px] text-gray-400 leading-relaxed">
-										Menemukan celah keamanan? Laporkan secara bertanggung jawab ke{' '}
+										{pageTexts.disclosureBody}{' '}
 										<a
-											href="mailto:uju355@gmail.com?subject=%5BSECURITY%5D%20Laporan%20Kerentanan%20-%20my-porto"
+											href={`mailto:${pageTexts.contactEmail}?subject=${encodeURIComponent(pageTexts.securitySubject)}`}
 											className="text-indigo-400 hover:text-indigo-300 hover:underline font-medium break-all"
 										>
-											uju355@gmail.com
+											{pageTexts.contactEmail}
 										</a>
 										.
 									</p>
@@ -820,10 +845,10 @@ export default function Keamanan() {
 					<div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
 						<div>
 							<h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-								Arsitektur &amp; Proteksi Keamanan
+								{pageTexts.cardsTitle}
 							</h2>
 							<p className="text-xs sm:text-sm text-gray-400 mt-0.5">
-								Menampilkan {filteredCards.length} dari {SECURITY_CARDS.length} kontrol keamanan aktif
+								Menampilkan {filteredCards.length} dari {enabledCards.length} kontrol keamanan aktif
 							</p>
 						</div>
 					</div>
@@ -834,7 +859,7 @@ export default function Keamanan() {
 						aria-label="Filter kategori keamanan"
 						className="flex flex-wrap items-center gap-2 mb-6"
 					>
-						{CATEGORIES.map((cat) => {
+						{securityCategories.map((cat) => {
 							const isActive = activeCategory === cat;
 							return (
 								<button
@@ -880,6 +905,9 @@ export default function Keamanan() {
 									title={card.title}
 									category={card.category}
 									accent={card.accent}
+									id={`livecs-card-${card.id}`}
+									highlighted={(fromContext?.securityCardIds || []).includes(card.id)}
+									highlightLabel={fromContext ? `Relevan untuk ${fromContext.label}` : undefined}
 								>
 									{card.desc}
 								</SectionCard>
@@ -891,14 +919,14 @@ export default function Keamanan() {
 				{/* 4. Bottom Summary Pillars */}
 				<section className="order-4 lg:col-span-12 border-t border-white/[0.07] pt-8 sm:pt-10 mt-2">
 					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-						{SUMMARY_PILLARS.map((item) => (
+						{enabledPillars.map((item) => (
 							<div
 								key={item.title}
 								className="group p-4 sm:p-5 rounded-2xl bg-white/[0.02] border border-white/[0.05] hover:border-indigo-500/25 transition-colors flex flex-col gap-2"
 							>
 								<div className="flex items-center gap-2">
 									<div className="p-1.5 rounded-lg bg-white/[0.04] border border-white/[0.05] shrink-0">
-										{item.icon}
+										<LiveCsIcon name={item.icon} size={16} className={item.iconClass} />
 									</div>
 									<h3 className="text-xs font-bold text-white/85 group-hover:text-indigo-300 transition-colors uppercase tracking-wider">
 										{item.title}
@@ -911,6 +939,11 @@ export default function Keamanan() {
 						))}
 					</div>
 				</section>
+
+				<footer className="order-5 lg:col-span-12 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] font-mono text-gray-500">
+					<span>{pageTexts.footerNote}</span>
+					<span>{pageTexts.updatedLabel}</span>
+				</footer>
 			</div>
 		</motion.div>
 	);

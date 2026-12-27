@@ -517,10 +517,11 @@ export class SaipulGenerativeLM {
   _ngramProbs(ctxIds, table) {
     const V = this.vocabSize;
     const probs = new Float32Array(V);
-    const weights = [0.06, 0.18, 0.30, 0.46]; // unigram, bigram, trigram, 4-gram
+    // Mendukung penuh hingga 5-gram (indeks 0..4 = unigram..5-gram)
+    const weights = [0.04, 0.12, 0.20, 0.28, 0.36];
     let totalWeight = 0;
 
-    // Cek dari order tertinggi (4-gram) ke bigram
+    // Cek dari order tertinggi (maxNgramOrder) ke bigram
     const maxLen = Math.min(this.maxNgramOrder - 1, ctxIds.length);
     for (let len = 1; len <= maxLen; len++) {
       let key = '';
@@ -563,8 +564,10 @@ export class SaipulGenerativeLM {
       topK = 8,
       topP = 0.82,
       repetitionPenalty = 1.25,
+      noRepeatNgramSize = 3,
       neuralWeight = 0.12,
       referenceBoost = 0.80,
+      starterOffset = 0,
       seed = null,
     } = options;
 
@@ -589,13 +592,20 @@ export class SaipulGenerativeLM {
       }
     }
 
-    // Jika sedang dalam mode Q&A dengan referensi aktif, pastikan kita memulai dari kata
-    // yang ada di dalam referensi (bukan acak dari korpus umum) bila konteks akhir belum muncul.
+    // Jika sedang dalam mode Q&A dengan referensi aktif, pilih kata pembuka kalimat
+    // dari referensi (mendukung starterOffset agar pengulangan tidak selalu diawali kata yang sama).
     const seq = [...promptIds];
     const generatedIds = [];
     const generatedSet = new Set();
     if (refTable && seq.length > 0 && seq[seq.length - 1] === this.tokenizer.vocab.get('<A>')) {
-      const firstRefIds = this.tokenizer.encodeIds(String(references[0] || ''));
+      const refSentences = String(references[0] || '')
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 12);
+      const chosenSentence = refSentences.length > 0
+        ? refSentences[Math.abs(starterOffset) % refSentences.length]
+        : String(references[0] || '');
+      const firstRefIds = this.tokenizer.encodeIds(chosenSentence);
       if (firstRefIds.length > 0 && !specialBanned.includes(firstRefIds[0])) {
         const starter = firstRefIds[0];
         seq.push(starter);
@@ -642,15 +652,49 @@ export class SaipulGenerativeLM {
         bSum += p;
       }
 
+      // Terapkan temperature scaling pada distribusi GABUNGAN (bukan hanya cabang neural)
+      // agar parameter temperature benar-benar mengontrol variasi seluruh distribusi token.
+      const invTemp = 1 / Math.max(0.1, temperature);
       if (bSum > 0) {
-        for (let i = 0; i < V; i++) blended[i] /= bSum;
+        let scaledSum = 0;
+        for (let i = 0; i < V; i++) {
+          if (blended[i] > 0) {
+            const normP = blended[i] / bSum;
+            const scaled = Math.pow(normP, invTemp);
+            blended[i] = scaled;
+            scaledSum += scaled;
+          }
+        }
+        if (scaledSum > 0) {
+          for (let i = 0; i < V; i++) blended[i] /= scaledSum;
+        }
+      }
+
+      // No-repeat n-gram blocking: larang pengulangan urutan n-gram yang sama persis
+      const dynamicBanned = [...specialBanned];
+      if (noRepeatNgramSize >= 2 && generatedIds.length >= noRepeatNgramSize - 1) {
+        const prefixLen = noRepeatNgramSize - 1;
+        const tail = generatedIds.slice(-prefixLen);
+        for (let i = 0; i <= generatedIds.length - noRepeatNgramSize; i++) {
+          let match = true;
+          for (let k = 0; k < prefixLen; k++) {
+            if (generatedIds[i + k] !== tail[k]) {
+              match = false;
+              break;
+            }
+          }
+          if (match) {
+            const blockedId = generatedIds[i + prefixLen];
+            if (!dynamicBanned.includes(blockedId)) dynamicBanned.push(blockedId);
+          }
+        }
       }
 
       const nextId = sampleNextToken(blended, generatedSet, {
         topK,
         topP,
         repetitionPenalty,
-        bannedIds: specialBanned,
+        bannedIds: dynamicBanned,
         rng,
       });
 
@@ -688,10 +732,33 @@ export class SaipulGenerativeLM {
     };
   }
 
+  /**
+   * Versi streaming (async generator) dari generate(): memancarkan token
+   * satu per satu agar UI dapat menampilkan efek generasi real-time.
+   */
+  async *generateStream(prompt, options = {}) {
+    const result = this.generate(prompt, options);
+    const partialIds = [];
+    for (let i = 0; i < result.ids.length; i++) {
+      partialIds.push(result.ids[i]);
+      yield {
+        done: false,
+        index: i,
+        id: result.ids[i],
+        token: result.tokens[i],
+        text: this.tokenizer.decode(partialIds, { skipSpecial: true }),
+      };
+    }
+    yield {
+      done: true,
+      ...result,
+    };
+  }
+
   getStats() {
     return {
       model: 'SaipulLM-Hybrid-BPE-v1',
-      architecture: 'BPE Tokenizer + Neural Context LM (tanh + softmax + backprop) + Interpolated 4-gram / Reference Cache LM',
+      architecture: `BPE Tokenizer + Neural Context LM (tanh + softmax + backprop) + Interpolated ${this.maxNgramOrder}-gram / Reference Cache LM`,
       vocabSize: this.tokenizer.vocabSize,
       contextWindow: this.contextWindow,
       embedDim: this.embedDim,

@@ -17,6 +17,7 @@ import { logResponseQuality, saipulAnalytics } from '../utils/analytics';
 import { isSupabaseConfigured, subscribeOnlinePresence } from '../../../../../../lib/supabaseClient';
 import { recordAITopic, getCrossAgentGreeting } from '../../../../../../utils/ai/sessionMemory';
 import { scheduleSilentBenchmarkLearning } from '../../../../../../utils/ai/benchmarkLearner.js';
+import { prewarmModelAsync } from '../../../../../../utils/ai/llm/saipulGenerativeEngine.js';
 import { extractRunnableCodeBlock, runIsolatedJavaScript } from '../../../../../../utils/ai/codeRunner';
 import { streamTextGenerator } from '../utils/streamGenerator.js';
 
@@ -102,15 +103,31 @@ export function useChatbot(knowledgeBase, knowledgeStats) {
     return { ...DEFAULT_SETTINGS };
   });
 
-  // Evaluasi mandiri & pembelajaran otomatis berkala di latar belakang (1 bulan sekali secara senyap)
+  // Evaluasi mandiri & pra-latih SaipulLM secara senyap saat browser idle.
+  // Ditunda sampai KB pertama benar-benar terisi agar tidak melatih model dari
+  // KB kosong (saat jendela dibuka sebelum KB selesai dimuat) dan tidak
+  // bersaing dengan render pertama; internalnya tetap idle-scheduled.
+  const didPrewarmRef = useRef(false);
   useEffect(() => {
+    if (didPrewarmRef.current) return;
+    const hasKB = kbState && (kbState.projects?.length || kbState.faq?.length || kbState.aiBase || kbState.AI || kbState.uploadedData?.length);
+    if (!hasKB) return;
+    didPrewarmRef.current = true;
     try {
       scheduleSilentBenchmarkLearning(kbState);
     } catch {
       // Senyap
     }
+    try {
+      if (settings?.generativeFallback !== false || settings?.generativeMode) {
+        prewarmModelAsync(kbState);
+      }
+    } catch {
+      // Senyap
+    }
+    // Hanya dijalankan sekali (didPrewarmRef); kbState/settings dibaca saat itu.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [kbState]);
 
   // Track agent presence for live support handover
   useEffect(() => {

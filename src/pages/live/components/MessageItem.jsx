@@ -61,6 +61,7 @@ export const MessageItem = memo(
     authorNameStyle = '',
     aiFeedback = 0,
     onAiFeedback,
+    onReportFeedback,
     onRegenerateAi,
     canRegenerateAi = false,
     aiSuggestions = [],
@@ -72,6 +73,9 @@ export const MessageItem = memo(
     formatTime
   }) => {
     const [showMobileActions, setShowMobileActions] = useState(false);
+    const [showFbReasons, setShowFbReasons] = useState(false);
+    const [fbCategory, setFbCategory] = useState('WRONG');
+    const [fbComment, setFbComment] = useState('');
 
     const handleDragEnd = (event, info) => {
       if (info.offset.x > 45 && onReply) {
@@ -468,7 +472,14 @@ export const MessageItem = memo(
                       </button>
                       <button
                         type="button"
-                        onClick={() => onAiFeedback?.(message, -1)}
+                        onClick={() => {
+                          if (aiFeedback === -1) {
+                            setShowFbReasons(false);
+                            onAiFeedback?.(message, -1);
+                          } else {
+                            setShowFbReasons((v) => !v);
+                          }
+                        }}
                         aria-pressed={aiFeedback === -1}
                         aria-label="Balasan AI tidak membantu"
                         title="Tidak membantu"
@@ -486,6 +497,67 @@ export const MessageItem = memo(
                           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" /> Buat ulang
                         </button>
                       )}
+                    </div>
+                  )}
+
+                  {/* Alasan downvote + jembatan ke laporan */}
+                  {showFbReasons && message.username === 'Saipul AI' && (
+                    <div className="mt-2 w-full max-w-md rounded-xl border border-[var(--theme-border)] bg-[var(--theme-surface-elevated)] p-3 space-y-2.5">
+                      <p className="text-[11px] font-bold text-[var(--theme-text)]">Kenapa jawaban ini kurang membantu?</p>
+                      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Alasan tidak membantu">
+                        {[
+                          ['WRONG', 'Jawaban salah'],
+                          ['IRRELEVANT', 'Tidak relevan'],
+                          ['TOO_SHORT', 'Terlalu singkat'],
+                          ['TOO_LONG', 'Terlalu panjang'],
+                          ['RUDE', 'Tidak sopan'],
+                          ['OTHER', 'Lainnya'],
+                        ].map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            role="radio"
+                            aria-checked={fbCategory === id}
+                            onClick={() => setFbCategory(id)}
+                            className={`px-2.5 py-1.5 min-h-[32px] rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${fbCategory === id ? 'bg-red-500/20 border-red-400/50 text-red-300' : 'border-[var(--theme-border)] text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)]'}`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        value={fbComment}
+                        onChange={(e) => setFbComment(e.target.value)}
+                        maxLength={300}
+                        placeholder="Komentar opsional…"
+                        aria-label="Komentar feedback"
+                        className="w-full min-h-[38px] px-3 rounded-lg bg-[var(--theme-surface)] border border-[var(--theme-border)] text-xs text-[var(--theme-text)] focus:outline-none focus:border-red-400/60"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => { onAiFeedback?.(message, -1, { category: fbCategory, comment: fbComment }); setShowFbReasons(false); }}
+                          className="px-3 py-2 min-h-[36px] rounded-lg bg-red-500 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          Kirim Feedback
+                        </button>
+                        {onReportFeedback && (
+                          <button
+                            type="button"
+                            onClick={() => { onReportFeedback(message, { category: fbCategory, comment: fbComment }); setShowFbReasons(false); }}
+                            className="px-3 py-2 min-h-[36px] rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-bold cursor-pointer"
+                          >
+                            Laporkan Balasan Ini
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowFbReasons(false)}
+                          className="px-3 py-2 min-h-[36px] rounded-lg text-[11px] font-semibold text-[var(--theme-text-muted)] hover:bg-[var(--theme-surface-hover)] cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

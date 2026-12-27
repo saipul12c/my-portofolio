@@ -24,6 +24,8 @@ import {
   recordServerLoginAttempt,
 } from '../../../services/maintenanceEnterpriseService';
 import { MAINTENANCE_ADMIN_DASHBOARD_PATH } from '../../../config/maintenanceRoutes';
+import AuthLegalLinks from '../../../components/auth/AuthLegalLinks';
+import { LIVE_CS_MAINTENANCE_KEY_B64 } from './liveCsMaintenanceKey';
 
 const ATTEMPTS_KEY = 'saipul_m_gate_attempts';
 const MAX_FAILED_ATTEMPTS = 5;
@@ -410,6 +412,7 @@ export default function MaintenanceAdminLogin() {
           <div className="mt-6 pt-5 border-t border-white/10 text-[11px] text-gray-400 space-y-1.5">
             <p>• Verifikasi server Supabase Auth + RLS role wajib terpenuhi.</p>
             <p>• Halaman ini diproteksi rate-limit dan diblokir dari mesin pencari (`noindex`).</p>
+            <AuthLegalLinks context="maintenance-admin" action="login" className="pt-1.5 text-gray-400" encryptedContextKey={LIVE_CS_MAINTENANCE_KEY_B64} />
           </div>
         </div>
       </motion.div>

@@ -2379,5 +2379,1073 @@ ALTER TABLE public.messages ADD COLUMN IF NOT EXISTS ai_via TEXT;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS ai_disabled BOOLEAN DEFAULT false NOT NULL;
 
 -- ==============================================================================
+-- 21. PROFIL PUBLIK LANJUTAN, PRIVASI, NOTIFIKASI & LAPORAN PROFIL
+-- ==============================================================================
+-- Kolom publik tambahan pada profil pengguna (/Live-Discussion/profile).
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS cover_url TEXT DEFAULT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS pronouns TEXT DEFAULT '' NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS location TEXT DEFAULT '' NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS website_url TEXT DEFAULT '' NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS github_url TEXT DEFAULT '' NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS favorite_channel TEXT DEFAULT 'umum' NOT NULL;
+-- 'online' | 'busy' | 'invisible' (invisible = tidak terlihat online oleh orang lain)
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS presence_status TEXT DEFAULT 'online' NOT NULL;
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS ai_style TEXT DEFAULT 'friendly' NOT NULL;
+-- {"showOnline":true,"showActivity":true,"dmPolicy":"members|verified|staff|nobody"}
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS privacy_settings JSONB
+  DEFAULT '{"showOnline":true,"showActivity":true,"dmPolicy":"members"}'::jsonb NOT NULL;
+-- {"mentions":true,"dms":true,"sound":true}
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS notification_settings JSONB
+  DEFAULT '{"mentions":true,"dms":true,"sound":true}'::jsonb NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'presence_status_check') THEN
+    ALTER TABLE public.users ADD CONSTRAINT presence_status_check
+      CHECK (presence_status IN ('online', 'busy', 'invisible'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'public_profile_lengths') THEN
+    ALTER TABLE public.users ADD CONSTRAINT public_profile_lengths CHECK (
+      char_length(pronouns) <= 30
+      AND char_length(location) <= 80
+      AND char_length(website_url) <= 500
+      AND char_length(github_url) <= 500
+      AND char_length(favorite_channel) <= 40
+      AND char_length(ai_style) <= 30
+    );
+  END IF;
+END $$;
+
+-- Laporan profil (selain laporan pesan): message_id boleh NULL bila reported_user_id terisi.
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS reported_user_id UUID REFERENCES public.users(id) ON DELETE CASCADE;
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS reported_from TEXT DEFAULT 'message' NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_reports_reported_user_id ON public.reports(reported_user_id);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'reports_target_check') THEN
+    ALTER TABLE public.reports ADD CONSTRAINT reports_target_check
+      CHECK (message_id IS NOT NULL OR reported_user_id IS NOT NULL);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'reports_from_check') THEN
+    ALTER TABLE public.reports ADD CONSTRAINT reports_from_check
+      CHECK (reported_from IN ('message', 'profile'));
+  END IF;
+END $$;
+
+-- Direktori profil publik diperluas; presence disamarkan bila pemilik menyembunyikan status online
+-- dan pemanggil bukan pemilik/staff. notification_settings & ai_style TIDAK ikut terekspos.
+DROP FUNCTION IF EXISTS public.get_public_profiles();
+CREATE OR REPLACE FUNCTION public.get_public_profiles()
+RETURNS TABLE (
+    id UUID,
+    nama TEXT,
+    role TEXT,
+    status TEXT,
+    message_count INTEGER,
+    bio TEXT,
+    custom_status TEXT,
+    is_shadowbanned BOOLEAN,
+    tanggal_daftar TIMESTAMP WITH TIME ZONE,
+    last_message_at TIMESTAMP WITH TIME ZONE,
+    avatar_url TEXT,
+    cover_url TEXT,
+    pronouns TEXT,
+    location TEXT,
+    website_url TEXT,
+    github_url TEXT,
+    favorite_channel TEXT,
+    presence_status TEXT,
+    privacy_settings JSONB,
+    name_style TEXT
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT
+        u.id,
+        u.nama,
+        u.role,
+        u.status,
+        u.message_count,
+        u.bio,
+        u.custom_status,
+        u.is_shadowbanned,
+        u.tanggal_daftar,
+        u.last_message_at,
+        u.avatar_url,
+        u.cover_url,
+        u.pronouns,
+        u.location,
+        u.website_url,
+        u.github_url,
+        u.favorite_channel,
+        CASE
+          WHEN COALESCE((u.privacy_settings ->> 'showOnline')::BOOLEAN, true) = false
+               AND (select auth.uid()) IS DISTINCT FROM u.id
+               AND NOT public.is_staff((select auth.uid()))
+          THEN 'invisible'
+          ELSE u.presence_status
+        END AS presence_status,
+        COALESCE(u.privacy_settings, '{"showOnline":true,"showActivity":true,"dmPolicy":"members"}'::jsonb),
+        u.name_style
+    FROM public.users u
+    WHERE u.status != 'banned';
+$$;
+GRANT EXECUTE ON FUNCTION public.get_public_profiles() TO authenticated, anon;
+
+-- View profiles mengikuti kolom baru (security_invoker tetap berlaku).
+DROP VIEW IF EXISTS public.profiles;
+CREATE OR REPLACE VIEW public.profiles
+WITH (security_invoker = true)
+AS
+SELECT
+    id,
+    nama,
+    role,
+    status,
+    message_count,
+    bio,
+    custom_status,
+    mute_until,
+    is_shadowbanned,
+    tanggal_daftar,
+    ban_reason,
+    mute_reason,
+    last_message_at,
+    CASE
+        WHEN (select auth.uid()) = id OR (select public.is_staff((select auth.uid())))
+        THEN email
+        ELSE NULL
+    END as email,
+    avatar_url,
+    cover_url,
+    pronouns,
+    location,
+    website_url,
+    github_url,
+    favorite_channel,
+    presence_status,
+    privacy_settings,
+    notification_settings,
+    ai_style,
+    name_style
+FROM public.users;
+
+-- Penegakan dmPolicy penerima pada trigger DM: berlaku hanya untuk DM pertama
+-- (belum ada percakapan dua arah sebelumnya), balasan atas DM yang sudah masuk tetap boleh.
+CREATE OR REPLACE FUNCTION public.check_dm_initiation()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_can BOOLEAN;
+  v_has_prior BOOLEAN;
+  v_dm_policy TEXT;
+BEGIN
+  IF (select auth.uid()) IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT role INTO v_role FROM public.users WHERE id = NEW.sender_id;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.live_direct_messages d
+    WHERE (d.sender_id = NEW.sender_id AND d.recipient_id = NEW.recipient_id)
+       OR (d.sender_id = NEW.recipient_id AND d.recipient_id = NEW.sender_id)
+  ) INTO v_has_prior;
+
+  SELECT COALESCE(privacy_settings ->> 'dmPolicy', 'members')
+    INTO v_dm_policy
+  FROM public.users WHERE id = NEW.recipient_id;
+
+  IF NOT v_has_prior AND NEW.sender_id <> NEW.recipient_id THEN
+    IF v_dm_policy = 'nobody' THEN
+      RAISE EXCEPTION 'Pengguna ini tidak menerima DM baru.';
+    ELSIF v_dm_policy = 'staff' AND public.get_role_level(v_role) < 5 THEN
+      RAISE EXCEPTION 'Pengguna ini hanya menerima DM dari moderator/staff.';
+    ELSIF v_dm_policy = 'verified' AND public.get_role_level(v_role) < 2 THEN
+      RAISE EXCEPTION 'Pengguna ini hanya menerima DM dari anggota terverifikasi ke atas.';
+    END IF;
+  END IF;
+
+  -- USER biasa tidak bisa memulai DM ke orang yang belum pernah menghubunginya.
+  IF v_role = 'USER' AND NOT v_has_prior THEN
+    SELECT COALESCE((value -> 'USER' ->> 'canInitiateDm')::BOOLEAN, false)
+      INTO v_can FROM public.system_config WHERE key = 'role_permissions';
+    IF NOT COALESCE(v_can, false) THEN
+      RAISE EXCEPTION 'Pengguna baru hanya dapat membalas DM yang sudah masuk. Verified ke atas dapat memulai DM.';
+    END IF;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_dm_check_initiation ON public.live_direct_messages;
+CREATE TRIGGER on_dm_check_initiation
+  BEFORE INSERT ON public.live_direct_messages
+  FOR EACH ROW EXECUTE PROCEDURE public.check_dm_initiation();
+
+-- ==============================================================================
+-- 22. MODERASI OTOMATIS SAIPUL AI (PERINGATAN -> MUTE -> SHADOWBAN -> BAN)
+-- ==============================================================================
+-- Saipul AI diberi wewenang moderasi terstruktur & berjenjang yang ditegakkan
+-- server-side (trigger DB, tidak dapat dilewati klien):
+--   deteksi kata kasar/ancaman (BEFORE, pesan dibatalkan) dan spam-ulang/
+--   banjir/link berlebihan (AFTER, pesan pelanggar dihapus), lalu jenjang:
+--   poin kumulatif 90 hari: 1=peringatan, 2=mute 1 hari, 3-4=mute 7 hari,
+--   5=shadowban+mute 7 hari, >=6=ban permanen. Setiap kejadian tercatat
+--   sebagai "kasus" (ai_moderation_cases) + peringatan + audit log; akun
+--   tetap dapat mengajukan banding seperti sanksi manual.
+-- Penjelasan sanksi ke room ditulis generatif oleh edge function
+-- `live-ai-moderate` (bukan template), dipicu klien room saat kasus pending.
+-- Matikan seluruhnya via system_config 'ai_moderation' {"enabled": false}.
+
+CREATE TABLE IF NOT EXISTS public.ai_moderation_cases (
+  id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+  message_id UUID REFERENCES public.messages(id) ON DELETE SET NULL,
+  channel TEXT NOT NULL DEFAULT 'umum',
+  target_user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  severity_points INTEGER NOT NULL DEFAULT 1,
+  cumulative_points INTEGER NOT NULL DEFAULT 1,
+  action_taken TEXT NOT NULL,
+  evidence TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending', -- pending|processing|explained|failed
+  explanation TEXT,
+  explanation_message_id UUID REFERENCES public.messages(id) ON DELETE SET NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc', now()) NOT NULL,
+  updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc', now()) NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_mod_cases_target_created
+  ON public.ai_moderation_cases(target_user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_mod_cases_status_created
+  ON public.ai_moderation_cases(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_mod_cases_channel_status
+  ON public.ai_moderation_cases(channel, status);
+
+ALTER TABLE public.ai_moderation_cases ENABLE ROW LEVEL SECURITY;
+-- Semua anggota terautentikasi boleh membaca daftar kasus (tanpa kolom evidence)
+-- agar klien room bisa memicu pembuatan penjelasan kasus yang pending.
+DROP POLICY IF EXISTS "Authenticated can view moderation cases" ON public.ai_moderation_cases;
+CREATE POLICY "Authenticated can view moderation cases"
+  ON public.ai_moderation_cases FOR SELECT TO authenticated USING (true);
+GRANT SELECT (id, message_id, channel, target_user_id, category, severity_points,
+  cumulative_points, action_taken, status, explanation, explanation_message_id,
+  attempts, created_at, updated_at)
+  ON public.ai_moderation_cases TO authenticated;
+GRANT ALL ON public.ai_moderation_cases TO service_role;
+
+ALTER TABLE public.ai_moderation_cases REPLICA IDENTITY FULL;
+DO $$
+BEGIN
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.ai_moderation_cases;
+  EXCEPTION WHEN duplicate_object THEN NULL;
+  END;
+END $$;
+
+INSERT INTO public.system_config (key, value) VALUES
+('ai_moderation', '{"enabled":true,"windowDays":90,"floodMaxPerMinute":12,"repeatThreshold":3,"linkMax":3}'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+-- Bypass terbatas pada guard update profil: jalur moderasi AI (di-set helper
+-- di bawah via app.ai_moderation) diizinkan mengubah status/sanksi, jalur
+-- lain tetap tunduk pada aturan lama. Pola sama dengan app.saipul_ai_reply.
+CREATE OR REPLACE FUNCTION public.handle_user_before_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    caller_role TEXT;
+    caller_level INTEGER;
+    target_current_level INTEGER;
+BEGIN
+    IF auth.role() = 'service_role' THEN
+        RETURN NEW;
+    END IF;
+
+    IF current_setting('app.ai_moderation', true) = 'true' THEN
+        NEW.updated_at := timezone('utc'::text, now());
+        RETURN NEW;
+    END IF;
+
+    SELECT role INTO caller_role FROM public.users WHERE id = auth.uid();
+    caller_level := public.get_role_level(caller_role);
+    target_current_level := public.get_role_level(OLD.role);
+
+    IF (OLD.role IS DISTINCT FROM NEW.role) THEN
+        IF caller_role NOT IN ('SUPER_ADMIN', 'ADMIN') OR caller_level <= target_current_level THEN
+            RAISE EXCEPTION 'Pelanggaran Keamanan: Anda tidak memiliki wewenang untuk mengubah role.';
+        END IF;
+
+        IF NEW.role = 'SUPER_ADMIN' AND caller_role != 'SUPER_ADMIN' THEN
+            RAISE EXCEPTION 'Hanya SUPER_ADMIN yang berhak menetapkan role SUPER_ADMIN.';
+        END IF;
+    END IF;
+
+    IF (OLD.status IS DISTINCT FROM NEW.status) THEN
+        IF caller_role NOT IN ('SUPER_ADMIN', 'ADMIN', 'MODERATOR') OR caller_level <= target_current_level THEN
+            RAISE EXCEPTION 'Pelanggaran Keamanan: Anda tidak memiliki wewenang untuk mengubah status akun ini.';
+        END IF;
+    END IF;
+
+    IF (OLD.mute_until IS DISTINCT FROM NEW.mute_until) OR
+       (OLD.is_shadowbanned IS DISTINCT FROM NEW.is_shadowbanned) THEN
+        IF caller_role NOT IN ('SUPER_ADMIN', 'ADMIN', 'MODERATOR') OR caller_level <= target_current_level THEN
+            RAISE EXCEPTION 'Pelanggaran Keamanan: Anda tidak memiliki wewenang untuk memodifikasi sanksi moderasi.';
+        END IF;
+    END IF;
+
+    IF (OLD.message_count IS DISTINCT FROM NEW.message_count) AND
+       caller_role NOT IN ('SUPER_ADMIN', 'ADMIN') AND
+       auth.uid() = OLD.id THEN
+        NEW.message_count := OLD.message_count;
+    END IF;
+
+    NEW.updated_at := timezone('utc'::text, now());
+    RETURN NEW;
+END;
+$$;
+
+-- Audit atas perubahan sanksi jalur AI dicatat sebagai tanpa admin (NULL),
+-- agar terlihat jelas berasal dari moderasi otomatis, bukan moderator manusia.
+CREATE OR REPLACE FUNCTION public.handle_user_moderation_audit()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    admin_id UUID;
+BEGIN
+    admin_id := auth.uid();
+
+    IF current_setting('app.ai_moderation', true) = 'true' THEN
+        admin_id := NULL;
+    END IF;
+
+    IF (OLD.role IS DISTINCT FROM NEW.role) OR
+       (OLD.status IS DISTINCT FROM NEW.status) OR
+       (OLD.mute_until IS DISTINCT FROM NEW.mute_until) OR
+       (OLD.is_shadowbanned IS DISTINCT FROM NEW.is_shadowbanned) THEN
+
+       INSERT INTO public.audit_logs (admin_id, target_id, action, reason, metadata)
+       VALUES (
+           admin_id,
+           NEW.id,
+           CASE
+               WHEN OLD.role IS DISTINCT FROM NEW.role THEN 'ROLE_CHANGE'
+               WHEN OLD.status IS DISTINCT FROM NEW.status THEN
+                   CASE WHEN NEW.status IN ('banned', 'nonaktif') THEN 'BAN' ELSE 'UNBAN' END
+               WHEN OLD.mute_until IS DISTINCT FROM NEW.mute_until THEN 'MUTE_UPDATE'
+               WHEN OLD.is_shadowbanned IS DISTINCT FROM NEW.is_shadowbanned THEN 'SHADOWBAN_TOGGLE'
+               ELSE 'UPDATE_PROFILE'
+           END,
+           COALESCE(NEW.ban_reason, NEW.mute_reason, 'System automated audit'),
+           jsonb_build_object(
+               'old_data', jsonb_build_object('role', OLD.role, 'status', OLD.status, 'mute_until', OLD.mute_until, 'shadowbanned', OLD.is_shadowbanned),
+               'new_data', jsonb_build_object('role', NEW.role, 'status', NEW.status, 'mute_until', NEW.mute_until, 'shadowbanned', NEW.is_shadowbanned)
+           )
+       );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+-- Helper inti: catat kasus + peringatan + terapkan jenjang sanksi + audit.
+-- Mengembalikan id kasus, atau NULL bila moderasi nonaktif / target staff / sudah banned.
+CREATE OR REPLACE FUNCTION public.apply_ai_moderation(
+  p_user_id UUID,
+  p_channel TEXT,
+  p_message_id UUID,
+  p_categories TEXT,
+  p_points INTEGER,
+  p_evidence TEXT
+)
+RETURNS UUID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_cfg JSONB;
+  v_enabled BOOLEAN;
+  v_window_days INTEGER;
+  v_role TEXT;
+  v_status TEXT;
+  v_prior INTEGER;
+  v_cumulative INTEGER;
+  v_action TEXT;
+  v_case_id UUID;
+  v_reason_prefix TEXT;
+BEGIN
+  SELECT value INTO v_cfg FROM public.system_config WHERE key = 'ai_moderation';
+  v_enabled := COALESCE((v_cfg ->> 'enabled')::BOOLEAN, true);
+  IF NOT v_enabled THEN RETURN NULL; END IF;
+  v_window_days := COALESCE((v_cfg ->> 'windowDays')::INTEGER, 90);
+
+  SELECT role, status INTO v_role, v_status FROM public.users WHERE id = p_user_id;
+  IF v_role IS NULL THEN RETURN NULL; END IF;
+  IF public.get_role_level(v_role) >= 5 THEN RETURN NULL; END IF; -- staff kebal moderasi otomatis
+  IF v_status = 'banned' THEN RETURN NULL; END IF;
+
+  SELECT COALESCE(SUM(severity_points), 0) INTO v_prior
+  FROM public.ai_moderation_cases
+  WHERE target_user_id = p_user_id
+    AND created_at >= now() - (v_window_days || ' days')::INTERVAL;
+
+  v_cumulative := v_prior + GREATEST(p_points, 1);
+  v_action := CASE
+    WHEN v_cumulative >= 6 THEN 'ban'
+    WHEN v_cumulative = 5 THEN 'shadowban'
+    WHEN v_cumulative >= 3 THEN 'mute_7d'
+    WHEN v_cumulative = 2 THEN 'mute_1d'
+    ELSE 'warn'
+  END;
+
+  INSERT INTO public.ai_moderation_cases
+    (message_id, channel, target_user_id, category, severity_points, cumulative_points, action_taken, evidence, status)
+  VALUES
+    (p_message_id, COALESCE(p_channel, 'umum'), p_user_id, p_categories, GREATEST(p_points, 1), v_cumulative, v_action, COALESCE(p_evidence, ''), 'pending')
+  RETURNING id INTO v_case_id;
+
+  v_reason_prefix := 'AI_AUTO/' || p_categories || ' -> ' || v_action || ' (kasus ' || v_case_id::text || ')';
+
+  INSERT INTO public.moderation_warnings (target_id, moderator_id, reason)
+  VALUES (p_user_id, NULL, v_reason_prefix);
+
+  PERFORM set_config('app.ai_moderation', 'true', true);
+  IF v_action = 'mute_1d' THEN
+    UPDATE public.users
+    SET mute_until = GREATEST(COALESCE(mute_until, now()), now() + INTERVAL '1 day'),
+        mute_reason = 'AI otomatis (kasus ' || v_case_id::text || '): ' || p_categories
+    WHERE id = p_user_id;
+  ELSIF v_action = 'mute_7d' THEN
+    UPDATE public.users
+    SET mute_until = GREATEST(COALESCE(mute_until, now()), now() + INTERVAL '7 days'),
+        mute_reason = 'AI otomatis (kasus ' || v_case_id::text || '): ' || p_categories
+    WHERE id = p_user_id;
+  ELSIF v_action = 'shadowban' THEN
+    UPDATE public.users
+    SET is_shadowbanned = true,
+        mute_until = GREATEST(COALESCE(mute_until, now()), now() + INTERVAL '7 days'),
+        mute_reason = 'AI otomatis (kasus ' || v_case_id::text || '): ' || p_categories
+    WHERE id = p_user_id;
+  ELSIF v_action = 'ban' THEN
+    UPDATE public.users
+    SET status = 'banned',
+        ban_reason = 'AI otomatis (kasus ' || v_case_id::text || '): ' || p_categories
+    WHERE id = p_user_id;
+  END IF;
+  PERFORM set_config('app.ai_moderation', '', true);
+
+  INSERT INTO public.audit_logs (admin_id, target_id, action, reason, metadata)
+  VALUES (
+    NULL,
+    p_user_id,
+    'AI_AUTO_MODERATION',
+    v_reason_prefix,
+    jsonb_build_object(
+      'case_id', v_case_id,
+      'categories', p_categories,
+      'points', GREATEST(p_points, 1),
+      'cumulative_points', v_cumulative,
+      'action', v_action,
+      'channel', p_channel,
+      'message_id', p_message_id,
+      'source', 'saipul_ai_auto_moderation'
+    )
+  );
+
+  RETURN v_case_id;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.apply_ai_moderation(UUID, TEXT, UUID, TEXT, INTEGER, TEXT) FROM PUBLIC;
+
+-- BEFORE INSERT: kata kasar & ancaman. Nama trigger (ai_...) berjalan sebelum
+-- on_message_before_insert; pelanggaran dicatat lewat apply_ai_moderation lalu
+-- insert dibatalkan dengan RETURN NULL (tanpa exception) agar catatan sanksi
+-- ikut ter-commit. Staff & bot resmi dikecualikan.
+CREATE OR REPLACE FUNCTION public.ai_moderate_before_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID;
+  v_role TEXT;
+  v_categories TEXT := '';
+  v_points INTEGER := 0;
+  v_evidence TEXT := '';
+  v_word TEXT;
+  v_threat TEXT;
+BEGIN
+  IF NEW.user_id IS NULL AND NEW.username = 'Saipul AI' THEN RETURN NEW; END IF;
+  v_actor := COALESCE(auth.uid(), NEW.user_id);
+  IF v_actor IS NULL THEN RETURN NEW; END IF;
+
+  SELECT role INTO v_role FROM public.users WHERE id = v_actor;
+  IF v_role IS NULL OR public.get_role_level(v_role) >= 5 THEN RETURN NEW; END IF;
+
+  IF NOT COALESCE((SELECT (value ->> 'enabled')::BOOLEAN FROM public.system_config WHERE key = 'ai_moderation'), true) THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.content ~* public.get_profanity_pattern() THEN
+    v_word := substring(lower(NEW.content) from public.get_profanity_pattern());
+    v_categories := 'PROFANITY';
+    v_points := v_points + 1;
+    v_evidence := left(COALESCE(v_word, '?'), 1) || '*** (kata kasar terdeteksi)';
+  END IF;
+
+  FOREACH v_threat IN ARRAY ARRAY['akan membunuh', 'kubunuh', 'bunuh kamu', 'kill you', 'will kill you', 'sebar data pribadi', 'doxxing'] LOOP
+    IF position(v_threat IN lower(NEW.content)) > 0 THEN
+      v_categories := CASE WHEN v_categories = '' THEN 'THREAT' ELSE v_categories || ',THREAT' END;
+      v_points := v_points + 3;
+      v_evidence := CASE WHEN v_evidence = '' THEN 'Indikasi ancaman: ' || v_threat ELSE v_evidence || '; indikasi ancaman: ' || v_threat END;
+    END IF;
+  END LOOP;
+
+  IF v_points > 0 THEN
+    PERFORM public.apply_ai_moderation(v_actor, COALESCE(NEW.channel, 'umum'), NULL, v_categories, v_points, v_evidence);
+    RETURN NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ai_moderate_before_insert ON public.messages;
+CREATE TRIGGER ai_moderate_before_insert
+  BEFORE INSERT ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.ai_moderate_before_insert();
+
+-- AFTER INSERT: spam berulang, banjir pesan, tautan berlebihan. Pelanggar
+-- dicatat & diterapkan sanksinya, lalu pesan pemicu dihapus dari room
+-- (kasus tetap menyimpan referensinya; penjelasan AI menyusul via edge).
+CREATE OR REPLACE FUNCTION public.ai_moderate_after_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_cfg JSONB;
+  v_flood_max INTEGER;
+  v_repeat_min INTEGER;
+  v_link_max INTEGER;
+  v_categories TEXT := '';
+  v_points INTEGER := 0;
+  v_evidence TEXT := '';
+  v_count INTEGER;
+  v_links INTEGER;
+  v_norm TEXT;
+  v_case_id UUID;
+BEGIN
+  IF NEW.user_id IS NULL OR NEW.username = 'Saipul AI' THEN RETURN NEW; END IF;
+
+  SELECT value INTO v_cfg FROM public.system_config WHERE key = 'ai_moderation';
+  IF NOT COALESCE((v_cfg ->> 'enabled')::BOOLEAN, true) THEN RETURN NEW; END IF;
+  v_flood_max := COALESCE((v_cfg ->> 'floodMaxPerMinute')::INTEGER, 12);
+  v_repeat_min := COALESCE((v_cfg ->> 'repeatThreshold')::INTEGER, 3);
+  v_link_max := COALESCE((v_cfg ->> 'linkMax')::INTEGER, 3);
+
+  -- Banjir: >= batas pesan dalam 60 detik (sekali per jendela 60 detik).
+  SELECT count(*) INTO v_count FROM public.messages
+  WHERE user_id = NEW.user_id AND created_at >= now() - INTERVAL '60 seconds';
+  IF v_count >= v_flood_max AND NOT EXISTS (
+    SELECT 1 FROM public.ai_moderation_cases
+    WHERE target_user_id = NEW.user_id AND position('FLOOD' IN category) > 0
+      AND created_at >= now() - INTERVAL '60 seconds'
+  ) THEN
+    v_categories := 'FLOOD'; v_points := v_points + 1;
+    v_evidence := v_count::text || ' pesan dalam 60 detik';
+  END IF;
+
+  -- Spam tautan: >= batas URL dalam satu pesan (sekali per jendela 60 detik).
+  v_links := (length(NEW.content) - length(replace(lower(NEW.content), 'http', ''))) / 4;
+  IF v_links >= v_link_max AND NOT EXISTS (
+    SELECT 1 FROM public.ai_moderation_cases
+    WHERE target_user_id = NEW.user_id AND position('SPAM_LINK' IN category) > 0
+      AND created_at >= now() - INTERVAL '60 seconds'
+  ) THEN
+    v_categories := CASE WHEN v_categories = '' THEN 'SPAM_LINK' ELSE v_categories || ',SPAM_LINK' END;
+    v_points := v_points + 1;
+    v_evidence := CASE WHEN v_evidence = '' THEN v_links::text || ' tautan dalam satu pesan'
+      ELSE v_evidence || '; ' || v_links::text || ' tautan dalam satu pesan' END;
+  END IF;
+
+  -- Spam ulangan: isi sama (dinormalisasi) >= ambang dalam 5 menit.
+  v_norm := btrim(regexp_replace(lower(NEW.content), '\s+', ' ', 'g'));
+  IF length(v_norm) >= 4 THEN
+    SELECT count(*) INTO v_count FROM public.messages
+    WHERE user_id = NEW.user_id
+      AND created_at >= now() - INTERVAL '5 minutes'
+      AND btrim(regexp_replace(lower(content), '\s+', ' ', 'g')) = v_norm;
+    IF v_count >= v_repeat_min THEN
+      v_categories := CASE WHEN v_categories = '' THEN 'SPAM_REPEAT' ELSE v_categories || ',SPAM_REPEAT' END;
+      v_points := v_points + 2;
+      v_evidence := CASE WHEN v_evidence = '' THEN 'Pesan berulang: ' || left(v_norm, 80)
+        ELSE v_evidence || '; pesan berulang: ' || left(v_norm, 80) END;
+    END IF;
+  END IF;
+
+  IF v_points > 0 THEN
+    -- Hapus pesan HANYA bila sanksi benar-benar diterapkan (kasus tercipta);
+    -- helper mengembalikan NULL untuk staff/pengguna yang sudah banned/nonaktif
+    -- moderasi, dan pesan mereka tidak boleh ikut terhapus.
+    v_case_id := public.apply_ai_moderation(NEW.user_id, COALESCE(NEW.channel, 'umum'), NEW.id, v_categories, v_points, v_evidence);
+    IF v_case_id IS NOT NULL THEN
+      DELETE FROM public.messages WHERE id = NEW.id;
+      -- Kembalikan hitungan pesan yang sempat dinaikkan on_message_inserted
+      -- untuk pesan yang kini terhapus, agar statistik, level, dan achievement
+      -- tidak menggelembung hanya karena spam. Achievement yang terlanjur
+      -- terbuka tepat pada ambang itu (1->0 / 10->9) ikut dicabut.
+      PERFORM set_config('app.ai_moderation', 'true', true);
+      UPDATE public.users
+      SET message_count = GREATEST(COALESCE(message_count, 0) - 1, 0)
+      WHERE id = NEW.user_id
+      RETURNING message_count INTO v_count;
+      PERFORM set_config('app.ai_moderation', '', true);
+      IF v_count = 0 THEN
+        DELETE FROM public.achievements WHERE user_id = NEW.user_id AND achievement_id = 'first_message';
+      ELSIF v_count = 9 THEN
+        DELETE FROM public.achievements WHERE user_id = NEW.user_id AND achievement_id = 'tenth_message';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+-- Nama trigger sengaja berawalan zz_ agar berjalan TERAKHIR di antara trigger
+-- AFTER INSERT (urutan Postgres = alfabetis nama trigger): on_message_inserted
+-- (hitung pesan + mention) selesai dulu, baru pesan pelanggar dihapus di sini
+-- (mention ikut ter-cascade). Bila berjalan duluan, insert mention ke pesan
+-- yang sudah terhapus akan gagal FK dan seluruh transaksi sanksi ikut rollback.
+DROP TRIGGER IF EXISTS ai_moderate_after_insert ON public.messages;
+DROP TRIGGER IF EXISTS zz_ai_moderate_after_insert ON public.messages;
+CREATE TRIGGER zz_ai_moderate_after_insert
+  AFTER INSERT ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.ai_moderate_after_insert();
+
+-- ==============================================================================
+-- 23. PERBAIKAN MODERASI AI: NETRALISASI POIN SAAT BANDING, EDIT KASAR,
+--     DAN PENJELASAN DIPICU SERVER (pg_net + edge service-role)
+-- ==============================================================================
+
+-- 23a. Banding yang DIKABULKAN menolkan poin kasus-kasus AI yang dibuat
+-- sebelum banding diajukan, agar akun hasil unban tidak langsung kena ban
+-- lagi pada pelanggaran berikutnya. Riwayat kasus tetap tersimpan (poin=0).
+CREATE OR REPLACE FUNCTION public.neutralize_ai_points_on_appeal_approval()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.status = 'approved' AND OLD.status IS DISTINCT FROM 'approved' THEN
+    UPDATE public.ai_moderation_cases
+    SET severity_points = 0, updated_at = now()
+    WHERE target_user_id = NEW.user_id
+      AND created_at <= NEW.created_at;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_appeal_approved_neutralize_ai_points ON public.appeals;
+CREATE TRIGGER on_appeal_approved_neutralize_ai_points
+  AFTER UPDATE ON public.appeals
+  FOR EACH ROW EXECUTE PROCEDURE public.neutralize_ai_points_on_appeal_approval();
+
+-- 23b. Edit pesan menjadi kasar/ancaman juga dicatat sebagai pelanggaran AI.
+-- Berjalan sebelum on_message_before_update (nama ai_...): pelanggaran dicatat
+-- lalu update dibatalkan via RETURN NULL (tanpa exception, agar catatan sanksi
+-- tetap ter-commit — pola yang sama dengan jalur INSERT seksi 22).
+CREATE OR REPLACE FUNCTION public.ai_moderate_before_update()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID;
+  v_role TEXT;
+  v_categories TEXT := '';
+  v_points INTEGER := 0;
+  v_evidence TEXT := '';
+  v_word TEXT;
+  v_threat TEXT;
+BEGIN
+  IF NEW.content IS NOT DISTINCT FROM OLD.content THEN RETURN NEW; END IF;
+  IF OLD.user_id IS NULL THEN RETURN NEW; END IF;
+  v_actor := COALESCE(auth.uid(), OLD.user_id);
+  -- Hanya edit oleh pemilik pesan yang dinilai; edit staff/moderator dibiarkan
+  -- mengikuti pipeline lama (handle_message_update_security).
+  IF v_actor IS DISTINCT FROM OLD.user_id THEN RETURN NEW; END IF;
+
+  SELECT role INTO v_role FROM public.users WHERE id = v_actor;
+  IF v_role IS NULL OR public.get_role_level(v_role) >= 5 THEN RETURN NEW; END IF;
+
+  IF NOT COALESCE((SELECT (value ->> 'enabled')::BOOLEAN FROM public.system_config WHERE key = 'ai_moderation'), true) THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.content ~* public.get_profanity_pattern() THEN
+    v_word := substring(lower(NEW.content) from public.get_profanity_pattern());
+    v_categories := 'PROFANITY';
+    v_points := v_points + 1;
+    v_evidence := left(COALESCE(v_word, '?'), 1) || '*** (kata kasar lewat edit)';
+  END IF;
+
+  FOREACH v_threat IN ARRAY ARRAY['akan membunuh', 'kubunuh', 'bunuh kamu', 'kill you', 'will kill you', 'sebar data pribadi', 'doxxing'] LOOP
+    IF position(v_threat IN lower(NEW.content)) > 0 THEN
+      v_categories := CASE WHEN v_categories = '' THEN 'THREAT' ELSE v_categories || ',THREAT' END;
+      v_points := v_points + 3;
+      v_evidence := CASE WHEN v_evidence = '' THEN 'Indikasi ancaman lewat edit: ' || v_threat ELSE v_evidence || '; indikasi ancaman: ' || v_threat END;
+    END IF;
+  END LOOP;
+
+  IF v_points > 0 THEN
+    PERFORM public.apply_ai_moderation(OLD.user_id, COALESCE(NEW.channel, OLD.channel, 'umum'), OLD.id, v_categories, v_points, v_evidence);
+    RETURN NULL;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ai_moderate_before_update ON public.messages;
+CREATE TRIGGER ai_moderate_before_update
+  BEFORE UPDATE ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.ai_moderate_before_update();
+
+-- 23c. Penjelasan sanksi dipicu langsung dari server (tidak lagi bergantung
+-- pada klien room yang sedang online):
+--  * Secret dibaca dari Vault (JANGAN tulis kunci asli di file ini):
+--      live_ai_service_role_key = service_role key proyek Supabase
+--      live_ai_project_url      = https://<project-ref>.supabase.co
+--    Isi lewat Dashboard Supabase > Vault, atau SQL editor sesi privat:
+--      SELECT vault.create_secret('<service-role-key>', 'live_ai_service_role_key');
+--      SELECT vault.create_secret('https://<project-ref>.supabase.co', 'live_ai_project_url');
+--  * Edge function live-ai-moderate menerima panggilan service-role
+--    (Bearer = service role key) selain JWT pengguna.
+--  * Trigger AFTER INSERT pada kasus memanggil edge via pg_net (async);
+--    pg_cron menyapu kasus pending >2 menit tiap menit sebagai cadangan.
+--  * Semua kegagalan (pg_net/Vault belum ada) ditelan sebagai NOTICE —
+--    penegakan sanksi tidak pernah gagal karenanya, dan jalur lama via
+--    klien room tetap berfungsi sebagai fallback.
+DO $$
+BEGIN
+  BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_net;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_net tidak tersedia, penjelasan AI hanya via klien room: %', SQLERRM;
+  END;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.notify_ai_moderation_case(p_case_id UUID)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_key TEXT;
+  v_url TEXT;
+BEGIN
+  BEGIN
+    SELECT decrypted_secret INTO v_key FROM vault.decrypted_secrets WHERE name = 'live_ai_service_role_key';
+    SELECT decrypted_secret INTO v_url FROM vault.decrypted_secrets WHERE name = 'live_ai_project_url';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Vault tidak tersedia untuk notifikasi moderasi AI: %', SQLERRM;
+    RETURN;
+  END;
+
+  IF v_key IS NULL OR v_key = '' OR v_url IS NULL OR v_url = '' THEN
+    RETURN;
+  END IF;
+
+  BEGIN
+    PERFORM net.http_post(
+      url := rtrim(v_url, '/') || '/functions/v1/live-ai-moderate',
+      headers := jsonb_build_object(
+        'Content-Type', 'application/json',
+        'Authorization', 'Bearer ' || v_key,
+        'apikey', v_key
+      ),
+      body := jsonb_build_object('caseId', p_case_id),
+      timeout_milliseconds := 15000
+    );
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_net notify moderasi gagal (kasus %): %', p_case_id, SQLERRM;
+  END;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.notify_ai_moderation_case(UUID) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION public.notify_ai_moderation_case_trigger()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  PERFORM public.notify_ai_moderation_case(NEW.id);
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ai_moderation_case_notify ON public.ai_moderation_cases;
+CREATE TRIGGER ai_moderation_case_notify
+  AFTER INSERT ON public.ai_moderation_cases
+  FOR EACH ROW EXECUTE PROCEDURE public.notify_ai_moderation_case_trigger();
+
+DO $$
+BEGIN
+  BEGIN
+    CREATE EXTENSION IF NOT EXISTS pg_cron;
+    PERFORM cron.schedule(
+      'ai-moderation-explain-sweep',
+      '* * * * *',
+      'SELECT public.notify_ai_moderation_case(id) FROM public.ai_moderation_cases WHERE status = ''pending'' AND created_at < now() - interval ''2 minutes'' ORDER BY created_at LIMIT 5'
+    );
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'pg_cron tidak aktif untuk sapuan moderasi AI: %', SQLERRM;
+  END;
+END $$;
+
+-- ==============================================================================
+-- 24. LAPORAN TERSTRUKTUR: KATEGORI, SNAPSHOT BUKTI, ANTI-DUPLIKAT/ANTI-SPAM,
+--     DAN AMBANG LAPORAN YANG MEMICU MODERASI AI
+-- ==============================================================================
+
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS category TEXT DEFAULT 'OTHER' NOT NULL;
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS snapshot_content TEXT DEFAULT NULL;
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS snapshot_username TEXT DEFAULT NULL;
+ALTER TABLE public.reports ADD COLUMN IF NOT EXISTS snapshot_channel TEXT DEFAULT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'reports_category_check') THEN
+    ALTER TABLE public.reports ADD CONSTRAINT reports_category_check
+      CHECK (category IN ('SPAM', 'PROFANITY', 'THREAT', 'HARASSMENT', 'HATE', 'MISINFORMATION', 'PRIVACY', 'OTHER'));
+  END IF;
+END $$;
+
+-- Bersihkan duplikat pending lama (sisakan yang paling awal per pelapor+target)
+-- agar pembuatan unique index di bawah tidak gagal pada DB yang sudah terisi.
+WITH ranked AS (
+  SELECT id, row_number() OVER (PARTITION BY reporter_id, message_id ORDER BY created_at) AS rn
+  FROM public.reports WHERE status = 'pending' AND message_id IS NOT NULL
+)
+UPDATE public.reports r SET status = 'dismissed' FROM ranked
+WHERE r.id = ranked.id AND ranked.rn > 1;
+
+WITH ranked AS (
+  SELECT id, row_number() OVER (PARTITION BY reporter_id, reported_user_id ORDER BY created_at) AS rn
+  FROM public.reports WHERE status = 'pending' AND reported_from = 'profile' AND reported_user_id IS NOT NULL
+)
+UPDATE public.reports r SET status = 'dismissed' FROM ranked
+WHERE r.id = ranked.id AND ranked.rn > 1;
+
+-- Satu laporan pending per pelapor per target (duplikat ditolak DB; klien
+-- menerjemahkannya menjadi pesan ramah "sudah pernah dilaporkan").
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_pending_message_unique
+  ON public.reports(reporter_id, message_id)
+  WHERE status = 'pending' AND message_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_pending_profile_unique
+  ON public.reports(reporter_id, reported_user_id)
+  WHERE status = 'pending' AND reported_from = 'profile';
+
+-- Pelapor dapat melihat laporannya sendiri (untuk halaman "Laporan Saya"
+-- di profil); staff tetap melihat semuanya lewat policy lama.
+DROP POLICY IF EXISTS "Reporters can view own reports" ON public.reports;
+CREATE POLICY "Reporters can view own reports"
+  ON public.reports FOR SELECT
+  TO authenticated
+  USING ((select auth.uid()) = reporter_id);
+
+-- Validasi sebelum insert: tidak boleh melapor diri sendiri (pesan maupun
+-- profil — UI sudah menyembunyikannya, ini penegak servernya) dan batasi
+-- laju laporan per pelapor (maks 10 laporan/jam, semua status).
+CREATE OR REPLACE FUNCTION public.validate_report_insert()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_actor UUID := (select auth.uid());
+  v_recent INTEGER;
+  v_owner UUID;
+BEGIN
+  IF v_actor IS NULL THEN
+    RAISE EXCEPTION 'Autentikasi diperlukan untuk melapor.';
+  END IF;
+  IF NEW.reporter_id IS DISTINCT FROM v_actor THEN
+    RAISE EXCEPTION 'Pelapor tidak valid.';
+  END IF;
+
+  IF NEW.reported_from = 'profile' AND NEW.reported_user_id IS NOT NULL THEN
+    IF NEW.reported_user_id = v_actor THEN
+      RAISE EXCEPTION 'Anda tidak dapat melaporkan diri sendiri.';
+    END IF;
+  ELSIF NEW.message_id IS NOT NULL THEN
+    SELECT user_id INTO v_owner FROM public.messages WHERE id = NEW.message_id;
+    IF v_owner IS NOT NULL AND v_owner = v_actor THEN
+      RAISE EXCEPTION 'Anda tidak dapat melaporkan pesan Anda sendiri.';
+    END IF;
+  END IF;
+
+  SELECT count(*) INTO v_recent FROM public.reports
+  WHERE reporter_id = v_actor AND created_at >= now() - INTERVAL '1 hour';
+  IF v_recent >= 10 THEN
+    RAISE EXCEPTION 'Terlalu banyak laporan dalam satu jam. Coba lagi nanti.';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ai_validate_report_insert ON public.reports;
+CREATE TRIGGER ai_validate_report_insert
+  BEFORE INSERT ON public.reports
+  FOR EACH ROW EXECUTE PROCEDURE public.validate_report_insert();
+
+-- Ambang laporan pengguna memicu jalur moderasi AI yang sama dengan
+-- pelanggaran otomatis (seksi 22): pesan dengan >= 3 pelapor berbeda yang
+-- masih pending (atau profil dengan >= 5) menghasilkan SATU kasus AI
+-- (poin 1, kategori REPORT_THRESHOLD) — pesan pemicu dihapus beserta
+-- koreksi hitungan pesannya, profil tidak dihapus (penjelasan menyusul
+-- lewat edge function seperti kasus AI lain dan dapat dibanding).
+CREATE OR REPLACE FUNCTION public.ai_moderate_report_threshold()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_count INTEGER;
+  v_owner UUID;
+  v_channel TEXT;
+  v_case UUID;
+  v_new_count INTEGER;
+BEGIN
+  IF NEW.status <> 'pending' THEN RETURN NEW; END IF;
+
+  IF NEW.reported_from = 'profile' AND NEW.reported_user_id IS NOT NULL THEN
+    SELECT count(DISTINCT reporter_id) INTO v_count FROM public.reports
+    WHERE reported_from = 'profile' AND reported_user_id = NEW.reported_user_id AND status = 'pending';
+    IF v_count >= 5 AND NOT EXISTS (
+      SELECT 1 FROM public.ai_moderation_cases
+      WHERE target_user_id = NEW.reported_user_id
+        AND position('REPORT_THRESHOLD' IN category) > 0
+        AND created_at >= now() - INTERVAL '24 hours'
+    ) THEN
+      PERFORM public.apply_ai_moderation(
+        NEW.reported_user_id, 'umum', NULL, 'REPORT_THRESHOLD_PROFILE', 1,
+        'Ambang laporan profil dari ' || v_count::text || ' pengguna berbeda'
+      );
+    END IF;
+    RETURN NEW;
+  END IF;
+
+  IF NEW.message_id IS NULL THEN RETURN NEW; END IF;
+
+  SELECT count(DISTINCT reporter_id) INTO v_count FROM public.reports
+  WHERE message_id = NEW.message_id AND status = 'pending';
+  IF v_count < 3 THEN RETURN NEW; END IF;
+
+  SELECT user_id, channel INTO v_owner, v_channel FROM public.messages WHERE id = NEW.message_id;
+  IF v_owner IS NULL THEN RETURN NEW; END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.ai_moderation_cases
+    WHERE message_id = NEW.message_id AND position('REPORT_THRESHOLD' IN category) > 0
+  ) THEN
+    RETURN NEW;
+  END IF;
+
+  v_case := public.apply_ai_moderation(
+    v_owner, COALESCE(v_channel, 'umum'), NEW.message_id, 'REPORT_THRESHOLD', 1,
+    'Ambang laporan pengguna (' || v_count::text || ' pelapor): ' || left(COALESCE(NEW.snapshot_content, ''), 100)
+  );
+  IF v_case IS NOT NULL THEN
+    DELETE FROM public.messages WHERE id = NEW.message_id;
+    PERFORM set_config('app.ai_moderation', 'true', true);
+    UPDATE public.users
+    SET message_count = GREATEST(COALESCE(message_count, 0) - 1, 0)
+    WHERE id = v_owner
+    RETURNING message_count INTO v_new_count;
+    PERFORM set_config('app.ai_moderation', '', true);
+    IF v_new_count = 0 THEN
+      DELETE FROM public.achievements WHERE user_id = v_owner AND achievement_id = 'first_message';
+    ELSIF v_new_count = 9 THEN
+      DELETE FROM public.achievements WHERE user_id = v_owner AND achievement_id = 'tenth_message';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ai_moderate_report_threshold ON public.reports;
+CREATE TRIGGER ai_moderate_report_threshold
+  AFTER INSERT ON public.reports
+  FOR EACH ROW EXECUTE PROCEDURE public.ai_moderate_report_threshold();
+
+-- ==============================================================================
+-- 25. FEEDBACK AI LANJUTAN: ALASAN DOWNVOTE, UPDATED_AT, RESET SAAT REGENERATE
+-- ==============================================================================
+
+ALTER TABLE public.ai_message_feedback ADD COLUMN IF NOT EXISTS reason_category TEXT DEFAULT NULL;
+ALTER TABLE public.ai_message_feedback ADD COLUMN IF NOT EXISTS comment TEXT DEFAULT NULL;
+ALTER TABLE public.ai_message_feedback ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc', now());
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ai_feedback_reason_check') THEN
+    ALTER TABLE public.ai_message_feedback ADD CONSTRAINT ai_feedback_reason_check
+      CHECK (reason_category IS NULL OR reason_category IN ('WRONG', 'IRRELEVANT', 'TOO_SHORT', 'TOO_LONG', 'RUDE', 'OTHER'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ai_feedback_comment_len') THEN
+    ALTER TABLE public.ai_message_feedback ADD CONSTRAINT ai_feedback_comment_len
+      CHECK (comment IS NULL OR char_length(comment) <= 300);
+  END IF;
+END $$;
+
+-- Jawaban digenerate ulang (isi pesan AI berubah) berarti konten yang dinilai
+-- sudah berbeda: rating lama tidak boleh ikut melekat ke jawaban baru.
+CREATE OR REPLACE FUNCTION public.clear_ai_feedback_on_regenerate()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.username = 'Saipul AI' AND NEW.content IS DISTINCT FROM OLD.content THEN
+    DELETE FROM public.ai_message_feedback WHERE message_id = NEW.id;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS ai_feedback_clear_on_regenerate ON public.messages;
+CREATE TRIGGER ai_feedback_clear_on_regenerate
+  BEFORE UPDATE OF content ON public.messages
+  FOR EACH ROW EXECUTE PROCEDURE public.clear_ai_feedback_on_regenerate();
+
+-- ==============================================================================
 -- SELESAI
 -- ==============================================================================

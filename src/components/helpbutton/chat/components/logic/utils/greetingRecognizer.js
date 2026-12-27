@@ -59,9 +59,9 @@ const GREETING_PATTERNS = {
   nightGreeting: {
     patterns: ['malam', 'selamat malam', 'good night', 'malam malam', 'om malam', 'selamat tidur', 'goodnight'],
     responses: [
-      '🌙 Selamat malam! Jangan lupa istirahat yang cukup ya. Ada lagi yang bisa kubantu sebelum tidur?',
+      '🌙 Selamat malam! Selamat istirahat ya — sampai jumpa lagi. Ada lagi yang bisa kubantu sebelum tidur?',
       '✨ Malam! Sudah siap untuk istirahat? Atau ada yang ingin dibicarakan dulu?',
-      '😴 Selamat malam! Semoga Anda tidur nyenyak. Terima kasih sudah berbincang hari ini!'
+      '😴 Selamat malam! Selamat tidur dan sampai jumpa lagi. Terima kasih sudah berbincang hari ini!'
     ],
     responses_en: [
       '🌙 Good night! Don\'t forget to get plenty of rest. Is there anything else I can help you with before bed?',

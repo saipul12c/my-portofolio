@@ -11,13 +11,103 @@ import { retrieveReferencePassages } from '../../../components/helpbutton/chat/c
 let cachedLM = null;
 let cachedSignature = null;
 
+function simpleHash(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function sourceStamp(val) {
+  if (!val) return '0';
+  if (Array.isArray(val)) {
+    const first = val[0];
+    const last = val[val.length - 1];
+    const sample = `${first?.title || first?.question || first?.name || first?.fileName || ''}|${last?.title || last?.question || last?.name || last?.fileName || ''}|${val.length}`;
+    return `${val.length}:${simpleHash(sample)}`;
+  }
+  if (typeof val === 'object') {
+    const keys = Object.keys(val);
+    const firstVal = keys.length > 0 ? String(val[keys[0]] || '').slice(0, 40) : '';
+    const lastVal = keys.length > 0 ? String(val[keys[keys.length - 1]] || '').slice(0, 40) : '';
+    return `${keys.length}:${simpleHash(`${keys[0] || ''}|${keys[keys.length - 1] || ''}|${firstVal}|${lastVal}`)}`;
+  }
+  return simpleHash(String(val));
+}
+
 function computeKBSignature(kb = {}) {
-  const aiCount = kb.aiBase && typeof kb.aiBase === 'object' ? Object.keys(kb.aiBase).length : (kb.AI && typeof kb.AI === 'object' ? Object.keys(kb.AI).length : 0);
-  const faqCount = Array.isArray(kb.faq) ? kb.faq.length : (Array.isArray(kb.faqs) ? kb.faqs.length : 0);
-  const projCount = Array.isArray(kb.projects) ? kb.projects.length : 0;
-  const uploadCount = Array.isArray(kb.uploadedData) ? kb.uploadedData.length : 0;
-  const hobbyCount = Array.isArray(kb.hobbies) ? kb.hobbies.length : 0;
-  return `${aiCount}:${faqCount}:${projCount}:${uploadCount}:${hobbyCount}`;
+  const parts = [
+    sourceStamp(kb.aiBase || kb.AI),
+    sourceStamp(kb.faq || kb.faqs),
+    sourceStamp(kb.projects),
+    sourceStamp(kb.blogs),
+    sourceStamp(kb.docsSections),
+    sourceStamp(kb.aiDoc),
+    sourceStamp(kb.commitments),
+    sourceStamp(kb.testimonials),
+    sourceStamp(kb.galleryAlbums),
+    sourceStamp(kb.experiences),
+    sourceStamp(kb.softskills || kb.skills),
+    sourceStamp(kb.specializations),
+    sourceStamp(kb.certificates),
+    sourceStamp(kb.languages),
+    sourceStamp(kb.education),
+    sourceStamp(kb.hobbies),
+    sourceStamp(kb.interests),
+    sourceStamp(kb.cards),
+    sourceStamp(kb.uploadedData),
+  ];
+  return simpleHash(parts.join('||'));
+}
+
+function normalizeForDedup(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function tokenJaccardSimilarity(a, b) {
+  const toksA = new Set(String(a || '').split(' ').filter((w) => w.length > 2));
+  const toksB = new Set(String(b || '').split(' ').filter((w) => w.length > 2));
+  if (toksA.size === 0 || toksB.size === 0) return 0;
+  let inter = 0;
+  for (const w of toksA) if (toksB.has(w)) inter++;
+  const union = toksA.size + toksB.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Memuat bobot model terlatih (hasil scripts/train-saipul-lm.mjs) ke runtime
+ * agar tidak perlu cold-start training ulang di browser.
+ */
+export function setPretrainedModel(serializedData, knowledgeBase = null) {
+  if (!serializedData || typeof serializedData !== 'object') return false;
+  try {
+    const lm = SaipulGenerativeLM.deserialize(serializedData);
+    if (!lm.tokenizer.trained || !lm.E || lm.E.length === 0) return false;
+    cachedLM = lm;
+    cachedSignature = knowledgeBase ? computeKBSignature(knowledgeBase) : '__pretrained__';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadPretrainedCheckpoint(url, knowledgeBase = null) {
+  if (typeof fetch !== 'function' || !url) return false;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return false;
+    const data = await res.json();
+    return setPretrainedModel(data, knowledgeBase);
+  } catch {
+    return false;
+  }
 }
 
 function formatGeneratedSentence(raw) {
@@ -90,29 +180,86 @@ export function generateFreeAnswer(prompt, knowledgeBase = {}, options = {}) {
     return null;
   }
 
-  const refTexts = passages.map((p) => p.content);
-  // Gunakan beberapa kata pembuka dari kalimat inti referensi sebagai konteks awal bersama <A>
-  const seedHint = `<Q> ${prompt} <A>`;
-  const gen = lm.generate(seedHint, {
-    references: refTexts,
-    maxNewTokens: options.maxNewTokens || 68,
-    temperature: options.temperature ?? 0.42,
-    topK: options.topK ?? 8,
-    topP: options.topP ?? 0.82,
-    repetitionPenalty: options.repetitionPenalty ?? 1.25,
-    neuralWeight: options.neuralWeight ?? 0.12,
-    referenceBoost: options.referenceBoost ?? 0.80,
-    seed: options.seed ?? null,
-  });
+  // Gate anti-hijack: passage teratas menengah dengan coverage rendah berarti
+  // kata kunci hanya menumpang pada bacaan yang tidak benar-benar menjawab
+  // pertanyaan (mis. "presiden pertama Indonesia" menempel pada FAQ
+  // pendidikan, atau "langit" pada kapsyen foto). Lebih baik tidak menjawab
+  // generatif dan membiarkan pemanggil memakai jalur jujur berikutnya,
+  // daripada menghasilkan teks percaya diri dari referensi yang salah.
+  if (topScore < 0.68 && topCoverage < 0.75) {
+    return null;
+  }
 
-  const cleanBody = formatGeneratedSentence(gen.text);
-  if (!cleanBody || cleanBody.length < 18) return null;
+  let orderedPassages = [...passages];
+  const repeatCount = Math.max(0, Number(options.repeatCount || 0));
 
-  const refs = passages.map((p) => `${p.sourceLabel}: "${p.title}"`).join(' · ');
+  // Saat pertanyaan diulang terus-menerus, rotasi passages & refTexts bersamaan
+  // agar daftar referensi di footer selalu selaras dengan referensi utama.
+  if (repeatCount > 0 && orderedPassages.length > 1) {
+    const shift = repeatCount % orderedPassages.length;
+    orderedPassages = [...orderedPassages.slice(shift), ...orderedPassages.slice(0, shift)];
+  }
+  const refTexts = orderedPassages.map((p) => p.content);
+
+  const baseTemp = options.temperature ?? 0.42;
+  const baseTopK = options.topK ?? 8;
+  const baseTopP = options.topP ?? 0.82;
+  const baseRefBoost = options.referenceBoost ?? 0.80;
+  const prevNorm = normalizeForDedup(options.previousText || '');
+
+  // Coba hingga 3 percobaan agar hasil tidak identik dengan jawaban sebelumnya
+  let bestGen = null;
+  let cleanBody = '';
+  const maxAttempts = prevNorm ? 3 : 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const effectiveRepeat = repeatCount + attempt;
+    const effectiveTemp = effectiveRepeat > 0
+      ? Math.min(0.95, Number((baseTemp + Math.min(effectiveRepeat, 4) * 0.12).toFixed(2)))
+      : baseTemp;
+    const effectiveTopK = effectiveRepeat > 0
+      ? Math.min(28, baseTopK + Math.min(effectiveRepeat, 4) * 4)
+      : baseTopK;
+    const effectiveTopP = effectiveRepeat > 0
+      ? Math.min(0.96, Number((baseTopP + Math.min(effectiveRepeat, 3) * 0.04).toFixed(2)))
+      : baseTopP;
+    const effectiveRefBoost = effectiveRepeat > 0
+      ? Math.max(0.45, Number((baseRefBoost - Math.min(effectiveRepeat, 3) * 0.08).toFixed(2)))
+      : baseRefBoost;
+
+    const seedHint = `<Q> ${prompt} <A>`;
+    const gen = lm.generate(seedHint, {
+      references: refTexts,
+      maxNewTokens: options.maxNewTokens || 68,
+      temperature: effectiveTemp,
+      topK: effectiveTopK,
+      topP: effectiveTopP,
+      repetitionPenalty: options.repetitionPenalty ?? 1.25,
+      neuralWeight: options.neuralWeight ?? 0.12,
+      referenceBoost: effectiveRefBoost,
+      starterOffset: effectiveRepeat,
+      seed: options.seed ?? null,
+    });
+
+    const candidate = formatGeneratedSentence(gen.text);
+    if (!candidate || candidate.length < 18) continue;
+
+    bestGen = gen;
+    cleanBody = candidate;
+
+    const candNorm = normalizeForDedup(candidate);
+    if (!prevNorm || tokenJaccardSimilarity(prevNorm, candNorm) < 0.78) {
+      break;
+    }
+  }
+
+  if (!bestGen || !cleanBody) return null;
+
+  const refs = orderedPassages.map((p) => `${p.sourceLabel}: "${p.title}"`).join(' · ');
   const lang = options.language === 'en' ? 'en' : 'id';
   const header = lang === 'en'
-    ? `**Generated by SaipulLM** *(BPE · ${gen.tokenCount} tokens · PPL ${gen.perplexity})*:`
-    : `**Jawaban generatif SaipulLM** *(BPE · ${gen.tokenCount} token · PPL ${gen.perplexity})*:`;
+    ? `**Generated by SaipulLM** *(BPE · ${bestGen.tokenCount} tokens · PPL ${bestGen.perplexity})*:`
+    : `**Jawaban generatif SaipulLM** *(BPE · ${bestGen.tokenCount} token · PPL ${bestGen.perplexity})*:`;
   const footer = lang === 'en'
     ? `📚 **References read:** ${refs}`
     : `📚 **Referensi bacaan:** ${refs}`;
@@ -120,12 +267,12 @@ export function generateFreeAnswer(prompt, knowledgeBase = {}, options = {}) {
   return {
     text: `${header}\n\n${cleanBody}\n\n${footer}`,
     rawGenerated: cleanBody,
-    tokens: gen.tokens,
-    tokenCount: gen.tokenCount,
-    perplexity: gen.perplexity,
-    stopReason: gen.stopReason,
-    promptTokenCount: gen.promptTokenCount,
-    sources: passages.map((p) => ({
+    tokens: bestGen.tokens,
+    tokenCount: bestGen.tokenCount,
+    perplexity: bestGen.perplexity,
+    stopReason: bestGen.stopReason,
+    promptTokenCount: bestGen.promptTokenCount,
+    sources: orderedPassages.map((p) => ({
       source: p.source,
       sourceLabel: p.sourceLabel,
       title: p.title,
@@ -133,6 +280,22 @@ export function generateFreeAnswer(prompt, knowledgeBase = {}, options = {}) {
     })),
     modelStats: lm.getStats(),
   };
+}
+
+/**
+ * Pra-latih SaipulLM secara asinkron saat browser idle untuk mengurangi
+ * jeda cold-start ketika pengguna pertama kali memicu mode generatif.
+ */
+export function prewarmModelAsync(knowledgeBase = {}, options = {}) {
+  if (typeof window === 'undefined') return;
+  const run = () => {
+    try { ensureModelTrained(knowledgeBase, options); } catch { /* ignore */ }
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(run, { timeout: 4000 });
+  } else {
+    setTimeout(run, 1500);
+  }
 }
 
 /**
@@ -145,6 +308,9 @@ export function getGenerativeModelStats(knowledgeBase = null) {
 
 export default {
   ensureModelTrained,
+  setPretrainedModel,
+  loadPretrainedCheckpoint,
+  prewarmModelAsync,
   tokenizeText,
   generateFreeAnswer,
   getGenerativeModelStats,

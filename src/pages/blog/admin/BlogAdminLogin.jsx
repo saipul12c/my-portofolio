@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { loginAdmin, isAdminAuthenticated, getRateLimitStatus, getAdminCredentials } from './services/blogAdminAuth';
 import SEO from '../../../components/SEO';
+import AuthLegalLinks from '../../../components/auth/AuthLegalLinks';
+import { LIVE_CS_BLOG_ADMIN_KEY_B64 } from './liveCsBlogAdminKey';
 
 const isDevMode = Boolean(import.meta.env?.DEV);
 
@@ -310,6 +312,8 @@ export default function BlogAdminLogin() {
               )}
             </button>
           </form>
+
+          <AuthLegalLinks context="blog-admin" action="login" className="mt-5 text-center text-gray-400" encryptedContextKey={LIVE_CS_BLOG_ADMIN_KEY_B64} />
 
           {/* Modal Petunjuk Akses / Hint (khusus mode DEV lokal) */}
           <AnimatePresence>

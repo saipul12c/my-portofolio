@@ -1322,18 +1322,81 @@ export const HappyNewYearsContent = ({
 // 7. FLOATING REOPEN BUTTON & KOMPONEN UTAMA
 // =========================================================================
 
-const FloatingNewYearBadge = React.forwardRef(({ onClick, targetYear }, ref) => (
-  <button
-    ref={ref}
-    type="button"
-    onClick={onClick}
-    aria-label={`Buka ucapan tahun baru ${targetYear}`}
-    className="cursor-pointer fixed bottom-5 left-5 z-[9990] min-h-[44px] px-4 py-2 rounded-lg bg-[#0f1626] border border-[#e2b857]/40 hover:border-[#e2b857] shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-[#f4f1ea] text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors focus-visible:outline-2 focus-visible:outline-[#e2b857] focus-visible:outline-offset-2"
-  >
-    <Calendar className="w-4 h-4 text-[#e2b857]" aria-hidden="true" />
-    <span>Tahun Baru {targetYear}</span>
-  </button>
-));
+const FloatingNewYearBadge = React.forwardRef(({ onClick, targetYear }, ref) => {
+  const [isVisible, setIsVisible] = useState(true);
+  const [isPinned, setIsPinned] = useState(false);
+  const hideTimerRef = useRef(null);
+
+  useEffect(() => {
+    const clearHideTimer = () => {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+    };
+
+    const scheduleHide = () => {
+      clearHideTimer();
+      if (isPinned) return;
+      hideTimerRef.current = setTimeout(() => {
+        setIsVisible(false);
+      }, 2500);
+    };
+
+    const handleActivity = () => {
+      setIsVisible(true);
+      scheduleHide();
+    };
+
+    scheduleHide();
+
+    window.addEventListener('scroll', handleActivity, { capture: true, passive: true });
+    window.addEventListener('wheel', handleActivity, { passive: true });
+    window.addEventListener('mousemove', handleActivity, { passive: true });
+    window.addEventListener('pointermove', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity);
+
+    return () => {
+      clearHideTimer();
+      window.removeEventListener('scroll', handleActivity, { capture: true });
+      window.removeEventListener('wheel', handleActivity);
+      window.removeEventListener('mousemove', handleActivity);
+      window.removeEventListener('pointermove', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('keydown', handleActivity);
+    };
+  }, [isPinned]);
+
+  const show = isVisible || isPinned;
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={onClick}
+      onMouseEnter={() => {
+        setIsPinned(true);
+        setIsVisible(true);
+      }}
+      onMouseLeave={() => setIsPinned(false)}
+      onFocus={() => {
+        setIsPinned(true);
+        setIsVisible(true);
+      }}
+      onBlur={() => setIsPinned(false)}
+      aria-label={`Buka ucapan tahun baru ${targetYear}`}
+      className={`cursor-pointer fixed bottom-5 left-5 z-[9990] min-h-[44px] px-4 py-2 rounded-lg bg-[#0f1626] border border-[#e2b857]/40 hover:border-[#e2b857] shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-[#f4f1ea] text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-[opacity,transform,border-color] duration-300 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-[#e2b857] focus-visible:outline-offset-2 ${
+        show
+          ? 'opacity-100 translate-y-0 pointer-events-auto'
+          : 'opacity-0 translate-y-2 pointer-events-none'
+      }`}
+    >
+      <Calendar className="w-4 h-4 text-[#e2b857]" aria-hidden="true" />
+      <span>Tahun Baru {targetYear}</span>
+    </button>
+  );
+});
 FloatingNewYearBadge.displayName = 'FloatingNewYearBadge';
 
 const FOCUSABLE_SELECTOR =

@@ -2,7 +2,7 @@
  * Katalog penempatan (placement) iklan house-ads yang tersedia di halaman publik.
  * Setiap placement dipetakan ke satu komponen <AdSlot placement="..." /> di UI.
  * Admin dapat mengaktifkan / menonaktifkan tiap placement dari dashboard
- * /internal/ctrl-m9x/dashboard (tab "Iklan & Sponsor").
+ * dashboard admin maintenance (tab "Iklan & Sponsor").
  */
 
 export const AD_PLACEMENTS = [

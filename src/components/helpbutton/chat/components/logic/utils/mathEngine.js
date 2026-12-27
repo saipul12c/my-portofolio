@@ -13,9 +13,312 @@
  * 100% Native on-device, CSP-Safe (No eval / No Function constructor), presisi (< 2ms).
  */
 
-import { create, all } from 'mathjs';
+// mathjs (~ratusan KB) TIDAK diimpor statis agar tidak membebani chunk awal
+// chatbot. Modul ini memakai evaluator aritmatika sinkron bawaan untuk
+// jalur numerik umum, dan memuat mathjs secara dinamis di latar belakang
+// (preloadMathEngine) untuk jalur simbolik (turunan) bila sudah siap.
+let mathJs = null;
+let mathJsPromise = null;
 
-const math = create(all);
+export function preloadMathEngine() {
+  if (mathJs) return Promise.resolve(mathJs);
+  if (!mathJsPromise) {
+    mathJsPromise = import('mathjs')
+      .then((mod) => {
+        mathJs = mod.create(mod.all);
+        return mathJs;
+      })
+      .catch(() => {
+        mathJsPromise = null;
+        return null;
+      });
+  }
+  return mathJsPromise;
+}
+
+const MINI_MATH_FUNCS = {
+  sin: Math.sin, cos: Math.cos, tan: Math.tan,
+  asin: Math.asin, acos: Math.acos, atan: Math.atan,
+  sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+  sqrt: Math.sqrt, cbrt: Math.cbrt, exp: Math.exp, abs: Math.abs,
+  floor: Math.floor, ceil: Math.ceil, round: Math.round,
+  log: Math.log, ln: Math.log, log10: Math.log10, log2: Math.log2
+};
+
+function tokenizeMathExpr(expr) {
+  const tokens = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) { i += 1; continue; }
+    if (/[0-9.]/.test(ch)) {
+      const m = expr.slice(i).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
+      if (!m) throw new Error(`Token angka tidak valid di posisi ${i}`);
+      tokens.push({ t: 'num', v: parseFloat(m[0]) });
+      i += m[0].length;
+      continue;
+    }
+    if (/[a-zA-Z_]/.test(ch)) {
+      const m = expr.slice(i).match(/^[a-zA-Z_][a-zA-Z0-9_]*/);
+      tokens.push({ t: 'name', v: m[0].toLowerCase() });
+      i += m[0].length;
+      continue;
+    }
+    if ('+-*/%^()'.includes(ch)) {
+      tokens.push({ t: ch });
+      i += 1;
+      continue;
+    }
+    throw new Error(`Karakter tidak didukung: ${ch}`);
+  }
+  tokens.push({ t: 'eof' });
+  return tokens;
+}
+
+function parseMathAst(expr) {
+  const source = String(expr || '').replace(/(\d),(\d)/g, '$1.$2');
+  const tokens = tokenizeMathExpr(source);
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const next = () => tokens[pos++];
+
+  function parseExpr() {
+    let node = parseTerm();
+    while (peek().t === '+' || peek().t === '-') {
+      const op = next().t;
+      node = { t: 'bin', op, l: node, r: parseTerm() };
+    }
+    return node;
+  }
+  function parseTerm() {
+    let node = parseFactor();
+    for (;;) {
+      const tk = peek().t;
+      if (tk === '*' || tk === '/' || tk === '%') {
+        next();
+        node = { t: 'bin', op: tk, l: node, r: parseFactor() };
+      } else if (tk === 'name' || tk === '(') {
+        // Perkalian implisit seperti mathjs: hanya sebelum variabel/fungsi
+        // atau kurung, mis. 2x, 5x, 2(3+1), (2)(3). Angka diikuti angka
+        // (mis. daftar "10 20 30") BUKAN perkalian — biarkan parse gagal
+        // agar pemanggil bisa memakai jalur lain (mis. statistik).
+        node = { t: 'bin', op: '*', l: node, r: parseFactor() };
+      } else {
+        break;
+      }
+    }
+    return node;
+  }
+  function parseFactor() {
+    if (peek().t === '-') { next(); return { t: 'neg', a: parseFactor() }; }
+    if (peek().t === '+') { next(); return parseFactor(); }
+    return parsePower();
+  }
+  function parsePower() {
+    const base = parseAtom();
+    if (peek().t === '^') {
+      next();
+      return { t: 'bin', op: '^', l: base, r: parseFactor() };
+    }
+    return base;
+  }
+  function parseAtom() {
+    const tk = next();
+    if (tk.t === 'num') return { t: 'num', v: tk.v };
+    if (tk.t === '(') {
+      const inner = parseExpr();
+      if (next().t !== ')') throw new Error('Kurung tutup tidak ditemukan');
+      return inner;
+    }
+    if (tk.t === 'name') {
+      if (peek().t === '(') {
+        next();
+        const arg = parseExpr();
+        if (next().t !== ')') throw new Error('Kurung tutup fungsi tidak ditemukan');
+        return { t: 'func', name: tk.v, a: arg };
+      }
+      return { t: 'var', name: tk.v };
+    }
+    throw new Error('Token tidak terduga dalam ekspresi');
+  }
+
+  const ast = parseExpr();
+  if (peek().t !== 'eof') throw new Error('Ekspresi tidak valid');
+  return ast;
+}
+
+function evalMathAst(node, scope) {
+  switch (node.t) {
+    case 'num': return node.v;
+    case 'neg': return -evalMathAst(node.a, scope);
+    case 'var': {
+      if (node.name === 'pi') return Math.PI;
+      if (node.name === 'e') return Math.E;
+      if (scope && Object.prototype.hasOwnProperty.call(scope, node.name)) return scope[node.name];
+      throw new Error(`Variabel tidak dikenal: ${node.name}`);
+    }
+    case 'func': {
+      const fn = MINI_MATH_FUNCS[node.name];
+      if (!fn) throw new Error(`Fungsi tidak didukung: ${node.name}`);
+      return fn(evalMathAst(node.a, scope));
+    }
+    case 'bin': {
+      const l = evalMathAst(node.l, scope);
+      const r = evalMathAst(node.r, scope);
+      switch (node.op) {
+        case '+': return l + r;
+        case '-': return l - r;
+        case '*': return l * r;
+        case '/': return l / r;
+        case '%': return l % r;
+        case '^': return Math.pow(l, r);
+        default: throw new Error(`Operator tidak didukung: ${node.op}`);
+      }
+    }
+    default: throw new Error('Node ekspresi tidak valid');
+  }
+}
+
+function evaluateMathExpression(expr, scope = {}) {
+  return evalMathAst(parseMathAst(expr), scope);
+}
+
+// --- Turunan simbolik mini (agar label & bentuk simbolik konsisten bahkan
+// sebelum mathjs selesai dimuat di latar belakang) ---
+const mathNum = (v) => ({ t: 'num', v });
+const mathBin = (op, l, r) => ({ t: 'bin', op, l, r });
+
+function simplifyMathAst(node) {
+  if (!node || (node.t !== 'bin' && node.t !== 'neg' && node.t !== 'func')) return node;
+  if (node.t === 'neg') {
+    const a = simplifyMathAst(node.a);
+    if (a.t === 'num') return mathNum(-a.v);
+    if (a.t === 'neg') return a.a;
+    return { t: 'neg', a };
+  }
+  if (node.t === 'func') return { t: 'func', name: node.name, a: simplifyMathAst(node.a) };
+  const l = simplifyMathAst(node.l);
+  const r = simplifyMathAst(node.r);
+  if (l.t === 'num' && r.t === 'num') {
+    if (node.op === '+') return mathNum(l.v + r.v);
+    if (node.op === '-') return mathNum(l.v - r.v);
+    if (node.op === '*') return mathNum(l.v * r.v);
+    if (node.op === '/' && r.v !== 0) return mathNum(l.v / r.v);
+    if (node.op === '%') return mathNum(l.v % r.v);
+    if (node.op === '^') return mathNum(Math.pow(l.v, r.v));
+  }
+  if (node.op === '+') {
+    if (l.t === 'num' && l.v === 0) return r;
+    if (r.t === 'num' && r.v === 0) return l;
+  }
+  if (node.op === '-') {
+    if (r.t === 'num' && r.v === 0) return l;
+    if (l.t === 'num' && l.v === 0) return simplifyMathAst({ t: 'neg', a: r });
+  }
+  if (node.op === '*') {
+    if ((l.t === 'num' && l.v === 0) || (r.t === 'num' && r.v === 0)) return mathNum(0);
+    if (l.t === 'num' && l.v === 1) return r;
+    if (r.t === 'num' && r.v === 1) return l;
+  }
+  if (node.op === '/' && r.t === 'num' && r.v === 1) return l;
+  if (node.op === '^') {
+    if (r.t === 'num' && r.v === 0) return mathNum(1);
+    if (r.t === 'num' && r.v === 1) return l;
+    if (l.t === 'num' && l.v === 1) return mathNum(1);
+  }
+  return { t: 'bin', op: node.op, l, r };
+}
+
+function differentiateMathAst(node, varName) {
+  switch (node.t) {
+    case 'num': return mathNum(0);
+    case 'var': return mathNum(node.name === varName ? 1 : 0);
+    case 'neg': return { t: 'neg', a: differentiateMathAst(node.a, varName) };
+    case 'bin': {
+      const u = node.l;
+      const v = node.r;
+      const du = differentiateMathAst(u, varName);
+      const dv = differentiateMathAst(v, varName);
+      if (node.op === '+' || node.op === '-') return mathBin(node.op, du, dv);
+      if (node.op === '*') return mathBin('+', mathBin('*', du, v), mathBin('*', u, dv));
+      if (node.op === '/') {
+        return mathBin('/', mathBin('-', mathBin('*', du, v), mathBin('*', u, dv)), mathBin('^', v, mathNum(2)));
+      }
+      if (node.op === '^') {
+        if (v.t === 'num') {
+          return mathBin('*', mathBin('*', mathNum(v.v), mathBin('^', u, mathNum(v.v - 1))), du);
+        }
+        if (u.t === 'num') {
+          return mathBin('*', mathBin('*', node, { t: 'func', name: 'ln', a: mathNum(u.v) }), dv);
+        }
+        return mathBin('*', node,
+          mathBin('+',
+            mathBin('*', dv, { t: 'func', name: 'ln', a: u }),
+            mathBin('/', mathBin('*', v, du), u)));
+      }
+      throw new Error(`Operator tidak dapat diturunkan: ${node.op}`);
+    }
+    case 'func': {
+      const u = node.a;
+      const du = differentiateMathAst(u, varName);
+      switch (node.name) {
+        case 'sin': return mathBin('*', { t: 'func', name: 'cos', a: u }, du);
+        case 'cos': return { t: 'neg', a: mathBin('*', { t: 'func', name: 'sin', a: u }, du) };
+        case 'tan': return mathBin('/', du, mathBin('^', { t: 'func', name: 'cos', a: u }, mathNum(2)));
+        case 'exp': return mathBin('*', { t: 'func', name: 'exp', a: u }, du);
+        case 'ln':
+        case 'log': return mathBin('/', du, u);
+        case 'log10': return mathBin('/', du, mathBin('*', u, { t: 'func', name: 'ln', a: mathNum(10) }));
+        case 'sqrt': return mathBin('/', du, mathBin('*', mathNum(2), { t: 'func', name: 'sqrt', a: u }));
+        default: throw new Error(`Fungsi tidak dapat diturunkan simbolik: ${node.name}`);
+      }
+    }
+    default: throw new Error('Node tidak dapat diturunkan');
+  }
+}
+
+function mathAstPrecedence(node) {
+  if (node.t === 'bin') {
+    if (node.op === '+' || node.op === '-') return 1;
+    if (node.op === '*' || node.op === '/' || node.op === '%') return 2;
+    if (node.op === '^') return 3;
+  }
+  if (node.t === 'neg') return 0;
+  return 4;
+}
+
+function mathAstToString(node, parentPrec = 0, isRightChild = false) {
+  let s;
+  if (node.t === 'num') {
+    s = Number.isInteger(node.v) ? String(node.v) : String(Math.round(node.v * 1e10) / 1e10);
+  } else if (node.t === 'var') {
+    s = node.name;
+  } else if (node.t === 'neg') {
+    s = `-${mathAstToString(node.a, 0)}`;
+  } else if (node.t === 'func') {
+    s = `${node.name}(${mathAstToString(node.a, 0)})`;
+  } else {
+    const prec = mathAstPrecedence(node);
+    const l = mathAstToString(node.l, prec, false);
+    const r = mathAstToString(node.r, prec, true);
+    s = `${l} ${node.op} ${r}`;
+    const needsParen = prec < parentPrec || (prec === parentPrec && isRightChild && node.t === 'bin');
+    return needsParen ? `(${s})` : s;
+  }
+  const prec = mathAstPrecedence(node);
+  return (prec < parentPrec || (prec === parentPrec && isRightChild && node.t === 'bin')) ? `(${s})` : s;
+}
+
+// Kompilasi sekali, evaluasi berkali-kali. Memakai mathjs bila sudah dimuat
+// (perilaku lama persis), atau evaluator mini sinkron bila belum.
+function compileMathExpression(expr) {
+  if (mathJs) {
+    const compiled = mathJs.parse(expr).compile();
+    return (scope) => compiled.evaluate(scope || {});
+  }
+  const ast = parseMathAst(expr);
+  return (scope) => evalMathAst(ast, scope || {});
+}
 
 /**
  * Konversi angka ke terbilang Bahasa Indonesia
@@ -189,9 +492,8 @@ function solveEquation(text) {
   try {
     // Bangun fungsi f(x) = (left) - (right) = 0
     const diffExpr = `(${left}) - (${right})`;
-    const node = math.parse(diffExpr);
-    const compiled = node.compile();
-    const f = (val) => compiled.evaluate({ x: val });
+    const evaluateDiff = compileMathExpression(diffExpr);
+    const f = (val) => evaluateDiff({ x: val });
 
     // Evaluasi titik acuan f(0), f(1), f(-1), f(2)
     const y0 = f(0);
@@ -413,9 +715,8 @@ function solveDefiniteIntegral(text) {
   }
 
   try {
-    const node = math.parse(integrandRaw);
-    const code = node.compile();
-    const f = (val) => code.evaluate({ x: val });
+    const evaluateIntegrand = compileMathExpression(integrandRaw);
+    const f = (val) => evaluateIntegrand({ x: val });
 
     // Composite Simpson's 1/3 rule (n = 1000 sub-interval)
     const n = 1000;
@@ -452,9 +753,20 @@ function solveDerivative(text) {
   if (isNaN(point)) return null;
 
   try {
-    // Coba turunan simbolik math.derivative terlebih dahulu
-    const d = math.derivative(funcRaw, 'x');
-    const val = d.evaluate({ x: point });
+    // Turunan simbolik: mathjs bila sudah dimuat, selain itu turunan simbolik
+    // mini dari AST — keduanya berlabel & berbentuk sama; numerik hanya
+    // dipakai bila ekspresi tidak didukung simbolik sama sekali.
+    let symbolicText;
+    let val;
+    if (mathJs) {
+      const d = mathJs.derivative(funcRaw, 'x');
+      symbolicText = d.toString();
+      val = d.evaluate({ x: point });
+    } else {
+      const derivAst = simplifyMathAst(differentiateMathAst(parseMathAst(funcRaw), 'x'));
+      symbolicText = mathAstToString(derivAst);
+      val = evalMathAst(derivAst, { x: point });
+    }
     const formattedVal = Number.isInteger(val) ? val : Number(val.toFixed(6));
 
     return {
@@ -462,14 +774,13 @@ function solveDerivative(text) {
       operation: 'Turunan (Derivative)',
       expression: `d/dx (${funcRaw}) pada x = ${point}`,
       result: formattedVal,
-      answer: `🧮 **Hasil Perhitungan Turunan (Derivative)**\n\n• **Fungsi**: \`${funcRaw}\`\n• **Turunan Simbolik f'(x)**: \`${d.toString()}\`\n• **Evaluasi pada x = ${point}**: **${formattedVal}**`
+      answer: `🧮 **Hasil Perhitungan Turunan (Derivative)**\n\n• **Fungsi**: \`${funcRaw}\`\n• **Turunan Simbolik f'(x)**: \`${symbolicText}\`\n• **Evaluasi pada x = ${point}**: **${formattedVal}**`
     };
   } catch {
     // Fallback: Turunan numerik central difference (h = 1e-6)
     try {
-      const node = math.parse(funcRaw);
-      const code = node.compile();
-      const f = (val) => code.evaluate({ x: val });
+      const evaluateFunc = compileMathExpression(funcRaw);
+      const f = (val) => evaluateFunc({ x: val });
       const h = 1e-6;
       const numDeriv = (f(point + h) - f(point - h)) / (2 * h);
       const formattedVal = Number(numDeriv.toFixed(6));
@@ -504,6 +815,10 @@ export function solveMathQuery(query) {
   if (!hasMathKeywords && !hasMathSymbols && !hasPureCalcPattern) {
     return { isMath: false };
   }
+
+  // Soal terdeteksi sebagai matematika: mulai muat mathjs di latar belakang
+  // (tidak ditunggu) agar jalur simbolik siap untuk query berikutnya.
+  preloadMathEngine();
 
   // 1. Sanitasi format angka Indonesia (titik ribuan & koma desimal) & kata angka
   const localeSanitized = safeSanitizeIndonesianNumbers(lower);
@@ -627,7 +942,7 @@ export function solveMathQuery(query) {
   }
 
   try {
-    const rawResult = math.evaluate(mathCharsOnly);
+    const rawResult = mathJs ? mathJs.evaluate(mathCharsOnly) : evaluateMathExpression(mathCharsOnly, {});
     if (typeof rawResult === 'number' && !isNaN(rawResult) && isFinite(rawResult)) {
       const formattedRes = Number.isInteger(rawResult) ? rawResult : Number(rawResult.toFixed(6));
       const terbilang = Number.isInteger(formattedRes) && Math.abs(formattedRes) < 1000000000000 ? ` *(${numberToIndonesianWords(formattedRes)})*` : '';
@@ -667,7 +982,7 @@ export function calculateMathUnified(expression, calculationPrecision = 'high') 
   // 2. Fallback evaluasi langsung mathjs
   try {
     const sanitized = safeSanitizeIndonesianNumbers(expression);
-    const result = math.evaluate(sanitized);
+    const result = mathJs ? mathJs.evaluate(sanitized) : evaluateMathExpression(sanitized, {});
 
     if (typeof result === 'number' && !isNaN(result)) {
       const precision = calculationPrecision === 'low' ? 2 : 

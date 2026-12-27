@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Trophy, Medal, Award, X, Sparkles, Flame } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 
 export const LeaderboardModal = ({ isOpen, onClose, currentUserId }) => {
   const [leaders, setLeaders] = useState([]);
   const [loading, setLoading] = useState(true);
+  const navigate = useNavigate();
+  const goToProfile = (id) => { onClose?.(); navigate(`/Live-Discussion/profile/${encodeURIComponent(id)}`); };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -147,7 +150,8 @@ export const LeaderboardModal = ({ isOpen, onClose, currentUserId }) => {
               return (
                 <div
                   key={user.id}
-                  className={`flex items-center justify-between p-3 rounded-xl border text-xs transition-colors ${
+                  onClick={() => goToProfile(user.id)}
+                  className={`cursor-pointer flex items-center justify-between p-3 rounded-xl border text-xs transition-colors ${
                     isCurrentUser
                       ? 'bg-cyan-500/10 border-cyan-500/40 text-cyan-300'
                       : 'bg-[var(--theme-surface-hover)]/60 border-[var(--theme-border)] text-[var(--theme-text)]'

@@ -58,7 +58,7 @@ import {
 } from './utils/soundEffects';
 import { compressImageToWebP } from './utils/imageCompressor';
 import { getCachedMessages, setCachedMessages } from './utils/cacheManager';
-import { setDiscussionRoomData } from '../../utils/ai/kbRuntimeState';
+import { setDiscussionRoomData, clearDiscussionRoomData } from '../../utils/ai/kbRuntimeState';
 import { containsProfanity } from './utils/profanityFilter';
 import { useMaintenance } from '../../context/useMaintenance';
 import SEO from '../../components/SEO';
@@ -125,12 +125,17 @@ function Live() {
   if (!aiQueueRef.current) aiQueueRef.current = createSerialQueue(3);
   const aiLastBroadcastRef = useRef(0);
   const aiEpochRef = useRef(0);
-  const [aiStyle, setAiStyle] = useState(() => localStorage.getItem('live_ai_style') || 'friendly');
+  const [aiStyle, setAiStyle] = useState(() => localStorage.getItem('live_ai_style:umum') || localStorage.getItem('live_ai_style') || 'friendly');
   const [aiSuggestions, setAiSuggestions] = useState(null); // { forId, items } — hanya untuk pengirim
 
   useEffect(() => {
-    localStorage.setItem('live_ai_style', aiStyle);
-  }, [aiStyle]);
+    // Gaya AI bersifat per-channel (override lokal), dengan gaya global
+    // dari profil sebagai nilai awal/default tiap channel baru.
+    try {
+      localStorage.setItem(`live_ai_style:${activeChannel}`, aiStyle);
+      localStorage.setItem('live_ai_style', aiStyle);
+    } catch { /* abaikan */ }
+  }, [aiStyle, activeChannel]);
   const [aiStream, setAiStream] = useState(null); // { sourceId, channel, text, phase } — bubble streaming lokal pengirim
   const [aiStatusByUser, setAiStatusByUser] = useState({}); // { userId: {username, channel, phase, ts} } — proses terlihat semua anggota
   const [aiFeedback, setAiFeedback] = useState({}); // { messageId: rating } milik user login
@@ -183,6 +188,14 @@ function Live() {
 
   // Channel, Search, AI & Community Features States
   const [activeChannel, setActiveChannel] = useState('umum');
+  // Gaya AI per channel: muat override lokal channel ini bila pernah diatur,
+  // selain itu pakai gaya global (profil/terakhir dipakai).
+  useEffect(() => {
+    try {
+      const perChannel = localStorage.getItem(`live_ai_style:${activeChannel}`);
+      if (perChannel) setAiStyle(perChannel);
+    } catch { /* abaikan */ }
+  }, [activeChannel]);
   const [liveChannels, setLiveChannels] = useState(LIVE_CHANNELS);
   const visibleChannels = liveChannels.filter((ch) => {
     if (ch.visibility === 'staff') return roleLevel >= 5;
@@ -197,6 +210,10 @@ function Live() {
   }, [visibleChannels.map((c) => c.id).join(','), activeChannel]);
   const [showSearchModal, setShowSearchModal] = useState(false);
   const [showSummarizerModal, setShowSummarizerModal] = useState(false);
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportCategory, setReportCategory] = useState('OTHER');
+  const [reportDetail, setReportDetail] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
   const [showLeaderboardModal, setShowLeaderboardModal] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
@@ -474,7 +491,12 @@ function Live() {
           avatarUrl: data?.avatar_url || null,
           customStatus: data?.custom_status || '',
           nameStyle: data?.name_style || '',
-          aiDisabled: Boolean(data?.ai_disabled)
+          aiDisabled: Boolean(data?.ai_disabled),
+          coverUrl: data?.cover_url || null,
+          presenceStatus: ['online', 'busy', 'invisible'].includes(data?.presence_status) ? data.presence_status : 'online',
+          privacySettings: data?.privacy_settings || null,
+          notificationSettings: data?.notification_settings || null,
+          aiStyle: data?.ai_style || 'friendly'
       };
 
       setUser(prev => {
@@ -490,6 +512,10 @@ function Live() {
           prev.customStatus === userData.customStatus &&
           prev.nameStyle === userData.nameStyle &&
           prev.aiDisabled === userData.aiDisabled &&
+          prev.presenceStatus === userData.presenceStatus &&
+          prev.coverUrl === userData.coverUrl &&
+          prev.aiStyle === userData.aiStyle &&
+          JSON.stringify(prev.notificationSettings || null) === JSON.stringify(userData.notificationSettings || null) &&
           prev.banReason === userData.banReason
         ) {
           return prev;
@@ -497,6 +523,18 @@ function Live() {
         return userData;
       });
       localStorage.setItem('local_user', JSON.stringify(userData));
+
+      // Sinkronkan preferensi profil (diatur dari /Live-Discussion/profile) ke room,
+      // kecuali bila pengguna sudah punya override gaya khusus channel ini.
+      if (data?.ai_style
+        && !localStorage.getItem(`live_ai_style:${activeChannel}`)
+        && localStorage.getItem('live_ai_style') !== data.ai_style) {
+        setAiStyle(data.ai_style);
+      }
+      if (typeof data?.notification_settings?.sound === 'boolean'
+        && localStorage.getItem('live_sound_enabled') !== String(data.notification_settings.sound)) {
+        setSoundEnabled(data.notification_settings.sound);
+      }
       
       if (data?.id) {
         await loadAchievements(data.id);
@@ -596,6 +634,66 @@ function Live() {
       setFetchingMore(false);
     }
   }, [fetchingMore, hasMore, messages]);
+
+  // Moderasi AI: picu pembuatan penjelasan sanksi (edge function) untuk
+  // kasus pending di channel aktif. Server mengklaim kasus secara atomik
+  // dan menulis penjelasan generatifnya, jadi aman dipicu klien mana pun.
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase || !user?.id) return undefined;
+    let cancelled = false;
+
+    const explainCase = async (caseId) => {
+      if (!caseId) return;
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        if (!token) return;
+        await fetch(`${supabase.supabaseUrl}/functions/v1/live-ai-moderate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            apikey: supabase.supabaseKey || '',
+          },
+          body: JSON.stringify({ caseId }),
+        });
+      } catch {
+        /* edge belum ter-deploy / offline: kasus tetap pending untuk dicoba lagi */
+      }
+    };
+
+    // Sapuan awal: kasus pending yang terjadi saat pengguna tidak sedang online.
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('ai_moderation_cases')
+          .select('id, created_at')
+          .eq('channel', activeChannel)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: true })
+          .limit(5);
+        if (!cancelled && Array.isArray(data)) {
+          data.forEach((c) => { explainCase(c.id); });
+        }
+      } catch { /* tabel belum ada (SQL seksi 22 belum dijalankan) */ }
+    })();
+
+    const caseChannel = supabase
+      .channel(`ai-moderation-cases-${activeChannel}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'ai_moderation_cases', filter: `channel=eq.${activeChannel}` },
+        (payload) => {
+          if (payload.new?.status === 'pending') explainCase(payload.new.id);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(caseChannel);
+    };
+  }, [activeChannel, user?.id]);
 
   // Setup Realtime Subscription and Presence
   const setupRealtime = useCallback(() => {
@@ -701,8 +799,11 @@ function Live() {
             timestamp: Date.now()
           };
           setMentions(prev => [newMention, ...prev]);
-          setUnreadMentions(prev => prev + 1);
-          playMentionSound();
+          // Hormati preferensi notifikasi mention dari profil (default aktif).
+          if (userRef.current?.notificationSettings?.mentions !== false) {
+            setUnreadMentions(prev => prev + 1);
+            playMentionSound();
+          }
         }
       });
     }
@@ -715,11 +816,12 @@ function Live() {
     });
 
     // 2. Setup subscription for presence (Online Users) via shared coordinator
-    const presenceTrackPayload = user?.id
+    const presenceTrackPayload = user?.id && userRef.current?.presenceStatus !== 'invisible'
       ? {
           id: userRef.current?.id || user.id,
           username: userRef.current?.username || 'Member',
           role: userRef.current?.role || 'USER',
+          presenceStatus: userRef.current?.presenceStatus || 'online',
           onlineAt: new Date().toISOString(),
         }
       : null;
@@ -781,7 +883,11 @@ function Live() {
               muteUntil: updated.mute_until,
               muteReason: updated.mute_reason,
               banReason: updated.ban_reason,
-              isShadowbanned: updated.is_shadowbanned || false
+              isShadowbanned: updated.is_shadowbanned || false,
+              presenceStatus: ['online', 'busy', 'invisible'].includes(updated.presence_status) ? updated.presence_status : (prev.presenceStatus || 'online'),
+              privacySettings: updated.privacy_settings ?? prev.privacySettings ?? null,
+              notificationSettings: updated.notification_settings ?? prev.notificationSettings ?? null,
+              aiStyle: updated.ai_style || prev.aiStyle || 'friendly'
             };
             localStorage.setItem('local_user', JSON.stringify(nextUser));
             return nextUser;
@@ -1137,9 +1243,13 @@ function Live() {
       };
 
       setMessages(prev => [messageData, ...prev]);
-      const { data: saved } = await sendMessageToDatabase(messageData);
+      const { data: saved, error: pollError } = await sendMessageToDatabase(messageData);
       if (saved) {
         setMessages(prev => prev.map(m => m.correlation_id === correlationId ? saved : m));
+      } else {
+        // Gagal/ditolak moderasi AI: buang optimistic poll agar tidak jadi hantu.
+        setMessages(prev => prev.filter(m => m.correlation_id !== correlationId));
+        if (pollError) console.error('Polling gagal terkirim:', pollError.message || pollError);
       }
     } catch (err) {
       console.error('Failed to create poll message:', err);
@@ -1300,9 +1410,23 @@ function Live() {
     } catch { /* channel belum siap — status lokal tetap tampil */ }
   };
 
+  // Balasan AI hanya boleh dibuat untuk pesan sumber berusia < 10 menit
+  // (diverifikasi edge function DAN RPC send_ai_reply di server). Cek di muka
+  // di sini agar regenerate pesan lama / antrean yang menunggu lama tidak
+  // membuang waktu generasi lalu tetap ditolak server di akhir.
+  const AI_SOURCE_MAX_AGE_MS = 9 * 60 * 1000 + 30 * 1000; // 9,5 menit (margin dari batas server 10 menit)
+  const isAiSourceStale = (source) => {
+    if (!source) return false;
+    const rawTime = source.created_at || source.timestamp;
+    const ts = typeof rawTime === 'number' ? rawTime : Date.parse(rawTime || '');
+    if (!Number.isFinite(ts)) return false;
+    return Date.now() - ts > AI_SOURCE_MAX_AGE_MS;
+  };
+  const AI_SOURCE_STALE_MESSAGE = 'Pesan sumber sudah lebih dari 10 menit sehingga tidak bisa dibalas AI. Kirim pesan baru dengan menyebut @Saipul.';
+
   // Jalankan AI untuk satu pesan sumber: tampilkan proses + streaming ke pengirim,
   // siarkan fasenya ke anggota lain, lalu posting jawaban final lewat RPC.
-  const executeAiReply = async (sourceMessage, queryText, history) => {
+  const executeAiReply = async (sourceMessage, queryText, history, aiOptions = {}) => {
     if (!user || !sourceMessage) return;
     const channel = sourceMessage.channel || activeChannel;
     const controller = new AbortController();
@@ -1316,10 +1440,24 @@ function Live() {
 
     let announcedWriting = false;
     try {
+      if (isAiSourceStale(sourceMessage)) {
+        broadcastAiStatus('error', channel, sourceMessage.id);
+        setError(AI_SOURCE_STALE_MESSAGE);
+        return;
+      }
       const result = await generateAiRoomReplyStream(queryText, user.username, {
         history,
         signal: controller.signal,
         style: aiStyle,
+        // Sesi server terpisah per akun + channel; konteks akun terbatas
+        // (role & ringkasan aktivitas) agar jawaban adaptif tanpa membuka profil penuh.
+        sessionId: `live-${user.id}-${channel}`,
+        accountContext: `${user.roleName || user.role || 'USER'} di Live Discussion, ${user.messageCount || 0} pesan terkirim`,
+        ...(aiOptions.regenerate ? { regenerate: true, previousAnswer: aiOptions.previousAnswer || null, regenNonce: aiOptions.regenNonce || Date.now() } : {}),
+        // Khusus room: SaipulLM (tokenisasi BPE + generasi) menjadi jalur utama,
+        // bukan sekadar fallback bila KB tidak yakin.
+        llmPrimary: true,
+        channel,
         edgeContext: { sourceId: sourceMessage.id, channel },
         onToken: (accumulated) => {
           if (controller.signal.aborted) return;
@@ -1376,7 +1514,9 @@ function Live() {
           || /could not find the function/i.test(rpcError.message || '');
         setError(isMissingRpc
           ? 'AI belum aktif di server. Jalankan SQL Live Discussion terbaru.'
-          : `Saipul AI gagal mengirim balasan: ${rpcError.message || 'Terjadi kesalahan'}`);
+          : /terlalu lama/i.test(rpcError.message || '')
+            ? AI_SOURCE_STALE_MESSAGE
+            : `Saipul AI gagal mengirim balasan: ${rpcError.message || 'Terjadi kesalahan'}`);
         return;
       }
       if (botSaved) {
@@ -1407,10 +1547,10 @@ function Live() {
     setAiStream(null);
   };
 
-  const runAiReply = (sourceMessage, queryText, history) => {
+  const runAiReply = (sourceMessage, queryText, history, aiOptions = {}) => {
     const epoch = aiEpochRef.current;
     const run = aiQueueRef.current.enqueue(() =>
-      epoch === aiEpochRef.current ? executeAiReply(sourceMessage, queryText, history) : undefined
+      epoch === aiEpochRef.current ? executeAiReply(sourceMessage, queryText, history, aiOptions) : undefined
     );
     return run.then((result) => {
       if (result === null) {
@@ -1423,7 +1563,25 @@ function Live() {
     const sourceId = botMessage?.reply_to?.id;
     const source = messages.find(m => String(m.id) === String(sourceId));
     if (!source || !user || String(source.user_id) !== String(user.id)) return;
-    runAiReply(source, extractAiQuery(source.content) || source.content, buildAiHistory(messages));
+    // Pesan sumber lama (mis. regenerate dari riwayat) tidak akan diterima
+    // server — tolak di muka dengan instruksi yang jelas, tanpa generasi.
+    if (isAiSourceStale(source)) {
+      setError(AI_SOURCE_STALE_MESSAGE);
+      return;
+    }
+    // Rating lama melekat pada jawaban lama: kosongkan milik sendiri sekarang
+    // (server juga menghapus semua feedback saat isi balasan berubah, SQL seksi 25).
+    setAiFeedback(prev => {
+      if (!prev[botMessage.id]) return prev;
+      const next = { ...prev };
+      delete next[botMessage.id];
+      return next;
+    });
+    runAiReply(source, extractAiQuery(source.content) || source.content, buildAiHistory(messages, 10, source.channel || activeChannel), {
+      regenerate: true,
+      previousAnswer: botMessage.content || '',
+      regenNonce: Date.now(),
+    });
   };
 
   const pendingAiSuggestionRef = useRef(false);
@@ -1440,22 +1598,84 @@ function Live() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [newMessage]);
 
-  const handleAiFeedback = async (message, rating) => {
+  const handleAiFeedback = async (message, rating, meta = null) => {
     if (!user || !message?.id) return;
     const previous = aiFeedback[message.id] || 0;
     const nextRating = previous === rating ? 0 : rating;
     setAiFeedback(prev => ({ ...prev, [message.id]: nextRating }));
-    if (!nextRating) return;
-    const { error } = await supabase
+
+    if (!nextRating) {
+      // Toggle-off harus benar-benar menghapus baris lama, bukan hanya tampilan.
+      const { error } = await supabase.from('ai_message_feedback')
+        .delete().eq('message_id', message.id).eq('user_id', user.id);
+      if (error) {
+        setAiFeedback(prev => ({ ...prev, [message.id]: previous }));
+        setError('Gagal menghapus feedback AI. Coba lagi.');
+      }
+      return;
+    }
+
+    const payload = {
+      message_id: message.id,
+      user_id: user.id,
+      rating: nextRating,
+      reason_category: nextRating === -1 ? (meta?.category || null) : null,
+      comment: nextRating === -1 ? (String(meta?.comment || '').trim().slice(0, 300) || null) : null,
+      updated_at: new Date().toISOString(),
+    };
+    let { error } = await supabase
       .from('ai_message_feedback')
-      .upsert(
-        { message_id: message.id, user_id: user.id, rating: nextRating },
-        { onConflict: 'message_id,user_id' }
-      );
+      .upsert(payload, { onConflict: 'message_id,user_id' });
+    if (error && /reason_category|comment|updated_at|schema cache/i.test(error.message || '')) {
+      // DB belum menjalankan SQL seksi 25: simpan bentuk lama.
+      ({ error } = await supabase
+        .from('ai_message_feedback')
+        .upsert(
+          { message_id: message.id, user_id: user.id, rating: nextRating },
+          { onConflict: 'message_id,user_id' }
+        ));
+    }
     if (error) {
       setAiFeedback(prev => ({ ...prev, [message.id]: previous }));
       setError('Gagal menyimpan feedback AI. Fitur feedback mungkin belum aktif (jalankan SQL terbaru).');
     }
+  };
+
+  // Jembatan feedback -> laporan: downvote bisa dilanjutkan menjadi laporan
+  // resmi terhadap balasan AI (masuk antrean moderator seperti laporan lain,
+  // lengkap dengan snapshot isi balasan saat dilaporkan).
+  const submitFeedbackReport = async (message, meta = null) => {
+    if (!user || !message?.id) return;
+    const feedbackToReportCategory = { WRONG: 'MISINFORMATION', RUDE: 'PROFANITY', IRRELEVANT: 'OTHER', TOO_SHORT: 'OTHER', TOO_LONG: 'OTHER', OTHER: 'OTHER' };
+    const category = feedbackToReportCategory[meta?.category] || 'OTHER';
+    const detail = String(meta?.comment || '').trim().slice(0, 500);
+    let { error } = await supabase.from('reports').insert({
+      message_id: message.id,
+      reported_from: 'message',
+      reporter_id: user.id,
+      category,
+      reason: `FEEDBACK_REPORT: ${detail || 'Balasan AI dinilai tidak membantu oleh pengguna'}`,
+      snapshot_content: String(message.content || '').slice(0, 1000),
+      snapshot_username: 'Saipul AI',
+      snapshot_channel: message.channel || activeChannel,
+    });
+    if (error && /category|snapshot|reported_from|schema cache/i.test(error.message || '')) {
+      ({ error } = await supabase.from('reports').insert({
+        message_id: message.id,
+        reporter_id: user.id,
+        reason: `FEEDBACK_REPORT: ${detail || 'Balasan AI dinilai tidak membantu oleh pengguna'}`,
+      }));
+    }
+    if (error) {
+      if (error.code === '23505' || /unique|duplicate/i.test(error.message || '')) {
+        setError('Balasan ini sudah pernah Anda laporkan dan masih menunggu tinjauan moderator.');
+      } else {
+        setError(`Gagal melaporkan balasan AI: ${error.message || 'Terjadi kesalahan.'}`);
+      }
+      return;
+    }
+    setSuccess('Balasan AI telah dilaporkan ke moderator. Terima kasih atas laporannya.');
+    setTimeout(() => setSuccess(''), 3000);
   };
 
   // Muat feedback AI milik user untuk pesan bot yang termuat
@@ -1568,10 +1788,18 @@ function Live() {
         throw sendError;
       }
 
-      // 3. Update local state with real data
-      if (savedData) {
-        setMessages(prev => prev.map(m => m.correlation_id === correlationId ? savedData : m));
+      // Baris kosong tanpa error = pesan ditolak/dihapus moderasi otomatis AI
+      // di server (RETURN NULL / DELETE pada trigger). Rollback optimistic
+      // agar tidak tampil terkirim padahal tidak pernah masuk room.
+      if (!savedData) {
+        setMessages(prev => prev.filter(m => m.correlation_id !== correlationId));
+        setNewMessage(messageContent);
+        setError('Pesan ditolak oleh sistem moderasi otomatis Saipul AI (pelanggaran tercatat di akun Anda). Periksa halaman profil untuk detail dan pengajuan banding.');
+        return false;
       }
+
+      // 3. Update local state with real data
+      setMessages(prev => prev.map(m => m.correlation_id === correlationId ? savedData : m));
 
       // 4. Update message count lokal (DB Trigger akan menghitung di backend)
       const newCount = user.messageCount + 1;
@@ -1604,7 +1832,7 @@ function Live() {
             content: messageContent,
             channel: activeChannel,
           };
-          runAiReply(sourceForAi, extractAiQuery(messageContent), buildAiHistory(messages));
+          runAiReply(sourceForAi, extractAiQuery(messageContent), buildAiHistory(messages, 10, activeChannel));
         }
       }
 
@@ -1612,7 +1840,9 @@ function Live() {
       return true;
     } catch (err) {
       console.error('Error sending message:', err);
-      setError('Gagal mengirim pesan. Silakan coba lagi.');
+      // Jangan timpa pesan error spesifik dari DB (sudah di-set di atas)
+      // dengan teks generik — penyebab aslinya jadi tak terlihat pengguna.
+      setError((prev) => prev || 'Gagal mengirim pesan. Silakan coba lagi.');
       return false;
     } finally {
       setSending(false);
@@ -1670,7 +1900,13 @@ function Live() {
       setError(sendError.message || 'Gagal mengirim balasan thread.');
       return null;
     }
-    const saved = savedData || optimistic;
+    if (!savedData) {
+      // Ditolak/dihapus moderasi otomatis AI di server (tanpa error transport).
+      setMessages(prev => prev.filter(m => m.correlation_id !== correlationId));
+      setError('Balasan ditolak oleh sistem moderasi otomatis Saipul AI (pelanggaran tercatat di akun Anda).');
+      return null;
+    }
+    const saved = savedData;
     setMessages(prev => prev.map(m => m.correlation_id === correlationId ? saved : m));
     setUser(prev => (prev ? { ...prev, messageCount: (prev.messageCount || 0) + 1 } : prev));
     playSendSound();
@@ -1944,6 +2180,7 @@ function Live() {
         console.warn('SignOut error:', err);
       }
       localStorage.removeItem('local_user');
+      clearDiscussionRoomData();
       setUser(null);
       navigate('/Live-Discussion/login');
     } else {
@@ -2123,28 +2360,70 @@ function Live() {
     }
   };
 
-  const handleReportMessage = async (message) => {
-    if (!user) return;
-    
-    // Check if user confirmed? Let's just do it for now
-    if (!window.confirm('Laporkan pesan ini karena melanggar aturan?')) return;
+  const REPORT_CATEGORIES = [
+    { id: 'SPAM', label: 'Spam / iklan' },
+    { id: 'PROFANITY', label: 'Kata kasar' },
+    { id: 'THREAT', label: 'Ancaman' },
+    { id: 'HARASSMENT', label: 'Pelecehan / perundungan' },
+    { id: 'HATE', label: 'Ujaran kebencian' },
+    { id: 'MISINFORMATION', label: 'Informasi menyesatkan' },
+    { id: 'PRIVACY', label: 'Data pribadi bocor' },
+    { id: 'OTHER', label: 'Lainnya' },
+  ];
 
+  const submitReportMessage = async () => {
+    if (!user || !reportTarget || reportBusy) return;
+    setReportBusy(true);
+    const detail = reportDetail.trim().slice(0, 500);
+    const payload = {
+      message_id: reportTarget.id,
+      reported_from: 'message',
+      reporter_id: user.id,
+      category: reportCategory,
+      reason: detail || 'MANUAL_REPORT',
+      // Snapshot isi asli saat dilaporkan: pesan yang kemudian diedit/dihapus
+      // tetap bisa ditinjau moderator apa adanya.
+      snapshot_content: String(reportTarget.content || '').slice(0, 1000),
+      snapshot_username: reportTarget.username || null,
+      snapshot_channel: reportTarget.channel || activeChannel,
+    };
     try {
-      const { error } = await supabase
-        .from('reports')
-        .insert({
-          message_id: message.id,
+      let { error } = await supabase.from('reports').insert(payload);
+      if (error && /category|snapshot|reported_from|schema cache/i.test(error.message || '')) {
+        // DB belum menjalankan SQL seksi 21/24: jatuh ke bentuk laporan lama.
+        ({ error } = await supabase.from('reports').insert({
+          message_id: reportTarget.id,
           reporter_id: user.id,
-          reason: 'MANUAL_REPORT'
-        });
-
-      if (error) throw error;
+          reason: detail || 'MANUAL_REPORT',
+        }));
+      }
+      if (error) {
+        if (error.code === '23505' || /unique|duplicate/i.test(error.message || '')) {
+          setError('Pesan ini sudah pernah Anda laporkan dan masih menunggu tinjauan moderator.');
+        } else if (/tidak dapat melaporkan|terlalu banyak laporan/i.test(error.message || '')) {
+          setError(error.message);
+        } else {
+          throw error;
+        }
+        return;
+      }
+      setReportTarget(null);
+      setReportDetail('');
       setSuccess('Pesan telah dilaporkan ke moderator.');
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       console.error('Error reporting message:', err);
       setError('Gagal melaporkan pesan.');
+    } finally {
+      setReportBusy(false);
     }
+  };
+
+  const handleReportMessage = (message) => {
+    if (!user || !message) return;
+    setReportTarget(message);
+    setReportCategory('OTHER');
+    setReportDetail('');
   };
   
   const handleSumbitAppeal = async () => {
@@ -2370,12 +2649,20 @@ function Live() {
 
     setSending(true);
     try {
-      const { error } = await supabase
+      const { data: updatedRows, error } = await supabase
         .from('messages')
         .update({ content: newMessage.trim(), is_edited: true })
-        .eq('id', editingMessage.id);
+        .eq('id', editingMessage.id)
+        .select('id');
 
       if (error) throw error;
+      // Baris kosong tanpa error = edit dibatalkan moderasi otomatis AI
+      // (trigger BEFORE UPDATE mengembalikan NULL). Biarkan editor tetap
+      // terbuka agar pengguna bisa memperbaiki teksnya.
+      if (!updatedRows || updatedRows.length === 0) {
+        setError('Edit ditolak oleh sistem moderasi otomatis Saipul AI (pelanggaran tercatat di akun Anda). Perbaiki teksnya lalu coba lagi.');
+        return;
+      }
       setSuccess('Pesan diperbarui');
       setEditingMessage(null);
       setNewMessage('');
@@ -2730,9 +3017,10 @@ function Live() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => openProfileEditor(user)}
-                className="flex-1 min-w-0 flex items-center gap-2.5 p-1.5 -m-1 rounded-xl hover:bg-[var(--theme-surface-hover)] text-left transition-colors"
-                title="Edit profil"
+                onClick={() => navigate('/Live-Discussion/profile')}
+                className="flex-1 min-w-0 flex items-center gap-2.5 p-1.5 -m-1 rounded-xl hover:bg-[var(--theme-surface-hover)] text-left transition-colors cursor-pointer"
+                title="Buka halaman profil"
+                aria-label="Buka halaman profil saya"
               >
                 {user.avatarUrl ? (
                   <img src={user.avatarUrl} alt="" className="w-9 h-9 rounded-xl object-cover shrink-0" />
@@ -2787,6 +3075,7 @@ function Live() {
           setShowNotifications={setShowNotifications}
           setUnreadMentions={setUnreadMentions}
           goToDashboard={goToDashboard}
+          goToProfile={() => navigate('/Live-Discussion/profile')}
           openProfileEditor={openProfileEditor}
           handleAuthAction={handleAuthAction}
           onOpenSearch={() => setShowSearchModal(true)}
@@ -3040,6 +3329,7 @@ function Live() {
                         authorNameStyle={profilesById.get(String(message.user_id))?.name_style || (isOwnMessage ? user.nameStyle : '')}
                         aiFeedback={aiFeedback[message.id] || 0}
                         onAiFeedback={handleAiFeedback}
+                        onReportFeedback={submitFeedbackReport}
                         onRegenerateAi={handleRegenerateAi}
                         canRegenerateAi={message.username === 'Saipul AI' && String(message.reply_to?.username) === String(user?.username)}
                         aiSuggestions={aiSuggestions?.forId === message.id ? aiSuggestions.items : []}
@@ -3161,6 +3451,25 @@ function Live() {
                       }
                     : undefined
                 }
+                onOpenProfilePage={
+                  profileData
+                    ? () => {
+                        const isSelf = user && String(profileData.id) === String(user.id);
+                        setShowProfileModal(false);
+                        if (isSelf) {
+                          navigate('/Live-Discussion/profile');
+                        } else {
+                          // Pakai id (UUID) sebagai identifier publik: email tidak
+                          // boleh masuk URL, nama bisa duplikat/ambigu.
+                          navigate(
+                            profileData.id
+                              ? `/Live-Discussion/profile/${encodeURIComponent(profileData.id)}`
+                              : '/Live-Discussion/profile'
+                          );
+                        }
+                      }
+                    : undefined
+                }
                 onBlockUser={
                   profileData && user && String(profileData.id) !== String(user.id)
                     ? handleBlockUser
@@ -3193,6 +3502,82 @@ function Live() {
           setShowMembers(false);
         }}
       />
+
+      {/* Report Message Modal */}
+      <AnimatePresence>
+        {reportTarget && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[var(--theme-overlay)]"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Laporkan pesan"
+            onClick={() => !reportBusy && setReportTarget(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 12 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 12 }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[var(--theme-surface)] border border-[var(--theme-border)] shadow-2xl p-5 space-y-4"
+            >
+              <div>
+                <h3 className="text-sm font-bold text-[var(--theme-text)]">Laporkan pesan</h3>
+                <p className="text-xs text-[var(--theme-text-muted)] mt-1">
+                  Laporan dikirim ke moderator beserta salinan isi pesan saat ini di #{reportTarget.channel || activeChannel}.
+                </p>
+              </div>
+              <div className="max-h-28 overflow-y-auto rounded-xl bg-[var(--theme-surface-hover)]/60 border border-[var(--theme-border)] p-3 text-xs text-[var(--theme-text-muted)] whitespace-pre-line break-words">
+                <span className="font-bold text-[var(--theme-text)]">@{reportTarget.username}</span>: {String(reportTarget.content || '')}
+              </div>
+              <label className="block text-xs font-semibold text-[var(--theme-text)]">
+                Kategori
+                <select
+                  value={reportCategory}
+                  onChange={(e) => setReportCategory(e.target.value)}
+                  className="mt-1.5 w-full min-h-[44px] px-3 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] text-sm focus:outline-none focus:border-[var(--theme-accent)]"
+                  aria-label="Kategori laporan"
+                >
+                  {REPORT_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold text-[var(--theme-text)]">
+                Keterangan tambahan (opsional)
+                <textarea
+                  value={reportDetail}
+                  onChange={(e) => setReportDetail(e.target.value)}
+                  rows={3}
+                  maxLength={500}
+                  placeholder="Contoh: pesan ini berisi nomor HP saya…"
+                  className="mt-1.5 w-full p-3 rounded-xl bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] text-sm resize-none focus:outline-none focus:border-[var(--theme-accent)]"
+                />
+              </label>
+              <div className="flex gap-2 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setReportTarget(null)}
+                  disabled={reportBusy}
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-bold bg-[var(--theme-surface-elevated)] border border-[var(--theme-border)] text-[var(--theme-text-muted)] disabled:opacity-40 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={submitReportMessage}
+                  disabled={reportBusy}
+                  className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold bg-amber-500 text-black disabled:opacity-40 cursor-pointer"
+                >
+                  {reportBusy ? 'Melaporkan…' : 'Kirim Laporan'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Notification Modal */}
       <AnimatePresence>

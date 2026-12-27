@@ -3,6 +3,7 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import { useMaintenance } from '../../context/useMaintenance';
 import SEO from '../../components/SEO';
+import AuthLegalLinks from '../../components/auth/AuthLegalLinks';
 
 const Login = () => {
   const [email, setEmail] = useState('');
@@ -69,6 +70,7 @@ const Login = () => {
           <Link to="/register" className="text-sm text-cyan-400 hover:text-cyan-300 transition-colors">Daftar baru</Link>
         </div>
       </form>
+      <AuthLegalLinks context="general" action="login" className="mt-5 text-center text-gray-400" />
     </div>
   );
 };

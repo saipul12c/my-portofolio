@@ -112,10 +112,10 @@ export const useAchievements = () => {
         .select('*')
         .eq('user_id', userId);
 
-      if (!error && data && data.length > 0) {
-        setUserAchievements(data);
-        const total = data.reduce((sum, ach) => sum + (parseInt(ach.points) || 0), 0);
-        setTotalPoints(total);
+      if (!error) {
+        const rows = data || [];
+        setUserAchievements(rows);
+        setTotalPoints(rows.reduce((sum, ach) => sum + (parseInt(ach.points) || 0), 0));
       }
     } catch (error) {
       console.error('Error loading achievements:', error);

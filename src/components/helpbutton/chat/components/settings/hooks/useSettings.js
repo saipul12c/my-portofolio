@@ -25,6 +25,8 @@ export function useSettings(knowledgeBase = {}, initialTab = null) {
     return base;
   });
   const isFirstMountRef = useRef(true);
+  const latestSettingsRef = useRef(null);
+  const hasPendingPersistRef = useRef(false);
 
   // Apply theme/accent to :root so entire app (chat window, buttons, etc.) inherits colors
   useEffect(() => {
@@ -70,22 +72,45 @@ export function useSettings(knowledgeBase = {}, initialTab = null) {
     });
   }, []);
 
-  // Persist only after initial mount so saved user settings aren't overwritten with defaults
+  // Persist only after initial mount so saved user settings aren't overwritten with defaults.
+  // Di-debounce agar setiap keystroke/slider tidak menulis storage dan
+  // men-dispat​ch event global; perubahan terakhir di-flush saat unmount.
   useEffect(() => {
+    latestSettingsRef.current = settings;
     if (isFirstMountRef.current) {
       isFirstMountRef.current = false;
       return;
     }
+    hasPendingPersistRef.current = true;
+    const timer = setTimeout(() => {
+      try {
+        storageService.set(SETTINGS_KEY, settings);
+        hasPendingPersistRef.current = false;
+        window.dispatchEvent(new Event("storage"));
+        window.dispatchEvent(new CustomEvent('saipul_settings_updated', {
+          detail: { settings }
+        }));
+      } catch (e) {
+        console.error("Error persisting settings:", e);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [settings]);
+
+  // Flush penulisan yang masih tertunda saat panel ditutup/unmount agar
+  // perubahan terakhir (mis. dari tombol Simpan & Tutup) tidak hilang.
+  useEffect(() => () => {
+    if (!hasPendingPersistRef.current || !latestSettingsRef.current) return;
     try {
-      storageService.set(SETTINGS_KEY, settings);
+      storageService.set(SETTINGS_KEY, latestSettingsRef.current);
       window.dispatchEvent(new Event("storage"));
       window.dispatchEvent(new CustomEvent('saipul_settings_updated', {
-        detail: { settings }
+        detail: { settings: latestSettingsRef.current }
       }));
-    } catch (e) {
-      console.error("Error persisting settings:", e);
+    } catch {
+      // Penulisan saat unmount bersifat best-effort.
     }
-  }, [settings]);
+  }, []);
 
 
 

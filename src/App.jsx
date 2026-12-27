@@ -361,7 +361,7 @@ export default function App() {
                       }>
                         <Routes>
                           {/* Redirect Coming Soon (/discord, /discord/profile, /komunitas, /streming, /login, /register)
-                              sekarang dikelola dinamis melalui /internal/ctrl-m9x/dashboard (tab Akses & Bypass)
+                              sekarang dikelola dinamis melalui dashboard admin maintenance (tab Akses & Bypass)
                               dan dieksekusi di MaintenanceGuard sehingga dapat diaktifkan/nonaktifkan serta dibypass. */}
 
                           {/* 🛠️ Modul Admin Maintenance — tersembunyi & dilindungi Supabase Auth */}
@@ -520,7 +520,7 @@ export default function App() {
                                     <Route path="/Live-Discussion/reset-password" element={<LiveResetPassword />} />
                                     <Route path="/Live-Discussion/daftar" element={<LiveDaftar />} />
                                     <Route path="/Live-Discussion/profile" element={<ProfileLive />} />
-                                    <Route path="/Live-Discussion/profile/:email" element={<ProfileLive />} />
+                                    <Route path="/Live-Discussion/profile/:identifier" element={<ProfileLive />} />
                                     <Route path="/Live-Discussion/dashboard" element={<DashboardLive />} />
 
                                     <Route path="/login" element={<Login />} />

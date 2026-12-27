@@ -35,6 +35,7 @@ export const ChatHeader = ({
   setShowNotifications,
   setUnreadMentions,
   goToDashboard,
+  goToProfile,
   openProfileEditor,
   handleAuthAction,
   onOpenSearch,
@@ -391,9 +392,14 @@ export const ChatHeader = ({
                       type="button"
                       onClick={() => {
                         setShowMobileMenu(false);
-                        openProfileEditor(user);
+                        if (goToProfile) {
+                          goToProfile();
+                        } else {
+                          openProfileEditor(user);
+                        }
                       }}
-                      className="w-full flex items-center gap-3 p-2 -m-2 rounded-xl hover:bg-[var(--theme-surface-hover)] text-left transition-colors"
+                      className="w-full flex items-center gap-3 p-2 -m-2 rounded-xl hover:bg-[var(--theme-surface-hover)] text-left transition-colors cursor-pointer"
+                      aria-label="Buka halaman profil saya"
                     >
                       <div className="w-10 h-10 rounded-xl bg-[var(--theme-accent)] text-white font-bold flex items-center justify-center shrink-0">
                         {user.username?.[0]?.toUpperCase()}

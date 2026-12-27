@@ -3,7 +3,7 @@
  * Layanan manajemen data profil penulis blog (terintegrasi dengan LocalStorage & Supabase).
  */
 
-import { getCachedSocialLinkByPlatform } from '../../../services/socialMediaCore';
+import { getCachedSocialLinkByPlatform } from '../../../services/socialMediaCore.js';
 
 const STORAGE_KEY = 'blog_author_profiles_v1';
 

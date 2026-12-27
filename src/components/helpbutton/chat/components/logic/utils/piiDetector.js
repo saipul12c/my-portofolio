@@ -7,8 +7,8 @@
 const PATTERNS = {
   email: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
   phone: /\b(?:\+62|62|0)8\d{7,12}\b/g,
-  creditcard: /(?:\b\d{13,19}\b)/g, // Updated to 13-19 for broader coverage
-  nik: /\b\d{16}\b/g, // Indonesian NIK
+  nik: /\b\d{16}\b/g, // Indonesian NIK (dicek sebelum creditcard agar label tepat)
+  creditcard: /(?:\b\d{13,19}\b)/g,
   bankAccount: /(?:rekening|no\s?rek|norek)\D{0,30}(?:\d[ -]?){6,20}/gi,
   cvv: /(?:cvv|cvc)\D{0,8}\d{3,4}/gi,
   ssnLike: /\b\d{3}-\d{2}-\d{4}\b/g

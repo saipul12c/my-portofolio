@@ -63,6 +63,12 @@ function maybeCompress(obj) {
   }
 }
 
+// Cache hasil baca terakhir berdasarkan string mentah storage. Membandingkan
+// string mentah jauh lebih murah daripada dekompresi LZ + JSON.parse berulang,
+// dan perubahan apa pun dari penulis lain (save/remove/clear/purge) otomatis
+// terlihat sebagai raw yang berbeda sehingga cache tidak pernah basi.
+let uploadedDataCache = null;
+
 /**
  * Membaca data & metadata berkas terunggah secara konsisten (terkompresi maupun JSON polos)
  */
@@ -73,14 +79,43 @@ export function readStoredUploadedData() {
     }
     const rawData = localStorage.getItem(STORAGE_KEYS.UPLOADED_DATA);
     const rawMeta = localStorage.getItem(STORAGE_KEYS.FILE_METADATA);
+    if (uploadedDataCache && uploadedDataCache.rawData === rawData && uploadedDataCache.rawMeta === rawMeta) {
+      return {
+        uploadedData: [...uploadedDataCache.result.uploadedData],
+        fileMetadata: [...uploadedDataCache.result.fileMetadata]
+      };
+    }
     const uploadedData = maybeDecompress(rawData);
     const fileMetadata = maybeDecompress(rawMeta);
-    return {
+    const result = {
       uploadedData: Array.isArray(uploadedData) ? uploadedData : [],
       fileMetadata: Array.isArray(fileMetadata) ? fileMetadata : []
     };
+    uploadedDataCache = { rawData, rawMeta, result };
+    return {
+      uploadedData: [...result.uploadedData],
+      fileMetadata: [...result.fileMetadata]
+    };
   } catch {
     return { uploadedData: [], fileMetadata: [] };
+  }
+}
+
+/**
+ * Membaca metadata berkas saja tanpa mendekompresi payload konten unggahan.
+ * Untuk statistik/daftar file yang tidak membutuhkan isi dokumen.
+ */
+export function readUploadedFileMetadata() {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const rawMeta = localStorage.getItem(STORAGE_KEYS.FILE_METADATA);
+    if (uploadedDataCache && uploadedDataCache.rawMeta === rawMeta) {
+      return [...uploadedDataCache.result.fileMetadata];
+    }
+    const fileMetadata = maybeDecompress(rawMeta);
+    return Array.isArray(fileMetadata) ? fileMetadata : [];
+  } catch {
+    return [];
   }
 }
 

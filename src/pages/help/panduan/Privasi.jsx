@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
 	ShieldCheck,
@@ -31,6 +31,10 @@ import { useAuth } from '../../../context/useAuth';
 import { DEFAULT_SETTINGS } from '../../../components/helpbutton/chat/config';
 import { SETTINGS_KEY } from '../../../components/helpbutton/chat/components/logic/utils/fileProcessor';
 import SEO from '../../../components/SEO';
+import { useLiveCsContent } from '../../../hooks/useLiveCsContent';
+import { fetchLiveCsMaintenancePayload, LIVE_CS_MAINTENANCE_ENC_KEY, LIVE_CS_BLOG_ADMIN_ENC_KEY } from '../../../services/liveCsContentService';
+import { DEFAULT_PRIVACY_TEXTS } from '../../../data/liveCsContentDefaults';
+import { getLiveCsContext, getLiveCsContextBackPath, hasLiveCsContextAccess, isGatedLiveCsContext, decryptLiveCsPayload, LIVE_CS_MAINTENANCE_PAYLOAD, LIVE_CS_BLOG_ADMIN_PAYLOAD, getStoredLiveCsContextKey } from '../../../data/liveCsContexts';
 
 const ACCENTS = {
 	cyan: {
@@ -68,6 +72,36 @@ const ACCENTS = {
 		bg: 'bg-rose-500/10',
 		border: 'border-rose-500/20',
 		glow: 'shadow-[0_0_20px_rgba(244,63,94,0.08)]'
+	},
+	indigo: {
+		text: 'text-indigo-400',
+		bg: 'bg-indigo-500/10',
+		border: 'border-indigo-500/20',
+		glow: 'shadow-[0_0_20px_rgba(99,102,241,0.08)]'
+	},
+	green: {
+		text: 'text-emerald-400',
+		bg: 'bg-emerald-500/10',
+		border: 'border-emerald-500/20',
+		glow: 'shadow-[0_0_20px_rgba(16,185,129,0.08)]'
+	},
+	red: {
+		text: 'text-rose-400',
+		bg: 'bg-rose-500/10',
+		border: 'border-rose-500/20',
+		glow: 'shadow-[0_0_20px_rgba(244,63,94,0.08)]'
+	},
+	purple: {
+		text: 'text-fuchsia-400',
+		bg: 'bg-fuchsia-500/10',
+		border: 'border-fuchsia-500/20',
+		glow: 'shadow-[0_0_20px_rgba(192,38,211,0.08)]'
+	},
+	teal: {
+		text: 'text-teal-400',
+		bg: 'bg-teal-500/10',
+		border: 'border-teal-500/20',
+		glow: 'shadow-[0_0_20px_rgba(20,184,166,0.08)]'
 	}
 };
 
@@ -89,174 +123,6 @@ const itemVariants = {
 	hidden: { opacity: 0, y: 12 },
 	visible: { opacity: 1, y: 0, transition: { duration: 0.22 } }
 };
-
-const CATEGORIES = [
-	'Semua',
-	'Akun & Komunitas',
-	'Kontak & Formulir',
-	'SaipulAI & Dokumen',
-	'Blog & Mini-Apps',
-	'Penyimpanan & Pihak Ketiga'
-];
-
-const CORE_PRINCIPLES = [
-	{
-		id: 'data_minimization',
-		icon: <FileText size={20} />,
-		category: 'Prinsip Utama',
-		accent: 'cyan',
-		title: 'Data Minimization & Local-First',
-		desc: 'Website meminimalkan pengumpulan data di server. Preferensi antarmuka, memori percakapan AI, serta fitur hiburan diproses dan disimpan secara lokal di sandbox browser tanpa pelacak iklan lintas-situs.'
-	},
-	{
-		id: 'pdp_compliance',
-		icon: <ShieldCheck size={20} />,
-		category: 'Regulasi Nasional',
-		accent: 'violet',
-		title: 'Kepatuhan UU PDP No. 27/2022',
-		desc: 'Tata kelola data diselaraskan dengan Undang-Undang Pelindungan Data Pribadi Indonesia. Anda berhak meminta akses, pembaruan, pencabutan persetujuan, serta penghapusan data pribadi kapan saja.'
-	},
-	{
-		id: 'independent_ai',
-		icon: <Cpu size={20} />,
-		category: 'Arsitektur Mandiri',
-		accent: 'emerald',
-		title: 'SaipulAI On-Device (Tanpa Cloud LLM)',
-		desc: 'SaipulAI v8.0.0 berjalan menggunakan mesin NLP lokal di browser Anda tanpa mengirim prompt ke penyedia LLM eksternal (OpenAI/Gemini/Anthropic), sehingga data tidak pernah dipakai melatih model publik pihak ketiga.'
-	}
-];
-
-const PRIVACY_SCOPE_CARDS = [
-	{
-		id: 'live_discussion_accounts',
-		category: 'Akun & Komunitas',
-		accent: 'cyan',
-		icon: <KeyRound size={20} />,
-		title: 'Akun & Profil Live Discussion',
-		desc: 'Pendaftaran dan login aktif dilakukan di rute /Live-Discussion/login dan /Live-Discussion/daftar melalui Supabase Auth (PKCE & JWT). Tabel users menyimpan nama tampilan, email, role, bio, status moderasi, dan tanggal daftar. Email dilindungi melalui SQL view public.profiles sehingga tersembunyi dari anggota reguler lain, sementara rute /login dan /register umum saat ini diarahkan ke /coming-soon.'
-	},
-	{
-		id: 'live_discussion_realtime',
-		category: 'Akun & Komunitas',
-		accent: 'violet',
-		icon: <MessageCircle size={20} />,
-		title: 'Ruang Diskusi Real-Time & Media',
-		desc: 'Fitur /Live-Discussion menggunakan Supabase Realtime (bukan Socket.io yang masih berstatus coming-soon pada /discord) untuk sinkronisasi pesan, indikator mengetik, dan status online. Pesan, reaksi, polling, dan mention disimpan persisten di PostgreSQL, gambar yang diunggah dikompresi ke WebP dan disimpan di bucket publik live_discussion_media, serta 40 pesan terakhir per channel di-cache di localStorage. Hindari membagikan info rahasia di room publik.'
-	},
-	{
-		id: 'contact_form_transparency',
-		category: 'Kontak & Formulir',
-		accent: 'amber',
-		icon: <Mail size={20} />,
-		title: 'Formulir Kontak, SheetDB & Tampilan Publik',
-		desc: 'Formulir di halaman /contact memproses Nama, Alamat Email, dan Isi Pesan Anda. Pesan diteruskan ke email pemilik via EmailJS, disimpan ke SheetDB bersama stempel waktu dan token Google reCAPTCHA v3, serta dibatasi oleh rate-limit lokal. Harap diperhatikan bahwa panel "Pesan Terbaru" di /contact menampilkan 5 pesan masuk terakhir (termasuk nama, email, dan isi pesan) secara publik—jangan sertakan data sensitif di formulir ini.'
-	},
-	{
-		id: 'saipul_ai_pii_and_modes',
-		category: 'SaipulAI & Dokumen',
-		accent: 'emerald',
-		icon: <EyeOff size={20} />,
-		title: 'Filter PII, Mode Samaran & REST API',
-		desc: 'Sebelum pesan diproses oleh SaipulAI, detektor PII lokal (piiDetector.js) menyaring dan menolak email, nomor telepon, NIK 16 digit, nomor kartu, rekening, dan CVV. Jika Mode Privasi (Incognito) aktif, chatbot tidak menyimpan riwayat chat, cadangan, arsip, analitik lokal, maupun auto-training, serta menyamarkan info kontak pada laporan. Jika endpoint /api/saipul dipanggil, pemrosesan bersifat stateless di memori (maks 30 req/menit per IP, payload 64 KB) tanpa log basis data.'
-	},
-	{
-		id: 'saipul_ai_ner_and_files',
-		category: 'SaipulAI & Dokumen',
-		accent: 'blue',
-		icon: <FileLock2 size={20} />,
-		title: 'Personalisasi, Sentimen & Dokumen Lokal',
-		desc: 'SaipulAI memakai analisis emosi/sentimen lokal selama sesi, pengenalan entitas ringan (saipul_profile) untuk mengingat nama atau lokasi yang Anda sebut, serta memori topik lintas halaman (sessionStorage, TTL 4 jam). Dokumen teks (.txt, .md, .csv, .json) yang diunggah di Pengaturan Chatbot diekstrak dan disimpan terkompresi di localStorage browser Anda—sedangkan format biner (.pdf, Office, gambar) hanya dicatat metadatanya tanpa diunggah ke server.'
-	},
-	{
-		id: 'blog_and_interactions',
-		category: 'Blog & Mini-Apps',
-		accent: 'cyan',
-		icon: <BookOpen size={20} />,
-		title: 'Blog, Komentar & ID Perangkat Lokal',
-		desc: 'Interaksi pada halaman /blog (komentar, suka, bookmark, rating, dan jumlah tayangan) menggunakan ID perangkat acak lokal (blog_device_id) di localStorage untuk mencegah duplikasi suara, sekaligus menyimpan cache lokal (blog_comments_*, blog_liked_*, blog_bookmarked_*) dan menyinkronkannya ke Supabase apabila terhubung. Nama serta komentar yang Anda kirim akan tampil publik pada artikel terkait.'
-	},
-	{
-		id: 'mini_apps_client_side',
-		category: 'Blog & Mini-Apps',
-		accent: 'violet',
-		icon: <Sparkles size={20} />,
-		title: 'Mini-Apps Hiburan Client-Side',
-		desc: 'Seluruh input pada fitur hiburan seperti Cek Khodam (/qodam), Ramalan Zodiak (/zodiak), dan Kartu Ucapan (/buat-kamu) diproses 100% di sisi klien tanpa dikirim ke server. Untuk kenyamanan Anda, /qodam menyimpan maksimal 5 riwayat di sessionStorage (hilang saat tab ditutup), sementara /zodiak menyimpan maksimal 8 profil di localStorage yang dapat Anda hapus langsung dari antarmuka aplikasi.'
-	},
-	{
-		id: 'browser_storage_cookies',
-		category: 'Penyimpanan & Pihak Ketiga',
-		accent: 'blue',
-		icon: <Database size={20} />,
-		title: 'LocalStorage, SessionStorage & Cookies',
-		desc: 'Situs ini tidak membuat cookie pelacak atau periklanan sendiri. Preferensi tema, rute terakhir (lastVisitedPage), token sesi login Supabase (sb-*-auth-token), pengaturan & riwayat SaipulAI, cache diskusi, dan penanda pembaruan versi disimpan di localStorage dan sessionStorage. Cookie pihak ketiga hanya dapat disetel oleh Google reCAPTCHA v3 saat Anda mengunjungi halaman /contact.'
-	},
-	{
-		id: 'third_party_processors',
-		category: 'Penyimpanan & Pihak Ketiga',
-		accent: 'rose',
-		icon: <Globe size={20} />,
-		title: 'Layanan Pihak Ketiga Terintegrasi',
-		desc: 'Untuk menjalankan fitur inti secara andal, aplikasi terhubung dengan: (1) Supabase untuk autentikasi, PostgreSQL dengan Row Level Security (RLS), Realtime, dan Storage media diskusi; (2) EmailJS untuk penerusan pesan formulir kontak; (3) SheetDB untuk penyimpanan & pembacaan pesan kontak; (4) Google reCAPTCHA v3 khusus di /contact; serta (5) Netlify sebagai hosting statis dan runtime serverless /api/saipul.'
-	}
-];
-
-const DATA_TRANSPARENCY_MATRIX = [
-	{
-		feature: 'Asisten SaipulAI & Unggah File',
-		data: 'Prompt chat, profil entitas lokal, contoh latihan lokal, dan isi file teks (.txt/.md/.csv/.json)',
-		storage: 'localStorage & sessionStorage browser (maks 50 pesan aktif, TTL memori sesi 4 jam)',
-		visibility: 'Privat di perangkat Anda (tidak dikirim ke cloud LLM; endpoint /api/saipul stateless)',
-		control: 'Aktifkan Mode Privasi atau klik "Bersihkan Memori AI"'
-	},
-	{
-		feature: 'Formulir Kontak (/contact)',
-		data: 'Nama lengkap, alamat email, isi pesan, stempel waktu, dan token reCAPTCHA v3',
-		storage: 'Email pemilik (EmailJS), SheetDB, serta cache sementara sessionStorage & rate-limit lokal',
-		visibility: '5 pesan terbaru (nama, email, pesan) ditampilkan publik di panel Pesan Terbaru /contact',
-		control: 'Hindari data rahasia; ajukan penghapusan via uju355@gmail.com'
-	},
-	{
-		feature: 'Live Discussion (/Live-Discussion)',
-		data: 'Email akun, nama tampilan, bio, pesan obrolan, reaksi, polling, mention, & gambar WebP',
-		storage: 'Supabase PostgreSQL (persisten), Storage bucket live_discussion_media, & cache 40 pesan lokal',
-		visibility: 'Pesan & media tampil di room; email disembunyikan oleh view public.profiles (kecuali pemilik/mod)',
-		control: 'Hapus pesan sendiri di room, edit profil, atau ajukan hapus akun via email'
-	},
-	{
-		feature: 'Blog & Interaksi (/blog)',
-		data: 'Nama, email opsional, isi komentar, rating, like, bookmark, dan blog_device_id acak',
-		storage: 'Supabase (blog_posts, blog_comments) & localStorage browser',
-		visibility: 'Komentar & nama tampil publik di halaman artikel terkait',
-		control: 'Bersihkan storage browser atau hubungi pengelola untuk moderasi komentar'
-	},
-	{
-		feature: 'Mini-Apps (/qodam, /zodiak, /buat-kamu)',
-		data: 'Nama, tanggal lahir, atau status permainan interaktif',
-		storage: 'sessionStorage (/qodam maks 5 item) & localStorage (/zodiak maks 8 profil)',
-		visibility: '100% privat di browser lokal (tidak pernah dikirim ke server)',
-		control: 'Hapus profil di halaman /zodiak atau bersihkan data lokal di bawah'
-	}
-];
-
-const PDP_RIGHTS = [
-	{
-		title: 'Hak Akses & Transparansi',
-		desc: 'Mengetahui jenis data yang diproses, dasar pemrosesan, serta layanan pihak ketiga yang terlibat di setiap fitur.'
-	},
-	{
-		title: 'Hak Koreksi & Pembaruan',
-		desc: 'Memperbarui nama tampilan atau bio akun secara mandiri melalui /Live-Discussion/profile atau mengajukan koreksi ke pengelola.'
-	},
-	{
-		title: 'Hak Penghapusan (Erasure)',
-		desc: 'Menghapus pesan Anda di room diskusi, membersihkan data lokal browser seketika, atau meminta penghapusan akun Supabase permanen.'
-	},
-	{
-		title: 'Hak Penarikan Persetujuan',
-		desc: 'Mengaktifkan Mode Privasi SaipulAI atau menonaktifkan telemetri lokal kapan saja tanpa membatasi akses dasar portofolio.'
-	}
-];
 
 const AI_MEMORY_EXACT_KEYS = new Set([
 	'saipul_chat_history',
@@ -339,17 +205,26 @@ function computeBrowserStorageStats() {
 	};
 }
 
-function InfoCard({ icon, title, category, children, accent = 'cyan' }) {
+
+const LIVE_CS_ICONS = { FileText, ShieldCheck, Cpu, KeyRound, MessageCircle, Mail, EyeOff, FileLock2, BookOpen, Sparkles, Database, Globe, Layers, Zap };
+
+function LiveCsIcon({ name, size = 20, className }) {
+	const Icon = LIVE_CS_ICONS[name] || ShieldCheck;
+	return <Icon size={size} className={className} aria-hidden="true" />;
+}
+
+function InfoCard({ id, icon, title, category, children, accent = 'cyan', highlighted = false, highlightLabel }) {
 	const styles = ACCENTS[accent] || ACCENTS.cyan;
 	return (
 		<motion.article
 			variants={itemVariants}
 			whileHover={{ y: -2 }}
-			className={`bg-white/[0.03] backdrop-blur-sm border ${styles.border} ${styles.glow} hover:bg-white/[0.045] rounded-2xl p-4 sm:p-5 transition-colors duration-300 flex flex-col h-full`}
+			id={id}
+			className={`bg-white/[0.03] backdrop-blur-sm border ${styles.border} ${styles.glow} hover:bg-white/[0.045] rounded-2xl p-4 sm:p-5 transition-colors duration-300 flex flex-col h-full ${highlighted ? 'ring-2 ring-cyan-400/70 border-cyan-300/70 scroll-mt-28' : ''}`}
 		>
 			<div className="flex items-start justify-between gap-3 mb-3.5">
 				<div className={`${styles.text} p-2.5 ${styles.bg} rounded-xl shrink-0 border border-white/[0.05]`}>
-					{icon}
+					<LiveCsIcon name={icon} size={20} />
 				</div>
 				{category && (
 					<span className="text-[10px] font-semibold tracking-wider uppercase px-2.5 py-1 rounded-full bg-white/[0.04] text-gray-300 border border-white/[0.08] text-right leading-tight max-w-[68%] truncate">
@@ -363,6 +238,11 @@ function InfoCard({ icon, title, category, children, accent = 'cyan' }) {
 			<p className="mt-2 text-[13px] sm:text-sm text-gray-400 leading-relaxed font-light">
 				{children}
 			</p>
+			{highlighted && highlightLabel && (
+				<span className="mt-3 inline-flex w-fit items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider bg-cyan-500/20 text-cyan-200 border border-cyan-400/40">
+					{highlightLabel}
+				</span>
+			)}
 		</motion.article>
 	);
 }
@@ -425,26 +305,38 @@ function PrivacyToggleRow({ id, label, description, checked, onToggle }) {
 	);
 }
 
-function PrivacyStatusWidget({ user, settings, storageStats, onRefreshStats }) {
-	const [isScanning, setIsScanning] = useState(false);
-	const scanTimerRef = useRef(null);
+// Pemeriksaan nyata di halaman yang sedang terbuka: hitung skrip pihak
+// ketiga yang benar-benar dimuat dokumen, dan keberadaan cache house ads.
+function countThirdPartyAdScripts() {
+	try {
+		const pattern = /(googlesyndication|doubleclick|google-analytics\.com|googletagmanager\.com|connect\.facebook\.net)/i;
+		return Array.from(document.scripts || []).filter((s) => pattern.test(s.src || '')).length;
+	} catch {
+		return 0;
+	}
+}
+
+function detectHouseAdCache() {
+	try {
+		return Boolean(localStorage.getItem('saipul_site_ads_cache_v1'));
+	} catch {
+		return false;
+	}
+}
+
+function PrivacyStatusWidget({ user, settings, storageStats, onRefreshStats, title = 'Status Privasi Peramban' }) {
+	const [adScriptCount, setAdScriptCount] = useState(() => countThirdPartyAdScripts());
+	const [hasHouseAdCache, setHasHouseAdCache] = useState(() => detectHouseAdCache());
+	const [lastCheckedAt, setLastCheckedAt] = useState(() => new Date());
 
 	const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
 	const privacyModeActive = Boolean(settings?.privacyMode);
 
-	useEffect(() => {
-		return () => {
-			if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
-		};
-	}, []);
-
 	const handleRescan = () => {
-		if (scanTimerRef.current) clearTimeout(scanTimerRef.current);
-		setIsScanning(true);
-		scanTimerRef.current = setTimeout(() => {
-			onRefreshStats();
-			setIsScanning(false);
-		}, 550);
+		setAdScriptCount(countThirdPartyAdScripts());
+		setHasHouseAdCache(detectHouseAdCache());
+		setLastCheckedAt(new Date());
+		onRefreshStats();
 	};
 
 	const statusRows = [
@@ -469,16 +361,20 @@ function PrivacyStatusWidget({ user, settings, storageStats, onRefreshStats }) {
 		},
 		{
 			icon: <ShieldCheck size={13} className="text-gray-500 shrink-0" />,
-			label: 'Pelacak Iklan',
-			value: '0 Third-Party Ads',
-			valueClass: 'text-emerald-400'
+			label: 'Skrip Iklan Pihak Ketiga',
+			value: `${adScriptCount} terdeteksi di halaman ini`,
+			valueClass: adScriptCount > 0 ? 'text-amber-300' : 'text-emerald-400'
+		},
+		{
+			icon: <Sparkles size={13} className="text-gray-500 shrink-0" />,
+			label: 'Cache Iklan Rumah',
+			value: hasHouseAdCache ? 'Ada cache iklan di perangkat ini' : 'Tidak ada cache iklan rumah',
+			valueClass: 'text-gray-300'
 		},
 		{
 			icon: <Database size={13} className="text-gray-500 shrink-0" />,
 			label: 'Jejak Storage Lokal',
-			value: isScanning
-				? 'Memindai...'
-				: `${storageStats.sizeLabel} (${storageStats.keyCount} item)`,
+			value: `${storageStats.sizeLabel} (${storageStats.keyCount} item)`,
 			valueClass: 'text-gray-200 font-mono'
 		}
 	];
@@ -493,18 +389,16 @@ function PrivacyStatusWidget({ user, settings, storageStats, onRefreshStats }) {
 				<div className="flex flex-wrap items-center justify-between gap-2 mb-5">
 					<h2 className="text-sm font-semibold text-white/95 flex items-center gap-2 min-w-0">
 						<Fingerprint size={16} className="text-cyan-400 shrink-0" />
-						<span className="truncate">Status Privasi Peramban</span>
+						<span className="truncate">{title}</span>
 					</h2>
 					<span
 						className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full border shrink-0 ${
-							isScanning
-								? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
-								: privacyModeActive
-									? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
-									: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/25'
+							privacyModeActive
+								? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/25'
+								: 'bg-cyan-500/10 text-cyan-300 border-cyan-500/25'
 						}`}
 					>
-						{isScanning ? 'SCANNING' : privacyModeActive ? 'INCOGNITO ON' : 'LOCAL-FIRST'}
+						{privacyModeActive ? 'INCOGNITO ON' : 'LOCAL-FIRST'}
 					</span>
 				</div>
 
@@ -528,26 +422,19 @@ function PrivacyStatusWidget({ user, settings, storageStats, onRefreshStats }) {
 				</div>
 			</div>
 
-			<div className="pt-4 mt-5 border-t border-white/[0.06] space-y-3">
-				<div className="h-1.5 w-full bg-white/5 rounded-full overflow-hidden">
-					<motion.div
-						initial={{ width: 0 }}
-						animate={{ width: isScanning ? '45%' : '100%' }}
-						transition={{ duration: 0.55, ease: 'easeOut' }}
-						className="h-full bg-gradient-to-r from-cyan-500 via-blue-500 to-emerald-500"
-					/>
-				</div>
-
+			<div className="pt-4 mt-5 border-t border-white/[0.06]">
 				<div className="flex items-center justify-between gap-2 text-[11px] text-gray-500">
-					<span>Pemeriksaan langsung di klien</span>
+					<span>
+						Diperiksa langsung di klien pukul{' '}
+						{lastCheckedAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+					</span>
 					<button
 						type="button"
 						onClick={handleRescan}
-						disabled={isScanning}
-						className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 disabled:opacity-50 font-medium cursor-pointer transition-colors"
+						className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer transition-colors"
 					>
-						<RefreshCw size={12} className={isScanning ? 'animate-spin' : ''} />
-						<span>Pindai Ulang</span>
+						<RefreshCw size={12} />
+						<span>Periksa Ulang</span>
 					</button>
 				</div>
 			</div>
@@ -559,18 +446,87 @@ export default function Privasi() {
 	const auth = useAuth() || {};
 	const user = auth.user || null;
 
-	const [activeCategory, setActiveCategory] = useState('Semua');
+	const [searchParams] = useSearchParams();
+	const fromContextId = searchParams.get('from');
+	const rawFromContext = getLiveCsContext(fromContextId);
+	const isGatedCandidate = isGatedLiveCsContext(rawFromContext?.id);
+	const gatedEncKey = rawFromContext?.id === 'blog-admin' ? LIVE_CS_BLOG_ADMIN_ENC_KEY : LIVE_CS_MAINTENANCE_ENC_KEY;
+	const gatedSourcePayload = rawFromContext?.id === 'blog-admin' ? LIVE_CS_BLOG_ADMIN_PAYLOAD : LIVE_CS_MAINTENANCE_PAYLOAD;
+	const [contextUnlocked, setContextUnlocked] = useState(false);
+	const [contextIntro, setContextIntro] = useState('');
+	const [contextLoginPath, setContextLoginPath] = useState('');
+	// Konteks maintenance terenkripsi AES-GCM: fromContext baru terisi setelah
+	// kunci sesi dari halaman login maintenance berhasil mendekripsinya.
+	// URL langsung (tanpa kunci) tidak pernah mengaktifkan konteks ini.
+	const fromContext = !isGatedCandidate ? rawFromContext : contextUnlocked ? rawFromContext : null;
+	const fromAction = searchParams.get('action') || '';
+	const contextQuery = fromContext ? `?from=${encodeURIComponent(searchParams.get('from'))}&action=${encodeURIComponent(fromAction)}` : '';
+	const [activeCategory, setActiveCategory] = useState(() => rawFromContext?.privacyCategory || 'Semua');
 	const [settings, setSettings] = useState(() => readSaipulSettings());
 	const [pendingAction, setPendingAction] = useState(null); // null | 'ai' | 'all'
 	const [actionFeedback, setActionFeedback] = useState(null);
 	const [storageStats, setStorageStats] = useState(() => computeBrowserStorageStats());
+	const { pageConfig: liveCsPage } = useLiveCsContent('privacy');
+	const pageTexts = liveCsPage.texts || DEFAULT_PRIVACY_TEXTS;
+	const enabledPrinciples = useMemo(() => (liveCsPage.principles || []).filter((i) => i.enabled !== false), [liveCsPage.principles]);
+	// Kartu khusus maintenance hanya tampil di konteks maintenance yang tergate sesi.
+	const enabledCards = useMemo(
+		() => (liveCsPage.cards || []).filter((i) => i.enabled !== false && (fromContext?.id === 'maintenance-admin' || i.id !== 'maintenance_telemetry')),
+		[liveCsPage.cards, fromContext]
+	);
+	const enabledMatrix = useMemo(() => (liveCsPage.matrix || []).filter((i) => i.enabled !== false), [liveCsPage.matrix]);
+	const enabledRights = useMemo(() => (liveCsPage.rights || []).filter((i) => i.enabled !== false), [liveCsPage.rights]);
+	const privacyCategories = useMemo(
+		() => ['Semua', ...new Set(enabledCards.map((c) => c.category).filter(Boolean))],
+		[enabledCards]
+	);
 
 	const refreshStorageStats = useCallback(() => {
 		setStorageStats(computeBrowserStorageStats());
 	}, []);
 
 	useEffect(() => {
-		window.scrollTo(0, 0);
+		if (!fromContext) {
+			if (!isGatedCandidate) window.scrollTo(0, 0);
+			return undefined;
+		}
+		const timer = setTimeout(() => {
+			const firstId = fromContext.privacyCardIds.find((id) => document.getElementById(`livecs-card-${id}`));
+			const el = firstId ? document.getElementById(`livecs-card-${firstId}`) : null;
+			if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+			else window.scrollTo(0, 0);
+		}, 450);
+		return () => clearTimeout(timer);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// Dekripsi konteks maintenance: kunci hanya ada bila pengguna tiba dari
+	// klik tautan di halaman login maintenance. Gagal dekripsi = tetap publik.
+	useEffect(() => {
+		if (!isGatedCandidate) return undefined;
+		let cancelled = false;
+		(async () => {
+			try {
+				if (!hasLiveCsContextAccess(fromContextId)) throw new Error('Gate sesi tidak ada.');
+				const dbRes = await fetchLiveCsMaintenancePayload(gatedEncKey);
+				const payload = await decryptLiveCsPayload(getStoredLiveCsContextKey(), dbRes?.payload || gatedSourcePayload);
+				if (cancelled) return;
+				setContextIntro(payload.privacyIntro || '');
+				setContextLoginPath(payload.loginPath || '');
+				setContextUnlocked(true);
+				setTimeout(() => {
+					const firstId = rawFromContext.privacyCardIds.find((id) => document.getElementById(`livecs-card-${id}`));
+					const el = firstId ? document.getElementById(`livecs-card-${firstId}`) : null;
+					if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+				}, 500);
+			} catch {
+				if (!cancelled) setActiveCategory('Semua');
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	useEffect(() => {
@@ -700,19 +656,19 @@ export default function Privasi() {
 	}, []);
 
 	const categoryCounts = useMemo(() => {
-		const counts = { Semua: PRIVACY_SCOPE_CARDS.length };
-		for (const card of PRIVACY_SCOPE_CARDS) {
+		const counts = { Semua: enabledCards.length };
+		for (const card of enabledCards) {
 			counts[card.category] = (counts[card.category] || 0) + 1;
 		}
 		return counts;
-	}, []);
+	}, [enabledCards]);
 
 	const filteredCards = useMemo(
 		() =>
 			activeCategory === 'Semua'
-				? PRIVACY_SCOPE_CARDS
-				: PRIVACY_SCOPE_CARDS.filter((card) => card.category === activeCategory),
-		[activeCategory]
+				? enabledCards
+				: enabledCards.filter((card) => card.category === activeCategory),
+		[activeCategory, enabledCards]
 	);
 
 	const cardsGridColsClass =
@@ -728,8 +684,8 @@ export default function Privasi() {
 			className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 sm:py-10 lg:pb-24 min-h-screen"
 		>
 			<SEO
-				title="Kebijakan Privasi"
-				description="Kebijakan privasi, pengelolaan data lokal, dan perlindungan informasi pengguna di portofolio Syaiful Mukmin."
+				title={pageTexts.seoTitle}
+				description={pageTexts.seoDescription}
 				keywords="Privasi, Kebijakan Privasi, Privacy Policy, Syaiful Mukmin"
 				canonicalPath="/live-cs/privacy"
 			/>
@@ -747,7 +703,7 @@ export default function Privasi() {
 						Bantuan
 					</Link>
 					<ChevronRight size={13} className="text-gray-600 shrink-0" />
-					<span className="text-cyan-300 font-medium truncate">Kebijakan Privasi</span>
+					<span className="text-cyan-300 font-medium truncate">{pageTexts.breadcrumbCurrent}</span>
 				</div>
 
 				<div className="flex items-center gap-2 flex-wrap">
@@ -756,17 +712,40 @@ export default function Privasi() {
 						className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-cyan-300 hover:bg-white/[0.08] transition-colors"
 					>
 						<Settings size={12} />
-						<span>Kontrol Privasi</span>
+						<span>{pageTexts.mobileControlsLabel}</span>
 					</a>
 					<Link
-						to="/live-cs/security"
+						to={`/live-cs/security${contextQuery}`}
 						className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/25 text-[11px] font-medium text-indigo-300 hover:bg-indigo-500/20 transition-colors"
 					>
-						<span>Keamanan Sistem</span>
+						<span>{pageTexts.quickSecurityLabel}</span>
 						<ArrowRight size={12} />
 					</Link>
 				</div>
 			</nav>
+
+			{fromContext && (
+				<div className="mb-8 bg-gradient-to-r from-cyan-500/10 via-blue-500/5 to-cyan-500/10 border border-cyan-500/30 rounded-2xl p-4 sm:px-5 sm:py-4 flex items-start gap-3.5">
+					<div className="p-2 rounded-xl bg-cyan-500/15 border border-cyan-500/25 text-cyan-400 shrink-0">
+						<Fingerprint size={18} />
+					</div>
+					<div className="text-xs sm:text-[13px] text-cyan-100/85 leading-relaxed">
+						<p className="font-bold text-cyan-300 uppercase tracking-wider">
+							{fromContext.label} — Anda datang dari halaman {fromAction === 'register' ? 'pendaftaran' : fromAction === 'reset' ? 'atur ulang kata sandi' : 'login'}
+						</p>
+						<p className="mt-1.5">{contextIntro || fromContext.privacyIntro}</p>
+						<p className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+							<Link to={isGatedCandidate ? contextLoginPath || '/' : getLiveCsContextBackPath(fromContext, fromAction)} className="inline-flex items-center gap-1 font-semibold text-cyan-200 decoration-cyan-500/40 hover:text-white underline underline-offset-2">
+								Kembali ke {fromAction === 'register' ? 'pendaftaran' : 'login'} {fromContext.label}
+								<ArrowRight size={12} />
+							</Link>
+							<button type="button" onClick={() => setActiveCategory('Semua')} className="font-semibold text-cyan-200 decoration-cyan-500/40 hover:text-white underline underline-offset-2 cursor-pointer">
+								Tampilkan semua kategori
+							</button>
+						</p>
+					</div>
+				</div>
+			)}
 
 			{/* Hero Header */}
 			<header className="mb-8 flex flex-col md:flex-row items-center md:items-start justify-between gap-5 text-center md:text-left">
@@ -780,16 +759,16 @@ export default function Privasi() {
 					<div>
 						<div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-medium text-gray-300 mb-2.5">
 							<span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-							<span>Transparansi Data &amp; Kepatuhan UU PDP No. 27/2022</span>
+							<span>{pageTexts.heroBadge}</span>
 						</div>
 						<h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white uppercase">
-							Privacy{' '}
+							{pageTexts.heroTitleA}{' '}
 							<span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 via-blue-400 to-indigo-400">
-								Policy
+								{pageTexts.heroTitleB}
 							</span>
 						</h1>
 						<p className="mt-2 text-gray-400 max-w-2xl text-sm sm:text-base font-light leading-relaxed">
-							Penjelasan faktual mengenai cara data diproses, disimpan, dan dilindungi di seluruh ekosistem website — mulai dari SaipulAI, formulir kontak, blog, mini-apps, hingga ruang Live Discussion.
+							{pageTexts.heroSubtitle}
 						</p>
 					</div>
 				</div>
@@ -801,14 +780,14 @@ export default function Privasi() {
 					<AlertTriangle size={18} />
 				</div>
 				<div className="text-xs sm:text-[13px] text-amber-100/85 leading-relaxed">
-					<span className="font-bold text-amber-300 uppercase tracking-wider mr-2">Catatan Transparansi:</span>
-					Pesan di ruang <span className="font-medium text-white">/Live-Discussion</span>, komentar <span className="font-medium text-white">/blog</span>, dan 5 kiriman terbaru di panel <span className="font-medium text-white">Pesan Terbaru (/contact)</span> bersifat publik. Untuk komunikasi privat, hubungi langsung via email resmi di bawah.
+					<span className="font-bold text-amber-300 uppercase tracking-wider mr-2">{pageTexts.alertTitle}</span>
+					{pageTexts.alertText}
 				</div>
 			</div>
 
 			{/* 3 Core Principles Strip */}
 			<section className="mb-8 grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-				{CORE_PRINCIPLES.map((item) => (
+				{enabledPrinciples.map((item) => (
 					<InfoCard
 						key={item.id}
 						icon={item.icon}
@@ -828,6 +807,7 @@ export default function Privasi() {
 				{/* 1. Live Browser Privacy Status */}
 				<section className="order-1 lg:col-span-5">
 					<PrivacyStatusWidget
+						title={pageTexts.statusTitle}
 						user={user}
 						settings={settings}
 						storageStats={storageStats}
@@ -844,7 +824,7 @@ export default function Privasi() {
 						<div className="flex flex-wrap items-center justify-between gap-2 mb-4">
 							<h2 className="text-sm font-semibold text-white/95 flex items-center gap-2">
 								<Zap size={16} className="text-cyan-400 shrink-0" />
-								<span>Kontrol Privasi &amp; Hak Data</span>
+								<span>{pageTexts.controlsTitle}</span>
 							</h2>
 							<span className="text-[10px] font-mono uppercase tracking-wider text-gray-500">
 								Kontrol Real-Time
@@ -856,15 +836,15 @@ export default function Privasi() {
 							<div className="space-y-2.5">
 								<PrivacyToggleRow
 									id="privacy-mode-toggle"
-									label="Mode Privasi SaipulAI"
-									description="Hentikan penyimpanan riwayat, arsip, & auto-training lokal"
+									label={pageTexts.togglePrivacyLabel}
+									description={pageTexts.togglePrivacyDesc}
 									checked={settings.privacyMode}
 									onToggle={(val) => updateSaipulSetting('privacyMode', val)}
 								/>
 								<PrivacyToggleRow
 									id="local-analytics-toggle"
-									label="Telemetri Kualitas Lokal"
-									description="Catat metrik respons secara anonim di perangkat Anda"
+									label={pageTexts.toggleAnalyticsLabel}
+									description={pageTexts.toggleAnalyticsDesc}
 									checked={settings.enableAnalytics}
 									onToggle={(val) => updateSaipulSetting('enableAnalytics', val)}
 								/>
@@ -873,20 +853,20 @@ export default function Privasi() {
 									<SettingsChip
 										to={user ? '/Live-Discussion/profile' : '/Live-Discussion/login'}
 										icon={<UserCheck size={14} />}
-										label={user ? 'Profil Live Discussion' : 'Akun Live Discussion'}
-										subtitle={user ? 'Kelola nama tampilan, bio & sesi' : 'Masuk atau kelola akun diskusi'}
+										label={user ? pageTexts.quickProfileLabelUser : pageTexts.quickProfileLabelGuest}
+										subtitle={user ? pageTexts.quickProfileSubtitleUser : pageTexts.quickProfileSubtitleGuest}
 									/>
 									<SettingsChip
 										to="/help/chatbot/settings/privacy"
 										icon={<Settings size={14} />}
-										label="Pengaturan Privasi & Berkas AI"
-										subtitle="Kelola file terunggah & ekspor chat"
+										label={pageTexts.quickAiLabel}
+										subtitle={pageTexts.quickAiSubtitle}
 									/>
 									<SettingsChip
-										to="/live-cs/security"
+										to={`/live-cs/security${contextQuery}`}
 										icon={<ShieldCheck size={14} />}
-										label="Keamanan Sistem"
-										subtitle="Arsitektur RLS, WAF & enkripsi"
+										label={pageTexts.quickSecurityLabel}
+										subtitle={pageTexts.quickSecuritySubtitle}
 									/>
 								</div>
 							</div>
@@ -901,10 +881,10 @@ export default function Privasi() {
 									>
 										<div className="min-w-0">
 											<div className="text-xs font-semibold text-amber-300">
-												Bersihkan Memori &amp; Berkas AI
+												{pageTexts.clearAiLabel}
 											</div>
 											<div className="text-[11px] text-gray-400">
-												Hapus riwayat chat, profil NER, &amp; file lokal
+												{pageTexts.clearAiDesc}
 											</div>
 										</div>
 										<RefreshCw
@@ -920,10 +900,10 @@ export default function Privasi() {
 									>
 										<div className="min-w-0">
 											<div className="text-xs font-bold text-rose-400 group-hover:text-rose-300">
-												Reset Semua Data Browser
+												{pageTexts.clearAllLabel}
 											</div>
 											<div className="text-[11px] text-gray-400">
-												Hapus seluruh localStorage &amp; sessionStorage
+												{pageTexts.clearAllDesc}
 											</div>
 										</div>
 										<Trash2 size={14} className="text-rose-400 shrink-0" />
@@ -946,8 +926,8 @@ export default function Privasi() {
 												>
 													<p className="leading-relaxed">
 														{pendingAction === 'ai'
-															? 'Hapus riwayat percakapan, profil entitas lokal, analitik lokal, dan dokumen SaipulAI? Pengaturan & sesi login Anda tetap tersimpan.'
-															: 'Hapus seluruh data lokal (termasuk sesi login, pengaturan, cache diskusi, blog, & mini-apps) secara permanen?'}
+															? pageTexts.clearAiConfirm
+															: pageTexts.clearAllConfirm}
 													</p>
 													<div className="flex items-center justify-end gap-2">
 														<button
@@ -998,21 +978,21 @@ export default function Privasi() {
 									<div className="flex items-center gap-2 mb-1.5">
 										<Mail size={13} className="text-cyan-400 shrink-0" />
 										<span className="text-[11px] font-bold text-white/85 uppercase tracking-wider">
-											Permohonan Hak Data (UU PDP)
+											{pageTexts.pdpTitle}
 										</span>
 									</div>
 									<p className="text-[11px] text-gray-400 leading-relaxed mb-2">
-										Untuk penghapusan akun Supabase, pesan kontak SheetDB, atau salinan data pribadi, kirim email dengan subjek{' '}
-										<span className="text-cyan-300 font-mono text-[10px]">[Permohonan PDP]</span> ke:
+										{pageTexts.pdpBody}{' '}
+										<span className="text-cyan-300 font-mono text-[10px]">{pageTexts.pdpSubject.split(']')[0] + ']'}</span> {pageTexts.pdpBodyAfter}
 									</p>
 									<a
-										href="mailto:uju355@gmail.com?subject=%5BPermohonan%20PDP%5D%20Akses%20atau%20Penghapusan%20Data"
+										href={`mailto:${pageTexts.contactEmail}?subject=${encodeURIComponent(pageTexts.pdpSubject)}`}
 										className="inline-flex items-center gap-1.5 text-xs font-mono text-cyan-300 hover:text-cyan-200 hover:underline bg-cyan-500/10 px-3 py-1.5 rounded-lg border border-cyan-500/20 break-all max-w-full"
 									>
-										<span>uju355@gmail.com</span>
+										<span>{pageTexts.contactEmail}</span>
 									</a>
 									<div className="mt-1.5 text-[10px] text-gray-500">
-										Estimasi tanggapan maksimal 3&times;24 jam kerja.
+										{pageTexts.pdpResponseTime}
 									</div>
 								</div>
 							</div>
@@ -1025,10 +1005,10 @@ export default function Privasi() {
 					<div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
 						<div>
 							<h2 className="text-lg sm:text-xl font-bold text-white tracking-tight">
-								Cakupan Privasi &amp; Pengolahan Data
+								{pageTexts.scopeTitle}
 							</h2>
 							<p className="text-xs sm:text-sm text-gray-400 mt-0.5">
-								Menampilkan {filteredCards.length} dari {PRIVACY_SCOPE_CARDS.length} detail kebijakan berbasis implementasi aktual
+								Menampilkan {filteredCards.length} dari {enabledCards.length} detail kebijakan berbasis implementasi aktual
 							</p>
 						</div>
 					</div>
@@ -1039,7 +1019,7 @@ export default function Privasi() {
 						aria-label="Filter kategori privasi"
 						className="flex flex-wrap items-center gap-2 mb-6"
 					>
-						{CATEGORIES.map((cat) => {
+						{privacyCategories.map((cat) => {
 							const isActive = activeCategory === cat;
 							return (
 								<button
@@ -1084,6 +1064,9 @@ export default function Privasi() {
 									title={card.title}
 									category={card.category}
 									accent={card.accent}
+									id={`livecs-card-${card.id}`}
+									highlighted={(fromContext?.privacyCardIds || []).includes(card.id)}
+									highlightLabel={fromContext ? `Relevan untuk ${fromContext.label}` : undefined}
 								>
 									{card.desc}
 								</InfoCard>
@@ -1098,17 +1081,17 @@ export default function Privasi() {
 						<div>
 							<h2 className="text-lg sm:text-xl font-bold text-white tracking-tight flex items-center gap-2">
 								<Layers size={18} className="text-cyan-400 shrink-0" />
-								<span>Peta Transparansi Data per Fitur</span>
+								<span>{pageTexts.matrixTitle}</span>
 							</h2>
 							<p className="text-xs sm:text-sm text-gray-400 mt-0.5">
-								Ringkasan cepat jenis data, lokasi penyimpanan, keterlihatan publik, dan cara menghapusnya.
+								{pageTexts.matrixSubtitle}
 							</p>
 						</div>
 					</div>
 
 					{/* Mobile Stacked Cards */}
 					<div className="grid grid-cols-1 gap-3.5 md:hidden">
-						{DATA_TRANSPARENCY_MATRIX.map((row) => (
+						{enabledMatrix.map((row) => (
 							<div
 								key={row.feature}
 								className="p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] space-y-2.5 text-xs"
@@ -1155,7 +1138,7 @@ export default function Privasi() {
 								</tr>
 							</thead>
 							<tbody className="divide-y divide-white/[0.05] text-xs">
-								{DATA_TRANSPARENCY_MATRIX.map((row) => (
+								{enabledMatrix.map((row) => (
 									<tr key={row.feature} className="hover:bg-white/[0.02] transition-colors align-top">
 										<td className="py-3.5 px-4 font-semibold text-cyan-300">
 											{row.feature}
@@ -1184,13 +1167,13 @@ export default function Privasi() {
 					<div className="flex items-center gap-3 mb-5">
 						<div className="h-px flex-1 bg-white/10" />
 						<h2 className="text-xs uppercase tracking-[0.2em] font-bold text-gray-400 text-center">
-							Hak Subjek Data (UU PDP 2022)
+							{pageTexts.rightsTitle}
 						</h2>
 						<div className="h-px flex-1 bg-white/10" />
 					</div>
 
 					<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
-						{PDP_RIGHTS.map((item) => (
+						{enabledRights.map((item) => (
 							<div
 								key={item.title}
 								className="group p-4 sm:p-5 rounded-2xl bg-white/[0.02] border border-white/[0.05] hover:border-cyan-500/25 transition-colors flex flex-col gap-2"
@@ -1213,22 +1196,22 @@ export default function Privasi() {
 				<footer className="order-6 lg:col-span-12 pt-6 border-t border-white/[0.06] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-gray-500">
 					<div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-5 gap-y-2">
 						<Link to="/help/docs" className="hover:text-cyan-300 transition-colors uppercase tracking-wider font-semibold text-[11px]">
-							Dokumentasi
+							{pageTexts.footerLinkDocs}
 						</Link>
-						<Link to="/live-cs/security" className="hover:text-cyan-300 transition-colors uppercase tracking-wider font-semibold text-[11px]">
-							Keamanan Sistem
+						<Link to={`/live-cs/security${contextQuery}`} className="hover:text-cyan-300 transition-colors uppercase tracking-wider font-semibold text-[11px]">
+							{pageTexts.footerLinkSecurity}
 						</Link>
 						<Link to="/help/commitment" className="hover:text-cyan-300 transition-colors uppercase tracking-wider font-semibold text-[11px]">
-							Komitmen Layanan
+							{pageTexts.footerLinkCommitment}
 						</Link>
 						<Link to="/contact" className="hover:text-cyan-300 transition-colors uppercase tracking-wider font-semibold text-[11px]">
-							Kontak Pengelola
+							{pageTexts.footerLinkContact}
 						</Link>
 					</div>
 
 					<div className="flex items-center gap-2 text-[11px] font-mono text-gray-400">
 						<Lock size={12} className="text-emerald-400 shrink-0" />
-						<span>Diperbarui: November 2026 &bull; PDP Compliant v2.0</span>
+						<span>{pageTexts.footerVersion}</span>
 					</div>
 				</footer>
 			</div>

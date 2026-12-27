@@ -16,6 +16,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import SEO from '../../../components/SEO';
+import AuthLegalLinks from '../../../components/auth/AuthLegalLinks';
 
 const Daftar = () => {
   const navigate = useNavigate();
@@ -488,6 +489,8 @@ const Daftar = () => {
                   )}
                 </button>
               </form>
+
+              <AuthLegalLinks context="live-discussion" action="register" className="mt-5 text-center text-[var(--theme-text-muted)]" />
 
               <p className="text-center text-sm text-[var(--theme-text-muted)] mt-6 pt-5 border-t border-[var(--theme-border)]">
                 Sudah punya akun?{' '}

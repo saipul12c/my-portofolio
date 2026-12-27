@@ -64,7 +64,18 @@ export async function* streamTextGenerator(text = '', options = {}) {
  * @yields {{ type: 'metadata'|'token'|'done', token?: string, accumulated: string, isDone: boolean, metadata?: any }}
  */
 export async function* fetchSSEStream(query, options = {}) {
-  const { style = 'friendly', history = [], signal = null } = options;
+  const { style = 'friendly', history = [], signal = null, timeoutMs = 0, sessionId = null, accountContext = null, regenerate = false, previousText = null, regenNonce = null, llmPrimary = false } = options;
+
+  // Batas waktu sukarela agar panggilan yang menggantung (cold start serverless
+  // / koneksi setengah mati) abort dan pemanggil bisa retry/fallback, bukan
+  // menunggu tanpa akhir. Digabung dengan sinyal abort milik pemanggil.
+  let fetchSignal = signal;
+  if (timeoutMs > 0 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    fetchSignal = signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([signal, timeoutSignal])
+      : timeoutSignal;
+  }
 
   const response = await fetch('/api/saipul', {
     method: 'POST',
@@ -76,9 +87,13 @@ export async function* fetchSSEStream(query, options = {}) {
       message: query,
       stream: true,
       style,
-      history
+      history,
+      ...(sessionId ? { sessionId: String(sessionId).slice(0, 128) } : {}),
+      ...(accountContext ? { accountContext: String(accountContext).slice(0, 200) } : {}),
+      ...(regenerate ? { regenerate: true, previousText: String(previousText || '').slice(0, 2500), regenNonce: Number(regenNonce) || Date.now() } : {}),
+      ...(llmPrimary ? { llmPrimary: true } : {}),
     }),
-    signal
+    signal: fetchSignal
   });
 
   if (!response.ok || !response.body) {
@@ -93,8 +108,8 @@ export async function* fetchSSEStream(query, options = {}) {
 
   try {
     while (true) {
-      if (signal?.aborted) {
-        await reader.cancel();
+      if (signal?.aborted || fetchSignal?.aborted) {
+        await reader.cancel().catch(() => {});
         break;
       }
 

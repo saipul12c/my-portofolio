@@ -27,7 +27,7 @@ const loadKnowledgeBaseAsync = () => {
   kbLoadingPromise = import("./helpbutton/utils/dataAggregator.js")
     .then(({ getUnifiedKnowledgeBase, getKnowledgeStats }) => {
       cachedKB = getUnifiedKnowledgeBase();
-      cachedStats = getKnowledgeStats();
+      cachedStats = getKnowledgeStats(cachedKB);
       // Panaskan indeks embedding 256-D di latar belakang (non-blocking),
       // agar query pertama tidak membeku.
       if (typeof window !== 'undefined') {
@@ -52,6 +52,11 @@ const loadKnowledgeBaseAsync = () => {
 const prefetchChatbotAssets = () => {
   import("./helpbutton/chat/components/ChatbotWindow");
   loadKnowledgeBaseAsync();
+  // Panaskan mathjs di latar belakang dari intent yang sama; mathEngine
+  // tetap bisa menjawab sinkron lewat evaluator bawaannya selama menunggu.
+  import("./helpbutton/chat/components/logic/utils/mathEngine")
+    .then((m) => m.preloadMathEngine())
+    .catch(() => { /* jalur mini tetap aktif */ });
 };
 
 function ChatbotErrorFallback({ error, resetErrorBoundary }) {
@@ -114,14 +119,15 @@ export default function HelpButton() {
     setOpen((s) => !s);
   };
 
-  const openChat = async () => {
+  const openChat = () => {
     // Hanya buka chatbot jika diaktifkan
     if (!isChatbotEnabled) return;
 
     setOpen(false); // Tutup menu bantuan utama
-    const data = await loadKnowledgeBaseAsync();
-    setKbData(data);
+    // Buka jendela segera; KB dimuat di latar belakang lalu disinkronkan
+    // useChatbot lewat prop knowledgeBase (efek sync di useChatbot).
     setIsChatOpen(true);
+    loadKnowledgeBaseAsync().then(setKbData);
   };
 
   const closeChat = () => setIsChatOpen(false);
@@ -233,7 +239,11 @@ export default function HelpButton() {
       {isChatOpen && (
         <div className="z-[10000]">
           <ErrorBoundary FallbackComponent={ChatbotErrorFallback}>
-            <Suspense fallback={null}>
+            <Suspense fallback={(
+              <div className="fixed bottom-24 right-6 z-[10000] bg-gray-900/95 border border-white/10 rounded-2xl px-5 py-4 text-sm text-gray-300 shadow-2xl" role="status">
+                Memuat SaipulAI…
+              </div>
+            )}>
               <ChatbotWindow
                 onClose={closeChat}
                 onOpenSettings={openSettings}

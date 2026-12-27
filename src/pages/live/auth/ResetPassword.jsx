@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { Lock, AlertCircle, CheckCircle2, ArrowLeft } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '../../../lib/supabaseClient';
 import SEO from '../../../components/SEO';
+import AuthLegalLinks from '../../../components/auth/AuthLegalLinks';
 
 const ResetPassword = () => {
   const navigate = useNavigate();
@@ -95,6 +96,8 @@ const ResetPassword = () => {
             Tautan reset tidak ditemukan atau sudah kedaluwarsa. Buka kembali tautan dari email terbaru, atau minta tautan baru lewat tombol “Lupa password?” di halaman login.
           </p>
         )}
+
+        <AuthLegalLinks context="live-discussion" action="reset" className="mt-6 text-center text-[var(--theme-text-muted)]" />
       </main>
     </div>
   );

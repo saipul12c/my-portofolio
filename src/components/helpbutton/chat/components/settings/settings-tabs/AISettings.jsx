@@ -210,6 +210,78 @@ export function AISettings({ settings, handleSave }) {
         </div>
       </div>
 
+      {/* Pengaturan SaipulLM Generatif */}
+      <div className="p-3 bg-[var(--saipul-bg-input)] border border-[var(--saipul-border)] rounded-lg space-y-3">
+        <h4 className="text-sm font-medium text-[var(--saipul-text-primary)] flex items-center gap-1.5">
+          <Sparkles size={15} className="text-[var(--saipul-accent)]" /> SaipulLM Generatif (Lokal BPE)
+        </h4>
+
+        <div className="flex items-center justify-between p-2.5 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
+          <div>
+            <span className="text-xs font-medium text-[var(--saipul-text-primary)]">Auto-Fallback Generatif</span>
+            <p className="text-[11px] text-[var(--saipul-text-secondary)]">Aktif otomatis saat template/KB langsung belum mencakup pertanyaan</p>
+          </div>
+          <ToggleSwitch
+            checked={settings.generativeFallback !== false}
+            onChange={(value) => handleSave("generativeFallback", value)}
+            id="generativeFallback"
+          />
+        </div>
+
+        <div className="flex items-center justify-between p-2.5 bg-[var(--saipul-bg-card)] border border-[var(--saipul-border)] rounded-lg">
+          <div>
+            <span className="text-xs font-medium text-[var(--saipul-text-primary)]">Mode Generatif Penuh</span>
+            <p className="text-[11px] text-[var(--saipul-text-secondary)]">Selalu coba jawab langsung token-demi-token dari referensi lokal</p>
+          </div>
+          <ToggleSwitch
+            checked={Boolean(settings.generativeMode)}
+            onChange={(value) => handleSave("generativeMode", value)}
+            id="generativeMode"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs text-[var(--saipul-text-secondary)]" htmlFor="saipul-temperature">
+                Temperature (Variasi)
+              </label>
+              <span className="text-xs font-mono" style={{ color: 'var(--saipul-accent)' }}>
+                {Number(settings.temperature ?? 0.42).toFixed(2)}
+              </span>
+            </div>
+            <input
+              id="saipul-temperature"
+              type="range"
+              min="0.1"
+              max="0.95"
+              step="0.05"
+              value={settings.temperature ?? 0.42}
+              onChange={(e) => handleSave("temperature", Number(e.target.value))}
+              className="w-full accent-[var(--saipul-accent)]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-[var(--saipul-text-secondary)] mb-1" htmlFor="saipul-max-new-tokens">
+              Maks. Token Generasi
+            </label>
+            <select
+              id="saipul-max-new-tokens"
+              value={settings.maxNewTokens ?? 68}
+              onChange={(e) => handleSave("maxNewTokens", Number(e.target.value))}
+              className="w-full border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-[var(--saipul-accent)] outline-none"
+              style={{ background: 'var(--saipul-surface)', color: 'var(--saipul-text)', borderColor: 'var(--saipul-border)' }}
+            >
+              <option value={40}>Ringkas (40 token)</option>
+              <option value={68}>Standar (68 token)</option>
+              <option value={110}>Panjang (110 token)</option>
+              <option value={160}>Mendalam (160 token)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
       <AIQualityPanel />
     </div>
   );

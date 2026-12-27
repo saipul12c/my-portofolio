@@ -228,11 +228,52 @@ async function handleContactDelete(body) {
   }
 }
 
+// Verifikasi token reCAPTCHA v3 di server (Google siteverify).
+// Aktif hanya bila secret dikonfigurasi di server (RECAPTCHA_SECRET_KEY,
+// fallback nama lama VITE_RECAPTCHA_SECRET_KEY). Tanpa secret, fungsi
+// mengembalikan { skipped: true } agar perilaku lama tetap jalan.
+async function verifyRecaptchaToken(token, clientIp) {
+  const secret = readEnvFallback('RECAPTCHA_SECRET_KEY') || readEnvFallback('VITE_RECAPTCHA_SECRET_KEY');
+  if (!secret) return { skipped: true };
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) return { ok: false, reason: 'Token verifikasi keamanan tidak ada.' };
+  try {
+    const params = new URLSearchParams({ secret, response: cleanToken });
+    const ip = String(clientIp || '').trim();
+    if (ip && ip !== '127.0.0.1') params.set('remoteip', ip.slice(0, 45));
+    const res = await fetch('https://www.google.com/recaptcha/api/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString(),
+    });
+    const data = await res.json().catch(() => null);
+    if (!data || data.success !== true) return { ok: false, reason: 'Verifikasi keamanan ditolak server.' };
+    const minScore = Number(readEnvFallback('RECAPTCHA_MIN_SCORE')) || 0.5;
+    if (typeof data.score === 'number' && data.score < minScore) {
+      return { ok: false, reason: 'Skor keamanan terlalu rendah.' };
+    }
+    if (data.action && data.action !== 'submit_contact_form') {
+      return { ok: false, reason: 'Aksi verifikasi tidak sesuai.' };
+    }
+    return { ok: true, score: data.score };
+  } catch {
+    return { ok: false, reason: 'Layanan verifikasi keamanan tidak terjangkau.' };
+  }
+}
+
 async function handleContactSubmission(body, clientIp) {
   if (isRateLimited(clientIp)) {
     return {
       statusCode: 429,
       payload: { success: false, error: 'Terlalu banyak permintaan. Silakan coba lagi nanti.' }
+    };
+  }
+
+  const recaptcha = await verifyRecaptchaToken(body?.recaptcha_token, clientIp);
+  if (recaptcha.ok === false) {
+    return {
+      statusCode: 403,
+      payload: { success: false, error: `Verifikasi keamanan gagal. ${recaptcha.reason}` }
     };
   }
 

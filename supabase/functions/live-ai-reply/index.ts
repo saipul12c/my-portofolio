@@ -155,6 +155,21 @@ Deno.serve(async (req) => {
           ? String(body.style)
           : 'friendly',
         history,
+        // Sesi per akun+channel & konteks akun terbatas (role/level), divalidasi panjangnya.
+        ...(typeof body.sessionId === 'string' && body.sessionId.trim()
+          ? { sessionId: body.sessionId.trim().slice(0, 128) }
+          : {}),
+        ...(typeof body.accountContext === 'string' && body.accountContext.trim()
+          ? { accountContext: body.accountContext.trim().slice(0, 200) }
+          : {}),
+        ...(body.regenerate === true
+          ? {
+              regenerate: true,
+              previousText: String(body.previousText || '').slice(0, 2500),
+              regenNonce: Number(body.regenNonce) || Date.now(),
+            }
+          : {}),
+        ...(body.llmPrimary === true ? { llmPrimary: true } : {}),
       }),
     });
   } catch {

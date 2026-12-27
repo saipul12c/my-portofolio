@@ -139,7 +139,9 @@ export const MemberSidebar = ({
                   </p>
                 ) : (
                   filteredMembers.map((member) => {
-                    const isOnline = onlineUsers.some((u) => u.id === member.id);
+                    const presenceEntry = onlineUsers.find((u) => u.id === member.id);
+                    const isOnline = Boolean(presenceEntry);
+                    const isBusy = presenceEntry?.presenceStatus === 'busy';
                     const isMe = currentUser?.id === member.id;
                     return (
                       <div key={member.id} className={`flex items-center gap-1 rounded-xl hover:bg-[var(--theme-surface-hover)] transition-colors ${isMe ? '' : ''}`}>
@@ -158,9 +160,9 @@ export const MemberSidebar = ({
                           )}
                           <span
                             className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-[var(--theme-surface)] ${
-                              isOnline ? 'bg-emerald-500' : 'bg-slate-400/50'
+                              isBusy ? 'bg-amber-500' : isOnline ? 'bg-emerald-500' : 'bg-slate-400/50'
                             }`}
-                            aria-label={isOnline ? 'Online' : 'Offline'}
+                            aria-label={isBusy ? 'Sibuk' : isOnline ? 'Online' : 'Offline'}
                           />
                         </div>
                         <div className="flex-1 min-w-0">
@@ -182,7 +184,7 @@ export const MemberSidebar = ({
                             )}
                           </div>
                           <p className="text-xs text-[var(--theme-text-muted)]">
-                            {member.role} {isOnline ? '• Online' : ''}
+                            {member.role} {isBusy ? '• Sibuk' : isOnline ? '• Online' : ''}
                           </p>
                         </div>
                       </button>

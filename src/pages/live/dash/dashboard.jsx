@@ -100,11 +100,19 @@ const Dashboard = () => {
   const [profanityText, setProfanityText] = useState('');
   const [channelVisibility, setChannelVisibility] = useState('public');
   const [loadingReports, setLoadingReports] = useState(false);
+  const [reportCategoryFilter, setReportCategoryFilter] = useState('ALL');
+  const REPORT_CATEGORY_OPTIONS = [
+    ['ALL', 'Semua kategori'], ['SPAM', 'Spam'], ['PROFANITY', 'Kata kasar'], ['THREAT', 'Ancaman'],
+    ['HARASSMENT', 'Pelecehan'], ['HATE', 'Ujaran kebencian'], ['MISINFORMATION', 'Menyesatkan'],
+    ['PRIVACY', 'Data pribadi'], ['OTHER', 'Lainnya'],
+  ];
   const [theme, setTheme] = useState(localStorage.getItem('saipul_theme') || 'default');
   const loadDashboardDataRef = useRef(null);
   const loadUsersPageRef = useRef(null);
   const loadMessagesPageRef = useRef(null);
   const fetchReportsRef = useRef(null);
+  const fetchAiFeedbackStatsRef = useRef(null);
+  const [aiFeedbackFilter, setAiFeedbackFilter] = useState({ channel: 'ALL', via: 'ALL', reason: 'ALL' });
 
   // System Config State (New Phase 2)
   const [systemConfigs, setSystemConfigs] = useState({
@@ -289,25 +297,49 @@ const Dashboard = () => {
 
   const fetchAiFeedbackStats = async () => {
     try {
-      const [{ data: feedbackRows, error: fbErr }, { data: botMessages, error: msgErr }] = await Promise.all([
-        supabase.from('ai_message_feedback').select('id, message_id, rating, created_at, user:users!user_id(nama)').order('created_at', { ascending: false }).limit(500),
-        supabase.from('messages').select('id, content, created_at, ai_source, ai_via').eq('username', 'Saipul AI').order('created_at', { ascending: false }).limit(50),
-      ]);
+      let { data: feedbackRows, error: fbErr } = await supabase
+        .from('ai_message_feedback')
+        .select('id, message_id, rating, reason_category, comment, created_at, updated_at, user:users!user_id(nama)')
+        .order('created_at', { ascending: false }).limit(500);
+      if (fbErr && /reason_category|comment|updated_at|schema cache/i.test(fbErr.message || '')) {
+        // DB belum menjalankan SQL seksi 25: pakai kolom lama.
+        ({ data: feedbackRows, error: fbErr } = await supabase.from('ai_message_feedback')
+          .select('id, message_id, rating, created_at, user:users!user_id(nama)').order('created_at', { ascending: false }).limit(500));
+      }
+      const { data: botMessages, error: msgErr } = await supabase
+        .from('messages').select('id, content, username, channel, created_at, ai_source, ai_via, ai_confidence').eq('username', 'Saipul AI').order('created_at', { ascending: false }).limit(50);
       if (fbErr) throw fbErr;
       if (msgErr) throw msgErr;
       const byMessage = new Map();
-      (botMessages || []).forEach((m) => byMessage.set(m.id, { message: m, up: 0, down: 0, voters: [] }));
+      (botMessages || []).forEach((m) => byMessage.set(m.id, { message: m, up: 0, down: 0, voters: [], reasons: {}, comments: [] }));
       let totalUp = 0;
       let totalDown = 0;
       (feedbackRows || []).forEach((row) => {
         if (row.rating === 1) totalUp += 1;
         if (row.rating === -1) totalDown += 1;
-        if (!byMessage.has(row.message_id)) byMessage.set(row.message_id, { message: null, up: 0, down: 0, voters: [] });
+        if (!byMessage.has(row.message_id)) byMessage.set(row.message_id, { message: null, up: 0, down: 0, voters: [], reasons: {}, comments: [] });
         const entry = byMessage.get(row.message_id);
         if (row.rating === 1) entry.up += 1;
-        if (row.rating === -1) entry.down += 1;
+        if (row.rating === -1) {
+          entry.down += 1;
+          const reasonKey = row.reason_category || 'OTHER';
+          entry.reasons[reasonKey] = (entry.reasons[reasonKey] || 0) + 1;
+          if (row.comment) entry.comments.push({ voter: row.user?.nama || 'Pengguna', text: row.comment, reason: reasonKey });
+        }
         entry.voters.push(row.user?.nama || 'Pengguna');
       });
+      // Isi pesan di luar jendela 50 balasan terakhir tetap ditampilkan dengan
+      // benar; label "(balasan sudah terhapus)" hanya bila benar-benar hilang.
+      const orphanIds = [...byMessage.entries()].filter(([, e]) => !e.message).map(([id]) => id);
+      if (orphanIds.length > 0) {
+        const { data: orphanMessages } = await supabase.from('messages')
+          .select('id, content, username, channel, created_at, ai_source, ai_via, ai_confidence')
+          .in('id', orphanIds);
+        (orphanMessages || []).forEach((m) => {
+          const entry = byMessage.get(m.id);
+          if (entry) entry.message = m;
+        });
+      }
       const rows = [...byMessage.values()]
         .filter((entry) => entry.up + entry.down > 0)
         .sort((a, b) => (b.down - a.down) || (b.up - a.up));
@@ -322,6 +354,7 @@ const Dashboard = () => {
     if (!window.confirm('Hapus semua feedback untuk balasan AI ini?')) return;
     const { error } = await supabase.from('ai_message_feedback').delete().eq('message_id', messageId);
     if (error) { alert('Gagal menghapus feedback: ' + error.message); return; }
+    await createAuditLog(null, 'DELETE_AI_FEEDBACK', 'Feedback AI pada satu balasan dihapus moderator', { message_id: messageId });
     fetchAiFeedbackStats();
   };
 
@@ -550,6 +583,9 @@ const Dashboard = () => {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'reports' }, () => {
         fetchReportsRef.current?.();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ai_message_feedback' }, () => {
+        fetchAiFeedbackStatsRef.current?.();
+      })
       .subscribe();
 
     return () => {
@@ -717,15 +753,30 @@ const Dashboard = () => {
   const fetchReports = async () => {
     setLoadingReports(true);
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('reports')
         .select(`
           *,
           message:messages(*),
-          reporter:users!reports_reporter_id_fkey(id, nama)
+          reporter:users!reports_reporter_id_fkey(id, nama),
+          reported_user:users!reports_reported_user_id_fkey(id, nama)
         `)
-        .eq('status', 'pending')
+        .in('status', ['pending', 'reviewing'])
         .order('created_at', { ascending: false });
+
+      // Sebelum SQL seksi 21 dijalankan, kolom laporan profil belum ada:
+      // jangan sampai seluruh tab Laporan rusak hanya karena join tambahan.
+      if (error && /reported_user|reported_from|schema cache/i.test(error.message || '')) {
+        ({ data, error } = await supabase
+          .from('reports')
+          .select(`
+            *,
+            message:messages(*),
+            reporter:users!reports_reporter_id_fkey(id, nama)
+          `)
+          .in('status', ['pending', 'reviewing'])
+          .order('created_at', { ascending: false }));
+      }
 
       if (error) throw error;
       setReports(data || []);
@@ -810,6 +861,65 @@ const Dashboard = () => {
     }
   };
 
+  const reportTargetUserId = (r) => r.message?.user_id || r.reported_user_id || r.reported_user?.id || null;
+
+  const markReportReviewing = async (report) => {
+    try {
+      const { error } = await supabase.from('reports')
+        .update({ status: 'reviewing' })
+        .eq('id', report.id)
+        .eq('status', 'pending');
+      if (error) throw error;
+      setReports(prev => prev.map(r => (r.id === report.id ? { ...r, status: 'reviewing' } : r)));
+    } catch (err) {
+      alert(`Gagal menandai laporan: ${err.message || 'Terjadi kesalahan.'}`);
+    }
+  };
+
+  const warnReportedUser = async (report) => {
+    const targetId = reportTargetUserId(report);
+    if (!targetId) { alert('Pengguna terlapor tidak tersedia pada laporan ini.'); return; }
+    if (!confirm('Kirim peringatan resmi ke pengguna ini berdasarkan laporan?')) return;
+    try {
+      const { error } = await supabase.from('moderation_warnings').insert({
+        target_id: targetId,
+        moderator_id: user?.id || null,
+        reason: `Dari laporan kategori ${report.category || 'OTHER'}: ${String(report.reason || '').replace(/^(PROFILE_)?REPORT:\s*/, '').slice(0, 200) || 'ditindaklanjuti dari antrean laporan'}`,
+      });
+      if (error) throw error;
+      await createAuditLog(targetId, 'WARN_FROM_REPORT', 'Peringatan diberikan dari antrean laporan', { report_id: report.id });
+      alert('Peringatan tercatat untuk pengguna.');
+    } catch (err) {
+      alert(`Gagal memberi peringatan: ${err.message || 'Terjadi kesalahan.'}`);
+    }
+  };
+
+  const muteReportedUser = async (report) => {
+    const targetId = reportTargetUserId(report);
+    if (!targetId) { alert('Pengguna terlapor tidak tersedia pada laporan ini.'); return; }
+    if (!confirm('Bisukan pengguna ini selama 1 hari berdasarkan laporan?')) return;
+    try {
+      const { data: targetUser, error: fetchError } = await supabase.from('users').select('*').eq('id', targetId).single();
+      if (fetchError) throw fetchError;
+      if (!canManageUser(targetUser)) { alert('Anda tidak memiliki izin untuk membisukan pengguna ini.'); return; }
+      const until = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      const effectiveUntil = targetUser.mute_until && new Date(targetUser.mute_until) > until
+        ? targetUser.mute_until
+        : until.toISOString();
+      const { error } = await supabase.from('users').update({
+        mute_until: effectiveUntil,
+        mute_reason: `Dari laporan kategori ${report.category || 'OTHER'} (bisukan 1 hari oleh moderator)`,
+      }).eq('id', targetId);
+      if (error) throw error;
+      await supabase.from('reports').update({ status: 'resolved' }).eq('id', report.id).in('status', ['pending', 'reviewing']);
+      setReports(prev => prev.filter(r => r.id !== report.id));
+      await createAuditLog(targetId, 'MUTE_FROM_REPORT', 'Pengguna dibisukan 1 hari dari antrean laporan', { report_id: report.id });
+      alert('Pengguna dibisukan 1 hari dan laporan ditandai selesai.');
+    } catch (err) {
+      alert(`Gagal membisukan pengguna: ${err.message || 'Terjadi kesalahan.'}`);
+    }
+  };
+
   const updateStatus = async (targetUser, newStatus) => {
     if (!canManageUser(targetUser)) {
       alert('Anda tidak memiliki izin untuk mengubah status user ini.');
@@ -837,11 +947,12 @@ const Dashboard = () => {
       await deleteMessage(report.message_id, true);
     } else if (action === 'ban_user') {
       if (!confirm('Nonaktifkan user ini?')) return;
-      if (!report.message?.user_id) {
-        alert('Data pemilik pesan tidak tersedia; laporan tidak dapat diproses dengan aksi ini.');
+      const targetUserId = report.message?.user_id || report.reported_user_id;
+      if (!targetUserId) {
+        alert('Data pengguna yang dilaporkan tidak tersedia; laporan tidak dapat diproses dengan aksi ini.');
         return;
       }
-      const { data: userData, error } = await supabase.from('users').select('*').eq('id', report.message.user_id).single();
+      const { data: userData, error } = await supabase.from('users').select('*').eq('id', targetUserId).single();
       if (error) {
         alert(`Gagal memuat user yang dilaporkan: ${error.message}`);
         return;
@@ -946,6 +1057,7 @@ const Dashboard = () => {
 
   loadDashboardDataRef.current = loadDashboardData;
   fetchReportsRef.current = fetchReports;
+  fetchAiFeedbackStatsRef.current = fetchAiFeedbackStats;
 
   // Delete single message with media cleanup
   const deleteMessage = async (messageId, skipConfirmation = false) => {
@@ -1059,11 +1171,30 @@ const Dashboard = () => {
   const normalizeSearch = (value) => value?.toLowerCase() || '';
   const normalizedSearch = normalizeSearch(searchTerm).trim();
   const filteredUsers = users;
-  const filteredReports = reports.filter(report => (
-    !normalizedSearch ||
-    [report.reason, report.reporter?.nama, report.message?.content, report.message?.username]
-      .some(value => normalizeSearch(value).includes(normalizedSearch))
+  const filteredReports = reports.filter(report =>
+    (reportCategoryFilter === 'ALL' || (report.category || 'OTHER') === reportCategoryFilter) &&
+    (!normalizedSearch ||
+    [report.reason, report.category, report.snapshot_content, report.snapshot_username, report.reporter?.nama, report.reported_user?.nama, report.message?.content, report.message?.username]
+      .some(value => normalizeSearch(value).includes(normalizedSearch)))
+  );
+  const AI_FEEDBACK_REASON_LABELS = {
+    WRONG: 'Jawaban salah', IRRELEVANT: 'Tidak relevan', TOO_SHORT: 'Terlalu singkat',
+    TOO_LONG: 'Terlalu panjang', RUDE: 'Tidak sopan', OTHER: 'Lainnya',
+  };
+  const aiFeedbackChannelOptions = [...new Set(aiFeedbackStats.rows.map((e) => e.message?.channel).filter(Boolean))];
+  const aiFeedbackViaOptions = [...new Set(aiFeedbackStats.rows.map((e) => e.message?.ai_via).filter(Boolean))];
+  const filteredAiFeedbackRows = aiFeedbackStats.rows.filter((entry) => (
+    (aiFeedbackFilter.channel === 'ALL' || entry.message?.channel === aiFeedbackFilter.channel)
+    && (aiFeedbackFilter.via === 'ALL' || entry.message?.ai_via === aiFeedbackFilter.via)
+    && (aiFeedbackFilter.reason === 'ALL' || (entry.reasons?.[aiFeedbackFilter.reason] || 0) > 0)
   ));
+
+  // Hitungan laporan pending+reviewing per target (penanda prioritas antrean).
+  const reportTargetCounts = reports.reduce((acc, r) => {
+    const key = r.message_id ? `m:${r.message_id}` : `u:${r.reported_user_id || r.reported_user?.id || ''}`;
+    if (key.length > 2) acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
   const filteredAppeals = appeals.filter(appeal => (
     !normalizedSearch ||
     [appeal.reason, appeal.user?.nama, appeal.status]
@@ -2178,10 +2309,48 @@ const Dashboard = () => {
               {dataErrors['ai-feedback'] && (
                 <p className="text-sm text-[var(--theme-danger)] bg-[var(--theme-danger-soft)] border border-red-500/20 rounded-xl px-4 py-3">{dataErrors['ai-feedback']}</p>
               )}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={aiFeedbackFilter.channel}
+                  onChange={(e) => setAiFeedbackFilter((f) => ({ ...f, channel: e.target.value }))}
+                  className="min-h-[38px] px-3 bg-[var(--theme-surface)] rounded-xl border border-[var(--theme-border)] text-[var(--theme-text)] font-semibold text-xs"
+                  aria-label="Filter channel feedback AI"
+                >
+                  <option value="ALL">Semua channel</option>
+                  {aiFeedbackChannelOptions.map((ch) => (
+                    <option key={ch} value={ch}>#{ch}</option>
+                  ))}
+                </select>
+                <select
+                  value={aiFeedbackFilter.via}
+                  onChange={(e) => setAiFeedbackFilter((f) => ({ ...f, via: e.target.value }))}
+                  className="min-h-[38px] px-3 bg-[var(--theme-surface)] rounded-xl border border-[var(--theme-border)] text-[var(--theme-text)] font-semibold text-xs"
+                  aria-label="Filter jalur generasi AI"
+                >
+                  <option value="ALL">Semua jalur</option>
+                  {aiFeedbackViaOptions.map((via) => (
+                    <option key={via} value={via}>via {via}</option>
+                  ))}
+                </select>
+                <select
+                  value={aiFeedbackFilter.reason}
+                  onChange={(e) => setAiFeedbackFilter((f) => ({ ...f, reason: e.target.value }))}
+                  className="min-h-[38px] px-3 bg-[var(--theme-surface)] rounded-xl border border-[var(--theme-border)] text-[var(--theme-text)] font-semibold text-xs"
+                  aria-label="Filter alasan downvote"
+                >
+                  <option value="ALL">Semua alasan</option>
+                  {Object.entries(AI_FEEDBACK_REASON_LABELS).map(([id, label]) => (
+                    <option key={id} value={id}>{label}</option>
+                  ))}
+                </select>
+                <span className="text-[11px] text-[var(--theme-text-muted)]">{filteredAiFeedbackRows.length} balasan tampil</span>
+              </div>
               <div className="space-y-2">
                 {aiFeedbackStats.rows.length === 0 ? (
                   <p className="text-sm text-[var(--theme-text-muted)] text-center py-12 bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl">Belum ada feedback pada balasan AI terbaru.</p>
-                ) : aiFeedbackStats.rows.map((entry) => (
+                ) : filteredAiFeedbackRows.length === 0 ? (
+                  <p className="text-sm text-[var(--theme-text-muted)] text-center py-12 bg-[var(--theme-surface)] border border-[var(--theme-border)] rounded-2xl">Tidak ada balasan yang cocok dengan filter.</p>
+                ) : filteredAiFeedbackRows.map((entry) => (
                   <div key={entry.message?.id || entry.voters.join('-')} className="flex items-start gap-3 bg-[var(--theme-surface)] border border-[var(--theme-border)] p-4 rounded-2xl">
                     <div className="flex-1 min-w-0">
                       <p className="text-sm leading-relaxed line-clamp-3 break-words">
@@ -2195,6 +2364,26 @@ const Dashboard = () => {
                       </p>
                       {entry.voters.length > 0 && (
                         <p className="text-[11px] text-[var(--theme-text-muted)] mt-0.5">Penilai: {entry.voters.slice(0, 8).join(', ')}{entry.voters.length > 8 ? ` +${entry.voters.length - 8} lainnya` : ''}</p>
+                      )}
+                      {entry.message?.channel && (
+                        <p className="text-[11px] text-[var(--theme-text-muted)] mt-0.5">Channel: #{entry.message.channel}</p>
+                      )}
+                      {entry.down >= 3 && (
+                        <span className="inline-block mt-1.5 px-2 py-0.5 rounded-md bg-red-500/10 text-red-400 border border-red-500/30 text-[10px] font-bold uppercase">
+                          Perlu ditinjau · {entry.down} downvote
+                        </span>
+                      )}
+                      {entry.reasons && Object.keys(entry.reasons).length > 0 && (
+                        <p className="text-[11px] text-red-300/90 mt-1">
+                          Alasan downvote: {Object.entries(entry.reasons).map(([reason, count]) => `${AI_FEEDBACK_REASON_LABELS[reason] || reason} ×${count}`).join(' · ')}
+                        </p>
+                      )}
+                      {entry.comments?.length > 0 && (
+                        <ul className="mt-1.5 space-y-1">
+                          {entry.comments.slice(0, 3).map((c, idx) => (
+                            <li key={idx} className="text-[11px] text-[var(--theme-text-muted)] italic">“{c.text}” — {c.voter}</li>
+                          ))}
+                        </ul>
                       )}
                     </div>
                     {entry.message?.id && (
@@ -2242,7 +2431,7 @@ const Dashboard = () => {
                           <span className="ml-2 text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500">{strikeCount} strike</span>
                         </p>
                         <p className="text-xs text-[var(--theme-text-muted)] mt-0.5">
-                          oleh {w.moderator?.nama || 'Moderator'} · {new Date(w.created_at).toLocaleString('id-ID')}
+                          oleh {w.moderator?.nama || (String(w.reason || '').startsWith('AI_AUTO') ? 'Saipul AI (otomatis)' : 'Moderator')} · {new Date(w.created_at).toLocaleString('id-ID')}
                         </p>
                         {w.reason && <p className="text-sm mt-1.5 break-words">{w.reason}</p>}
                       </div>
@@ -2271,14 +2460,26 @@ const Dashboard = () => {
                     {reports.length} laporan menunggu peninjauan
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={fetchReports}
-                  disabled={loadingReports}
-                  className="min-h-[38px] px-4 bg-[var(--theme-surface-elevated)] hover:bg-[var(--theme-surface-hover)] rounded-xl border border-[var(--theme-border)] text-[var(--theme-text)] font-semibold text-xs transition-colors"
-                >
-                  Muat ulang laporan
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={reportCategoryFilter}
+                    onChange={(e) => setReportCategoryFilter(e.target.value)}
+                    className="min-h-[38px] px-3 bg-[var(--theme-surface-elevated)] rounded-xl border border-[var(--theme-border)] text-[var(--theme-text)] font-semibold text-xs"
+                    aria-label="Filter kategori laporan"
+                  >
+                    {REPORT_CATEGORY_OPTIONS.map(([id, label]) => (
+                      <option key={id} value={id}>{label}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={fetchReports}
+                    disabled={loadingReports}
+                    className="min-h-[38px] px-4 bg-[var(--theme-surface-elevated)] hover:bg-[var(--theme-surface-hover)] rounded-xl border border-[var(--theme-border)] text-[var(--theme-text)] font-semibold text-xs transition-colors"
+                  >
+                    Muat ulang laporan
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-3">
@@ -2301,7 +2502,7 @@ const Dashboard = () => {
                       className="bg-[var(--theme-surface)] border border-[var(--theme-border)] p-4 sm:p-5 rounded-2xl flex flex-col md:flex-row gap-4 justify-between"
                     >
                       <div className="space-y-3 flex-1 min-w-0">
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2.5">
                           <AlertTriangle className="w-4 h-4 text-[var(--theme-warning)] shrink-0" aria-hidden="true" />
                           <p className="text-sm font-semibold text-[var(--theme-text)]">
                             Dilaporkan oleh {r.reporter?.nama || 'Anonim'}
@@ -2309,16 +2510,78 @@ const Dashboard = () => {
                           <span className="text-xs text-[var(--theme-text-muted)]">
                             • {new Date(r.created_at).toLocaleString('id-ID')}
                           </span>
+                          <span className="px-2 py-0.5 rounded-md bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] text-[10px] font-bold uppercase">
+                            {REPORT_CATEGORY_OPTIONS.find(([id]) => id === (r.category || 'OTHER'))?.[1] || r.category || 'Lainnya'}
+                          </span>
+                          {r.status === 'reviewing' && (
+                            <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 text-cyan-400 border border-cyan-500/30 text-[10px] font-bold uppercase">Sedang ditinjau</span>
+                          )}
+                          {(() => {
+                            const key = r.message_id ? `m:${r.message_id}` : `u:${r.reported_user_id || r.reported_user?.id || ''}`;
+                            const total = reportTargetCounts[key] || 0;
+                            return total > 1 ? (
+                              <span className="px-2 py-0.5 rounded-md bg-red-500/10 text-red-400 border border-red-500/30 text-[10px] font-bold uppercase">
+                                ×{total} laporan target ini
+                              </span>
+                            ) : null;
+                          })()}
                         </div>
 
-                        <div className="bg-[var(--theme-surface-elevated)] p-3.5 rounded-xl border border-[var(--theme-border)]">
-                          <p className="text-sm text-[var(--theme-text)] leading-relaxed">
-                            {r.message ? r.message.content : '[Pesan tidak ditemukan atau sudah dihapus]'}
+                        <div className="bg-[var(--theme-surface-elevated)] p-3.5 rounded-xl border border-[var(--theme-border)] space-y-2">
+                          <p className="text-sm text-[var(--theme-text)] leading-relaxed whitespace-pre-wrap break-words">
+                            {r.reported_from === 'profile'
+                              ? `Laporan profil: ${r.reported_user?.nama || r.snapshot_username || 'Pengguna'}${r.snapshot_content ? ` — “${r.snapshot_content}”` : ''}`
+                              : r.snapshot_content
+                                ? r.snapshot_content
+                                : r.message ? r.message.content : '[Pesan tidak ditemukan atau sudah dihapus]'}
                           </p>
+                          {r.reason && r.reason !== 'MANUAL_REPORT' && (
+                            <p className="text-xs text-[var(--theme-text-muted)]">
+                              Keterangan pelapor: {String(r.reason).replace(/^PROFILE_REPORT:\s*/, '')}
+                            </p>
+                          )}
+                          {r.snapshot_content && r.message && r.message.content !== r.snapshot_content && (
+                            <p className="text-[11px] text-[var(--theme-text-muted)] italic">
+                              Isi pesan saat ini berbeda dari snapshot laporan (mungkin sudah diedit).
+                            </p>
+                          )}
+                          {(r.reported_user_id || r.reported_user?.id || r.message?.user_id) && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/Live-Discussion/profile/${encodeURIComponent(r.reported_user_id || r.reported_user?.id || r.message?.user_id)}`)}
+                              className="text-[11px] font-semibold text-[var(--theme-accent-text)] hover:underline cursor-pointer"
+                            >
+                              Lihat profil terlapor →
+                            </button>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex flex-wrap md:flex-col gap-2 md:min-w-[160px] shrink-0">
+                        {r.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => markReportReviewing(r)}
+                          className="flex-1 md:flex-none min-h-[38px] px-3.5 bg-cyan-500/10 hover:bg-cyan-500 text-cyan-400 hover:text-white text-xs font-semibold rounded-xl transition-colors border border-cyan-500/30"
+                        >
+                          Tandai Ditinjau
+                        </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => warnReportedUser(r)}
+                          className="flex-1 md:flex-none min-h-[38px] px-3.5 bg-[var(--theme-surface-elevated)] hover:bg-[var(--theme-surface-hover)] text-[var(--theme-text)] text-xs font-semibold rounded-xl transition-colors border border-[var(--theme-border)]"
+                        >
+                          Peringatkan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => muteReportedUser(r)}
+                          className="flex-1 md:flex-none min-h-[38px] px-3.5 bg-[var(--theme-surface-elevated)] hover:bg-[var(--theme-surface-hover)] text-[var(--theme-text)] text-xs font-semibold rounded-xl transition-colors border border-[var(--theme-border)]"
+                        >
+                          Mute 1 Hari
+                        </button>
+                        {r.reported_from !== 'profile' && (
                         <button
                           type="button"
                           onClick={() => handleModerationAction(r, 'delete_message')}
@@ -2326,6 +2589,7 @@ const Dashboard = () => {
                         >
                           Hapus Pesan
                         </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleModerationAction(r, 'ban_user')}

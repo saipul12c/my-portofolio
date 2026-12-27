@@ -1,7 +1,10 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient.js';
+import { sanitizeForAIReference, isSafeCommunityMessage } from '../utils/ai/llm/safeTextSanitizer.js';
 
 const QUEUE_KEY = 'saipul_remote_queue';
+const REMOTE_KB_CACHE_KEY = 'saipul_remote_kb_docs_cache';
 const MAX_QUEUE = 100;
+const MAX_REMOTE_KB_DOCS = 100;
 
 function readQueue() {
   try {
@@ -188,4 +191,67 @@ export async function flushQueue() {
   writeQueue(remainingItems);
   result.remaining = remainingItems.length;
   return result;
+}
+
+/**
+ * Mengambil dokumen KB tambahan dari tabel Supabase `saipul_kb_documents` (read-only)
+ * dengan sanitasi PII/secret & filter anti-poisoning, lalu menyimpannya di cache lokal.
+ * TIDAK PERNAH throw.
+ */
+export async function fetchRemoteKBDocuments(options = {}) {
+  const maxDocs = Math.min(MAX_REMOTE_KB_DOCS, options.limit || 50);
+
+  const readCache = () => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return [];
+      const raw = window.localStorage.getItem(REMOTE_KB_CACHE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  if (!isSupabaseConfigured || !supabase) {
+    return readCache();
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('saipul_kb_documents')
+      .select('id, name, content, metadata, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(maxDocs);
+
+    if (error || !Array.isArray(data)) {
+      return readCache();
+    }
+
+    const sanitized = [];
+    for (const row of data) {
+      if (!row || typeof row.content !== 'string') continue;
+      const safeText = sanitizeForAIReference(row.content, { maxChars: 3000 });
+      if (!safeText || !isSafeCommunityMessage(safeText.slice(0, 500))) continue;
+      sanitized.push({
+        id: row.id,
+        fileName: sanitizeForAIReference(row.name || 'Dokumen KB Supabase', { maxChars: 160 }),
+        source: 'supabase_kb_document',
+        content: safeText,
+        updatedAt: row.updated_at || null,
+        metadata: row.metadata && typeof row.metadata === 'object' ? row.metadata : {},
+      });
+    }
+
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(REMOTE_KB_CACHE_KEY, JSON.stringify(sanitized));
+      }
+    } catch {
+      // quota/privacy mode: abaikan
+    }
+    return sanitized;
+  } catch {
+    return readCache();
+  }
 }

@@ -1,13 +1,13 @@
 import { useState, useCallback } from "react";
 import { getFileIcon } from '../../logic/utils/fileIcons';
-import { 
-  processFileGeneric, 
-  saveUploadedData, 
-  removeSingleUploadedFile, 
-  readStoredUploadedData,
-  STORAGE_KEYS, 
+import {
+  processFileGeneric,
+  saveUploadedData,
+  removeSingleUploadedFile,
+  readUploadedFileMetadata,
+  STORAGE_KEYS,
   exportKnowledgeBase as exportKB,
-  formatFileSize 
+  formatFileSize
 } from '../../logic/utils/fileProcessor';
 import { storageService } from '../../logic/utils/storageService';
 
@@ -24,7 +24,9 @@ export function useFileManagement(settings, updateKnowledgeBase, safeKnowledgeBa
 
   const loadFileStatistics = useCallback(() => {
     try {
-      const { uploadedData: files, fileMetadata: metadata } = readStoredUploadedData();
+      // Statistik hanya butuh metadata — jangan baca seluruh payload konten
+      // unggahan (bisa berisi ratusan ribu karakter per berkas) untuk ini.
+      const metadata = readUploadedFileMetadata();
 
       setUploadedFiles(metadata.map(file => ({
         name: file.fileName,
@@ -38,8 +40,8 @@ export function useFileManagement(settings, updateKnowledgeBase, safeKnowledgeBa
       })));
 
       const stats = {
-        totalFiles: files.length,
-        totalSize: files.reduce((sum, file) => sum + (file.size || 0), 0),
+        totalFiles: metadata.length,
+        totalSize: metadata.reduce((sum, file) => sum + (file.fileSize || 0), 0),
         byType: {},
         recentUploads: metadata.slice(-5).reverse()
       };
